@@ -112,6 +112,13 @@ object JaiIcons {
         moveTo(4f, 15f); lineTo(9f, 15f); lineTo(9f, 20f)
     })
 
+    /** A screen with a small picture in its lower right corner. */
+    val PictureInPicture = icon("pictureinpicture", filled = {
+        moveTo(12.5f, 12.5f); lineTo(19f, 12.5f); lineTo(19f, 17f); lineTo(12.5f, 17f); close()
+    }, stroked = {
+        moveTo(4f, 5f); lineTo(20f, 5f); lineTo(20f, 19f); lineTo(4f, 19f); close()
+    })
+
     val ArrowBack = icon("arrowback", stroked = {
         moveTo(19f, 12f); lineTo(5f, 12f)
         moveTo(11f, 6f); lineTo(5f, 12f); lineTo(11f, 18f)
