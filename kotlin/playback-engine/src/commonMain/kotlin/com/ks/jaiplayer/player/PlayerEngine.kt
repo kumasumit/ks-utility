@@ -38,6 +38,9 @@ interface PlayerEngine {
     /** Adds an external subtitle file ([uri]) and shows it. */
     fun addSubtitle(uri: String)
 
+    /** What this engine can play on this device now; may take a moment on Android. */
+    fun capabilities(): PlaybackCapabilities = PlaybackCapabilities()
+
     /** How much of the audio effects this engine can apply (specs/audio-effects.md). */
     val audioSupport: AudioSupport get() = AudioSupport.None
 
@@ -57,9 +60,10 @@ interface PlayerEngine {
 
 /**
  * Something to play: a file or a stream. [uri] is a `file:` URI (also `content:` on Android) or an
- * `http:`/`https:` URL.
+ * `http:`/`https:` URL. With [serverPins], every request must go over TLS to a server holding one
+ * of those keys, or playback fails with [PlayerError.Untrusted] (specs/playback-contract.md).
  */
-data class MediaRef(val uri: String, val title: String) {
+data class MediaRef(val uri: String, val title: String, val serverPins: Set<ServerPin> = emptySet()) {
     /** An http(s) stream link (handed over by ks-streamflix, for example), not a file on the device. */
     val isStream: Boolean get() = uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)
 

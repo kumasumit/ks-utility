@@ -18,7 +18,8 @@ Windows). It has no screens, navigation, settings storage or plugins. Coordinate
 | | |
 |---|---|
 | Create | Android: `ExoPlayerEngine(context)`. Desktop: `VlcPlayerEngine.create(locations, extraArgs, hardwareDecoding, videoOutput)` |
-| Open | `open(MediaRef(uri, title), startPositionMs = 0)`: a `file:` URI (also `content:` on Android) or an `http`/`https` URL, started at once |
+| Open | `open(MediaRef(uri, title, serverPins), startPositionMs = 0)`: a `file:` URI (also `content:` on Android) or an `http`/`https` URL, started at once; pins as in the [playback contract](playback-contract.md) |
+| Capabilities | `capabilities()`: containers, codecs, HDR output and whether pins work ([contract](playback-contract.md#capability-report)) |
 | Control | `play`, `pause`, `seekTo`, `setSpeed` (0.25–4, `playbackSpeeds`), `setVolume`, `setMuted`, `stop`, `release` |
 | Tracks | `selectAudioTrack`, `selectSubtitleTrack(id or null)`, `addSubtitle(uri)` (a file or an http(s) URL) |
 | Audio presets | `setAudioEffects(video, music)` with `AudioSettings(...).chain(MediaKind)`; what the engine can apply: `audioSupport` ([Audio effects](audio-effects.md)) |
@@ -36,6 +37,7 @@ Calls return at once and an engine never throws for media it cannot play: it rep
   its colours are guessed from the picture's size (no HDR information is read), and a stream that
   never starts is reported as `Error` (`CannotOpen`).
 - No custom request headers (signed URLs only), and no playlist: the host opens the next item.
+- Desktop cannot check pinned server keys and refuses pinned media ([contract](playback-contract.md#desktop-pinned-streams)).
 
 ## Adding it to an app
 

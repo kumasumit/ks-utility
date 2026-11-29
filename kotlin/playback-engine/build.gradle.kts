@@ -36,7 +36,11 @@ kotlin {
             api(libs.compose.ui)
             implementation(libs.compose.foundation)
         }
+        // JVM code shared by desktop and Android: pinned TLS and stream checks.
+        val jvmSharedMain by creating { dependsOn(commonMain.get()) }
+        androidMain.get().dependsOn(jvmSharedMain)
         val desktopMain by getting {
+            dependsOn(jvmSharedMain)
             dependencies {
                 api(libs.jna) // NativeVideoOutput takes a libVLC player pointer.
                 implementation(libs.kotlinx.coroutines.swing)

@@ -15,6 +15,10 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
@@ -30,10 +34,12 @@ import com.ks.jaiplayer.audio.AudioChain
 import com.ks.jaiplayer.audio.AudioSupport
 import com.ks.jaiplayer.ffmpeg.FfmpegAudioRenderer
 import com.ks.jaiplayer.ffmpeg.FfmpegLibrary
+import com.ks.jaiplayer.net.PinnedHttp
 import com.ks.jaiplayer.player.AudioFallback
 import com.ks.jaiplayer.player.AudioNotice
 import com.ks.jaiplayer.player.MediaRef
 import com.ks.jaiplayer.player.SEEK_STEP_MS
+import com.ks.jaiplayer.player.ServerPin
 import com.ks.jaiplayer.player.clampSpeed
 import com.ks.jaiplayer.player.PlaybackState
 import com.ks.jaiplayer.player.PlaybackStatus
@@ -66,6 +72,13 @@ import kotlinx.coroutines.launch
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class ExoPlayerEngine(context: Context) : PlayerEngine {
+    private val context = context.applicationContext
+
+    /** The reader for the current media when it has server pins, else null (Media3's own). */
+    private var pinnedSources: MediaSource.Factory? = null
+
+    override fun capabilities() = androidCapabilities(context)
+
     /** The audio effects (specs/audio-effects.md), on decoded audio before Media3's speed change. */
     private val effects = EffectsAudioProcessor()
 
@@ -171,7 +184,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             override fun onPlayerError(error: PlaybackException) {
                 if (recoverFromAudioError(error)) return
                 _state.update {
-                    it.copy(status = PlaybackStatus.Error, error = if (everPlayed) PlayerError.Playback else PlayerError.CannotOpen)
+                    it.copy(status = PlaybackStatus.Error, error = playerErrorOf(error, everPlayed))
                 }
             }
         })
@@ -297,9 +310,29 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         // The title shows in the media session: picture-in-picture, Bluetooth, the TV's now-playing card.
         val metadata = MediaMetadata.Builder().setTitle(media.title).setDisplayTitle(media.title).build()
         val item = MediaItem.Builder().setUri(Uri.parse(media.uri)).setMediaMetadata(metadata).build()
-        player.setMediaItem(item, startPositionMs.coerceAtLeast(0))
+        pinnedSources = media.serverPins.takeIf { it.isNotEmpty() }?.let(::pinnedSourcesFor)
+        setItem(item, startPositionMs.coerceAtLeast(0))
         player.prepare()
         player.play()
+    }
+
+    /**
+     * Network reads of pinned media all go through [PinnedDataSource]; files the host hands over
+     * (subtitles) are read as usual. The reader belongs to the item, so other media cannot get it.
+     */
+    private fun pinnedSourcesFor(pins: Set<ServerPin>): MediaSource.Factory {
+        val http = PinnedHttp(pins)
+        val sources = DefaultDataSource.Factory(context, DataSource.Factory { PinnedDataSource(http) })
+        return DefaultMediaSourceFactory(sources)
+    }
+
+    private fun setItem(item: MediaItem, positionMs: Long) {
+        val pinned = pinnedSources
+        if (pinned == null) {
+            player.setMediaItem(item, positionMs)
+        } else {
+            player.setMediaSource(pinned.createMediaSource(item), positionMs)
+        }
     }
 
     override fun play() {
@@ -371,7 +404,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             .setMimeType(mime).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
         val position = player.currentPosition
         val playing = player.playWhenReady
-        player.setMediaItem(item.buildUpon().setSubtitleConfigurations(subtitles).build(), position)
+        setItem(item.buildUpon().setSubtitleConfigurations(subtitles).build(), position)
         player.prepare()
         player.playWhenReady = playing
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()

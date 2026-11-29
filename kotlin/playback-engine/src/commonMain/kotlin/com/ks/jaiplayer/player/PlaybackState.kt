@@ -12,6 +12,21 @@ enum class PlayerError {
 
     /** Playback stopped part way through. */
     Playback,
+
+    /** A stream's server cannot be reached, or the connection failed. */
+    Network,
+
+    /** A stream's server refused the request (401 or 403). */
+    Unauthorized,
+
+    /** The server's key or certificate is not accepted, or its pins cannot be enforced here. */
+    Untrusted,
+
+    /** The device's decoder failed, or the video is beyond what it can decode. */
+    Decoder,
+
+    /** The container or codec cannot be played. */
+    Unsupported,
 }
 
 /** An audio or subtitle track. [name] and [language] are as the file states them, if at all. */

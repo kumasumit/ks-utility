@@ -11,6 +11,11 @@ import com.ks.jaiplayer.player.PlayerError
 import com.ks.jaiplayer.player.Track
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import com.ks.jaiplayer.net.classifyStreamFailure
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -125,8 +130,23 @@ class VlcPlayerEngine private constructor(
         scope.launch { player?.let { l.block(it) } }
     }
 
+    /** The question to a failed stream's server about why; null while nothing failed. */
+    private var classifying: Deferred<PlayerError>? = null
+
+    override fun capabilities() = desktopCapabilities(platformHdr = nativeOutput != null)
+
     override fun open(media: MediaRef, startPositionMs: Long) {
         val l = lib ?: return
+        // libVLC cannot check a server key the host chose, so pinned media is refused, never played unchecked.
+        if (media.serverPins.isNotEmpty() && media.isStream) {
+            scope.launch {
+                classifying = null
+                player?.let(l::libvlc_media_player_stop)
+                frames.clear()
+                _state.update { PlaybackState(status = PlaybackStatus.Error, media = media, error = PlayerError.Untrusted, volume = it.volume, muted = it.muted, speed = it.speed) }
+            }
+            return
+        }
         _state.update {
             it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
                 hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(),
@@ -137,6 +157,7 @@ class VlcPlayerEngine private constructor(
             val mp = player ?: return@launch
             FrameStats.mark("mediaOpen")
             everPlayed = false
+            classifying = null
             l.libvlc_media_player_stop(mp)
             frames.clear()
             applyEffects(l, mp, audioOnly = false)
@@ -341,6 +362,7 @@ class VlcPlayerEngine private constructor(
 
     // ---- State polling -------------------------------------------------------------------------
 
+    @OptIn(ExperimentalCoroutinesApi::class) // getCompleted, after isCompleted
     private suspend fun poll() {
         val l = lib ?: return
         var ticks = 0
@@ -350,7 +372,7 @@ class VlcPlayerEngine private constructor(
             val vlcState = l.libvlc_media_player_get_state(mp)
             val current = _state.value
             if (current.media != null && current.status != PlaybackStatus.Idle) {
-                val status = when (vlcState) {
+                var status = when (vlcState) {
                     LibVlc.STATE_OPENING -> PlaybackStatus.Opening
                     LibVlc.STATE_BUFFERING -> if (everPlayed) current.status else PlaybackStatus.Opening
                     LibVlc.STATE_PLAYING -> PlaybackStatus.Playing
@@ -360,6 +382,13 @@ class VlcPlayerEngine private constructor(
                     LibVlc.STATE_ENDED -> if (current.media.isStream && !everPlayed) PlaybackStatus.Error else PlaybackStatus.Ended
                     LibVlc.STATE_ERROR -> PlaybackStatus.Error
                     else -> current.status
+                }
+                // libVLC does not say why a stream failed: its server is asked, and the error is
+                // reported once, with the answer.
+                if (status == PlaybackStatus.Error && current.status != PlaybackStatus.Error && current.media.isStream) {
+                    val asked = classifying ?: scope.async(Dispatchers.IO) { classifyStreamFailure(current.media.uri, everPlayed) }
+                        .also { classifying = it }
+                    if (!asked.isCompleted) status = current.status
                 }
                 // A subtitle came into play on a hardware-decoded file: go on in software.
                 if (hardwareNow && vlcState == LibVlc.STATE_PLAYING && l.libvlc_video_get_spu(mp) >= 0) {
@@ -397,6 +426,8 @@ class VlcPlayerEngine private constructor(
                         hasVideo = frames.width > 0 || (nativeOutput?.videoWidth ?: 0) > 0,
                         error = when {
                             status != PlaybackStatus.Error -> it.error.takeIf { e -> e == PlayerError.EngineMissing }
+                            it.status == PlaybackStatus.Error && it.error != null -> it.error
+                            classifying?.isCompleted == true -> classifying?.getCompleted()
                             everPlayed -> PlayerError.Playback
                             else -> PlayerError.CannotOpen
                         },
