@@ -67,6 +67,10 @@ on:
         description: "One line per platform on how it is signed, added to the notes (e.g. macOS: not signed with an Apple Developer ID)."
         type: string
         default: "macOS and Windows: not code-signed."
+      beta-platforms:
+        description: "Platforms whose release notes call them Beta, space-separated (mac windows chrome). Windows is one until the owner has tested the app by hand on a real PC: pass \"\" only with that pass recorded in specs/progress.md (ks-suite-check)."
+        type: string
+        default: "windows"
       node-version:
         type: string
         default: "26"
@@ -148,7 +152,11 @@ jobs:
           KS_NOTES: ${{ inputs.notes }}
           KS_UTILITY: ${{ inputs.ks-utility }}
           KS_SIGNING: ${{ inputs.signing }}
+          KS_BETA: ${{ inputs.beta-platforms }}
         run: |
+          for p in $KS_BETA; do
+            case "$p" in mac|windows|chrome) ;; *) echo "::error::beta-platforms: unknown platform '$p' (mac, windows, chrome)."; exit 1 ;; esac
+          done
           rm -f notes.md
           eval "$KS_NOTES"
           [ -s notes.md ] || { echo "::error::the notes command wrote no notes.md"; exit 1; }
@@ -158,6 +166,13 @@ jobs:
             echo "Built on ks-utility ${KS_UTILITY:-unknown}."
             printf '%s\n' "$KS_SIGNING" | sed 's/^/- /'
             echo "- SHA256SUMS lists the SHA-256 of every file; each file also has a build-provenance attestation."
+            # release-beta script: begin
+            for p in $KS_BETA; do
+              [[ "$KS_PLATFORM" == all || "$KS_PLATFORM" == "$p" ]] || continue
+              case "$p" in mac) name=macOS ;; windows) name=Windows ;; chrome) name=Chrome ;; esac
+              echo "- **$name: Beta**, accepted on automated checks (build, tests, install, start, uninstall), not yet tried by hand on real hardware."
+            done
+            # release-beta script: end
           } >> notes.md
           cat notes.md
       - name: Rehearsal - keep the notes, create no release

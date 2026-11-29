@@ -30,6 +30,9 @@ export const TRACKING_SDKS = [
   "rollbar", "honeybadger", "@sentry/", "react-ga", "ga4", "plausible", "matomo", "logrocket", "fullstory", "hotjar",
 ];
 
+/** The line in an app's specs/progress.md that records the owner's test on a real Windows PC. */
+export const WINDOWS_PASS = /^[\s>*-]*(?:\*\*)?Windows hands-on pass(?:\*\*)?:(?:\*\*)?\s*\d{4}-\d{2}-\d{2}\b/m;
+
 /** How a workflow or script builds for, or asks for, an Intel Mac. */
 export const INTEL_MAC = [
   [/macos-\d+-intel|macos-1[345]-large|macos-13\b/, "is an Intel macOS runner"],
@@ -136,6 +139,19 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     for (const [re, what] of INTEL_MAC) {
       const m = re.exec(t);
       if (m) problems.push(`${rel(f)}: "${m[0]}" ${what}; macOS builds are Apple silicon (arm64) only`);
+    }
+  }
+
+  // Windows is a beta until the owner has tested the app by hand on a real PC: the release
+  // labels it so by default, and turning that off needs the pass recorded in specs/progress.md.
+  for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)))) {
+    const t = read(f).replace(/^\s*#.*$/gm, "");
+    const windows = /^\s*windows-module\s*:\s*["']?:/m.test(t) || (/tauri-app-release-publish\.yml/.test(t) && /windows/i.test(t));
+    if (!windows) continue;
+    for (const m of t.matchAll(/^\s*beta-platforms\s*:\s*(.*?)\s*(?:#.*)?$/gm)) {
+      const value = m[1].replace(/^(["'])(.*)\1$/, "$2");
+      if (value.split(/\s+/).includes("windows") || WINDOWS_PASS.test(read(join(root, "specs/progress.md")))) continue;
+      problems.push(`${rel(f)}: beta-platforms ${m[1] || '""'} leaves Windows out, but specs/progress.md records no "Windows hands-on pass: YYYY-MM-DD" by the owner`);
     }
   }
 

@@ -114,6 +114,10 @@ on:
         description: "The files that pin those sources (globs, one per line, e.g. gradle/bundled-ffmpeg.gradle.kts); a change in them starts a new cache. Needed with native-cache-paths and native-cache-env."
         type: string
         default: ""
+      beta-platforms:
+        description: "Platforms whose release notes call them Beta, space-separated (android google-tv mac windows). Windows is one until the owner has tested the app by hand on a real PC: pass \"\" only with that pass recorded in specs/progress.md (ks-suite-check)."
+        type: string
+        default: "windows"
       node:
         description: "Set up Node (the ks-utility language-file tools need it)."
         type: boolean
@@ -200,6 +204,7 @@ jobs:
         env:
           REQUIRE_MAIN: ${{ inputs.require-main }}
           MAC_INTEL: ${{ inputs.mac-intel }}
+          BETA: ${{ inputs.beta-platforms }}
           REHEARSE: ${{ inputs.version }}
           REHEARSE_PLATFORM: ${{ inputs.platform }}
           ANDROID_MODULE: ${{ inputs.android-module }}
@@ -207,6 +212,9 @@ jobs:
           MAC_MODULE: ${{ inputs.mac-module }}
           WINDOWS_MODULE: ${{ inputs.windows-module }}
         run: |
+          for p in $BETA; do
+            case "$p" in android|google-tv|mac|windows) ;; *) echo "::error::beta-platforms: unknown platform '$p' (android, google-tv, mac, windows)."; exit 1 ;; esac
+          done
           if [ "$MAC_INTEL" = "true" ]; then
             echo "::error::mac-intel is retired: KS-Suite macOS builds are Apple silicon (arm64) only. Remove mac-intel from this app's release.yml."
             exit 1
@@ -1151,6 +1159,7 @@ jobs:
           ANDROID: ${{ needs.version.outputs.phone == 'true' || needs.version.outputs.tv == 'true' }}
           MAC: ${{ needs.version.outputs.mac }}
           WINDOWS: ${{ needs.version.outputs.windows }}
+          BETA: ${{ inputs.beta-platforms }}
         run: |
           # A draft left by an earlier run is replaced; a published release is never changed.
           if state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
@@ -1163,9 +1172,19 @@ jobs:
             [ "$ANDROID" != true ] || echo "- Android: signed with the suite's key, signature verified before publishing."
             [ "$MAC" != true ] || echo "- macOS: not signed with an Apple Developer ID (open it with right-click, Open, the first time)."
             [ "$WINDOWS" != true ] || echo "- Windows: not code-signed (SmartScreen may ask once)."
+            # release-beta script: begin
+            beta() { [[ " $BETA " == *" $1 "* ]]; }
+            note="accepted on automated checks (build, tests, install, start, uninstall), not yet tried by hand on real hardware."
+            if beta android && [[ "$PLATFORM" == all || "$PLATFORM" == android ]] && [ "$ANDROID" = true ]; then echo "- **Android: Beta**, $note"; fi
+            if beta google-tv && [[ "$PLATFORM" == all || "$PLATFORM" == google-tv ]] && [ "$ANDROID" = true ]; then echo "- **Google TV: Beta**, $note"; fi
+            if beta mac && [ "$MAC" = true ]; then echo "- **macOS: Beta**, $note"; fi
+            if beta windows && [ "$WINDOWS" = true ]; then echo "- **Windows: Beta**, $note"; fi
+            # release-beta script: end
             echo "- SHA256SUMS lists the SHA-256 of every file; each file also has a build-provenance attestation."
           } > notes.md
           cat notes.md
+          # A release of one platform that is a beta says so in its title too.
+          tail=""; if [ "$PLATFORM" != all ] && [[ " $BETA " == *" $PLATFORM "* ]]; then tail=" (Beta)"; fi
           case "$PLATFORM" in
             all) title="$NAME $VERSION" ;;
             android) title="$NAME for Android $VERSION" ;;
@@ -1173,6 +1192,7 @@ jobs:
             mac) title="$NAME for macOS $VERSION" ;;
             windows) title="$NAME for Windows $VERSION" ;;
           esac
+          title="$title$tail"
           cp release/meta/SHA256SUMS release/files/SHA256SUMS
           if [ "$RELEASE" = true ]; then
             gh release create "$TAG" --draft --verify-tag --notes-file notes.md --generate-notes --title "$title" release/files/*

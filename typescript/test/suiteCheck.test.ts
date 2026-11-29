@@ -88,6 +88,26 @@ test("macOS is Apple silicon only: no Intel or universal build, in workflows and
   assert.deepEqual(check(root), []);
 });
 
+test("Windows stops being a beta only with the owner's recorded pass", () => {
+  const w = ".github/workflows/release.yml";
+  const app = (value: string | null, progress = "") => {
+    const root = goodApp();
+    write(root, w, `    with:\n      windows-module: ":desktop:windows"\n${value === null ? "" : `      beta-platforms: ${value}\n`}`);
+    if (progress) write(root, "specs/progress.md", progress);
+    return check(root).filter((p) => /beta-platforms/.test(p));
+  };
+  assert.deepEqual(app(null), [], "a beta by default");
+  assert.deepEqual(app('"windows mac"'), []);
+  assert.equal(app('""').length, 1);
+  assert.equal(app("mac").length, 1);
+  assert.equal(app('""', "Windows is untested by hand. Windows hands-on pass: pending\n").length, 1);
+  assert.deepEqual(app('""', "# Progress\n\n- **Windows hands-on pass:** 2026-12-01, v1.4.0 on the owner's PC.\n"), []);
+  assert.deepEqual(app('""', "Windows hands-on pass: 2026-12-01\n"), []);
+  const noWindows = goodApp();
+  write(noWindows, w, '    with:\n      beta-platforms: ""\n');
+  assert.deepEqual(check(noWindows), [], "no Windows build");
+});
+
 test("a Tauri pin that is not the newest tag fails; the newest passes", () => {
   const root = goodApp();
   write(root, "shared/package.json", '{"dependencies": {"ks-utility": "git+https://github.com/kumasumit/ks-utility.git#v0.13.2"}}');

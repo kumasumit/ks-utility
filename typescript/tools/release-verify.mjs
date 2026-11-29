@@ -20,7 +20,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -272,7 +272,8 @@ async function staysUp(what, command, args) {
   closeSync(out);
   const text = readFileSync(log, "utf8").slice(-4000);
   if (exit !== null) return [`${what} ended within ${ALIVE_MS / 1000} s (${exit})\n${text}`];
-  child.kill("SIGKILL");
+  // On Windows the launcher's children go too, or the uninstall finds its files in use.
+  if (process.platform === "win32") { try { run("taskkill", ["/PID", String(child.pid), "/T", "/F"]); } catch { child.kill("SIGKILL"); } } else child.kill("SIGKILL");
   console.log(`${what}: still running after ${ALIVE_MS / 1000} s`);
   return /Exception in thread "main"|NoClassDefFoundError|UnsatisfiedLinkError/.test(text) ? [`${what} reports an error while starting\n${text}`] : [];
 }
@@ -288,14 +289,36 @@ async function startDmg(file, version) {
 
 const UNINSTALL = "@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')";
 
+/** Removes what was installed, and requires Windows to list it no longer. */
+function uninstallWindows(file, kind, name, entry) {
+  if (kind === "msi") powershell("$p = Start-Process msiexec -ArgumentList '/x',('\"' + $env:KS_FILE + '\"'),'/qn','/norestart' -Wait -PassThru; if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw \"msiexec ended with $($p.ExitCode)\" }", { KS_FILE: resolve(file) });
+  else powershell("Start-Process -FilePath $env:KS_UNINSTALL.Trim([char]34) -ArgumentList '/S' -Wait", { KS_UNINSTALL: entry.UninstallString ?? "" });
+  // An NSIS uninstaller goes on after it returns: wait for the entry to disappear.
+  powershell(`$until = (Get-Date).AddSeconds(60); do { $e = Get-ItemProperty ${UNINSTALL} -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $env:KS_NAME }; if ($null -eq $e) { exit 0 }; Start-Sleep -Seconds 2 } while ((Get-Date) -lt $until); throw "Windows still lists $env:KS_NAME"`, { KS_NAME: name });
+}
+
+/** The run's record of what Windows did with the file (the evidence a beta is accepted on). */
+export function evidenceTable(file, evidence) {
+  return [`### Windows evidence: ${basename(file)}`, "", "| Check | Result |", "|---|---|", ...evidence.map(([what, ok]) => `| ${what} | ${ok ? "passed" : "**failed**"} |`), ""].join("\n");
+}
+
+function windowsEvidence(file, evidence, problems) {
+  const table = evidenceTable(file, evidence);
+  console.log(table);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);
+  return problems;
+}
+
 async function startWindows(file, kind, version) {
   const name = readIdentity(file, kind).name;
+  const evidence = [];
+  const step = (what, found) => { evidence.push([what, found.length === 0]); return found; };
   if (kind === "msi") powershell("$p = Start-Process msiexec -ArgumentList '/i',('\"' + $env:KS_FILE + '\"'),'/qn','/norestart' -Wait -PassThru; if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit 1 }", { KS_FILE: resolve(file) });
   else powershell("$p = Start-Process -FilePath $env:KS_FILE -ArgumentList '/S' -Wait -PassThru; if ($p.ExitCode -ne 0) { exit 1 }", { KS_FILE: resolve(file) });
-  const entry = JSON.parse(powershell(`$e = Get-ItemProperty ${UNINSTALL} -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $env:KS_NAME } | Select-Object -First 1 DisplayVersion, InstallLocation; if ($null -eq $e) { 'null' } else { $e | ConvertTo-Json -Compress }`, { KS_NAME: name }));
-  if (!entry) return [`${basename(file)}: installed, but Windows lists no program "${name}"`];
+  const entry = JSON.parse(powershell(`$e = Get-ItemProperty ${UNINSTALL} -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $env:KS_NAME } | Select-Object -First 1 DisplayVersion, InstallLocation, UninstallString; if ($null -eq $e) { 'null' } else { $e | ConvertTo-Json -Compress }`, { KS_NAME: name }));
+  if (!entry) return windowsEvidence(file, [["install", false]], [`${basename(file)}: installed, but Windows lists no program "${name}"`]);
   console.log(`${basename(file)}: installed, Windows reports ${entry.DisplayVersion}`);
-  const problems = entry.DisplayVersion === installerWant(version, entry.DisplayVersion) ? [] : [`${basename(file)}: Windows reports the installed version ${entry.DisplayVersion}`];
+  const problems = step("install, with the release's version", entry.DisplayVersion === installerWant(version, entry.DisplayVersion) ? [] : [`${basename(file)}: Windows reports the installed version ${entry.DisplayVersion}`]);
   // The program's own exe: the one in its folder that carries the product's name.
   const exe = powershell(
     "$dirs = @(\"$env:KS_DIR\".Trim([char]34), "+
@@ -303,8 +326,15 @@ async function startWindows(file, kind, version) {
     "$all = $dirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter *.exe } | Where-Object { $_.Name -notmatch '^unins' }; " +
     "$best = @($all | Where-Object { $_.BaseName -eq $env:KS_NAME }) + @($all | Where-Object { $_.VersionInfo.ProductName -eq $env:KS_NAME }) + @($all); if ($best.Count) { $best[0].FullName }",
     { KS_NAME: name, KS_DIR: entry.InstallLocation ?? "" });
-  if (!exe) return [...problems, `${basename(file)}: no program file found after installing`];
-  return [...problems, ...(await staysUp(basename(file), exe, []))];
+  problems.push(...step("start, still running after 20 s", exe ? await staysUp(basename(file), exe, []) : [`${basename(file)}: no program file found after installing`]));
+  let removal = [];
+  try {
+    uninstallWindows(file, kind, name, entry);
+  } catch (e) {
+    removal = [`${basename(file)}: does not uninstall: ${`${e.stderr ?? ""}`.trim() || e.message}`];
+  }
+  problems.push(...step("uninstall", removal));
+  return windowsEvidence(file, evidence, problems);
 }
 
 async function startApk(file, previousFile, version, tag) {

@@ -2,6 +2,7 @@
 // workflows keep: draft, verify with a read-only token, approval, publish.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, builtVersionProblems, classify, command, identityProblems, parseSums, pretendRelease, previousRelease, publishedProblems, sumProblems, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, builtVersionProblems, classify, command, evidenceTable, identityProblems, parseSums, pretendRelease, previousRelease, publishedProblems, sumProblems, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -112,6 +113,32 @@ test("after publishing: published, no pre-release, and latest only for a plain t
   assert.deepEqual(publishedProblems(ok, { tag_name: "v1.2.0" }, "mac-v1.3.0"), []);
   assert.match(publishedProblems({ draft: true, prerelease: true }, { tag_name: "v1.1.0" }, "v1.2.0").join(), /still a draft.*pre-release.*latest release is v1\.1\.0/);
   assert.match(publishedProblems(ok, { tag_name: "mac-v1.3.0" }, "mac-v1.3.0").join(), /marked latest/);
+});
+
+test("Windows evidence is written as a table", () => {
+  const table = evidenceTable("x/app-v1.0.0-windows-x64.msi", [["install", true], ["uninstall", false]]);
+  assert.match(table, /### Windows evidence: app-v1\.0\.0-windows-x64\.msi/);
+  assert.match(table, /\| install \| passed \|\n\| uninstall \| \*\*failed\*\* \|/);
+});
+
+test("release notes call the beta platforms Beta, and only those the release holds", () => {
+  const script = (name: string) => {
+    const w = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+    return w.slice(w.indexOf("# release-beta script: begin"), w.indexOf("# release-beta script: end"));
+  };
+  const run = (name: string, env: Record<string, string>) =>
+    spawnSync("bash", ["-eo", "pipefail", "-c", script(name)], { encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+  const kotlin = (BETA: string, PLATFORM: string, MAC = "true", WINDOWS = "true") =>
+    run("kotlin-app-release.yml", { BETA, PLATFORM, MAC, WINDOWS, ANDROID: "true" });
+  const all = kotlin("windows", "all");
+  assert.equal(all.status, 0, all.stderr);
+  assert.equal(all.stdout.match(/Beta/g)?.length, 1);
+  assert.match(all.stdout, /\*\*Windows: Beta\*\*/);
+  assert.equal(kotlin("", "all").stdout, "");
+  assert.equal(kotlin("windows", "mac", "true", "false").stdout, "", "a Mac release says nothing about Windows");
+  const tauri = (KS_BETA: string, KS_PLATFORM: string) => run("tauri-app-release-publish.yml", { KS_BETA, KS_PLATFORM }).stdout;
+  assert.match(tauri("windows", "all"), /\*\*Windows: Beta\*\*/);
+  assert.equal(tauri("windows", "mac"), "");
 });
 
 test("the files and updater commands on a release folder", async () => {
