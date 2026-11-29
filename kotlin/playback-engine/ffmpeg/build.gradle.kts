@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
-group = "com.ks.jaiplayer"
+group = "com.ks.playbackengine" // internal: hosts depend on com.ks:playback-engine only
 
 val abis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val minSdkLevel = libs.versions.androidMinSdk.get().toInt()

@@ -9,10 +9,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.android.kmp.library)
+    alias(libs.plugins.android.library) apply false // ffmpeg/
 }
 
-// The coordinates a host app's included build resolves: com.ks.jaiplayer:playback.
-group = "com.ks.jaiplayer"
+// The coordinates a host app's included build resolves: com.ks:playback-engine.
+group = "com.ks"
 
 kotlin {
     jvmToolchain(17)
@@ -63,7 +64,7 @@ kotlin {
             implementation(libs.media3.ui.compose)
             implementation(libs.kotlinx.coroutines.android)
             // AC-3 and E-AC-3 when the device has no working decoder (specs/plan-audio-codecs.md).
-            implementation(project(":shared:ffmpeg"))
+            implementation(project(":ffmpeg"))
         }
     }
 }

@@ -1,0 +1,25 @@
+// The playback engine (specs/playback-module.md), a Gradle build of its own so that an app that
+// does not use it builds as before: a host adds includeBuild("ks-utility/kotlin/playback-engine")
+// and depends on "com.ks:playback-engine". The FFmpeg decoder (ffmpeg/) is an internal part.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        // Google's copy of Maven Central, used when Central refuses a CI runner (rate limits).
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
+    }
+}
+
+rootProject.name = "playback-engine"
+
+include(":ffmpeg")
