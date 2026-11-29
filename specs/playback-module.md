@@ -41,11 +41,11 @@ Calls return at once and an engine never throws for media it cannot play: it rep
 
 1. The app already has the `ks-utility/` submodule; pin it to a commit or tag that holds the engine.
 2. In `settings.gradle.kts`: `includeBuild("ks-utility/kotlin/playback-engine")` (beside `ks-utility/kotlin`).
-3. `implementation("com.ks:playback-engine")`. Use the Kotlin, Compose Multiplatform and Android Gradle plugin versions of the engine's `gradle/libs.versions.toml`.
+3. `implementation("com.ks:playback-engine")`. Use the Kotlin, Compose Multiplatform and Android Gradle plugin versions of the engine's `gradle/libs.versions.toml`.  The app declares a Kotlin Gradle plugin of that version in its root build (`apply false` is enough), or the Android plugin compiles with its own older Kotlin and cannot read the engine.
 4. Android: set `ndkVersion` to that catalogue's `androidNdk` (to strip the native library); the build needs that NDK and CMake, and downloads FFmpeg's source into `ks-utility/kotlin/playback-engine/build/ffmpeg-download`. The included build finds the SDK by `ANDROID_HOME` (or its own `local.properties`, which is not read from the app's). The host declares the `INTERNET` permission, and `usesCleartextTraffic` if it plays plain http.
 5. Desktop: the app must carry libVLC 3.x with its LGPL plugins and pass its folder to `VlcPlayerEngine.create`: `apply(from = rootProject.file("ks-utility/kotlin/playback-engine/bundled-vlc.gradle.kts"))` builds that copy ([Bundled libVLC](https://github.com/kumasumit/ks-jaiplayer/blob/dev/specs/plan-bundled-vlc-and-plugins.md)). macOS options as in KS JaiPlayer's `desktop/mac` `Main.kt` (`MAC_VLC_ARGS`, `MAC_HARDWARE_DECODING`). For the macOS video layer, build `native/JaiVideoLayer.m` into the app's resources, pass `MacVideoLayer.load()` as `videoOutput`, set the system property `compose.interop.blending=true` before the window opens, and keep the app's background clear where the video is. Without it the surface draws the frames itself.
 
-`sample-host/` is the smallest host of each kind and is built by CI.
+`sample-host/` is the smallest host of each kind, and `sample-host/included/` one that takes the engine with `includeBuild` as an app does; CI builds them. An app moving from `playback-v1.0.0` renames its imports (`com.ks.jaiplayer` → `com.ks.utility.playbackengine`), drops the `ks-jaiplayer` submodule and its `includeBuild`, and applies the libVLC script and builds the video layer from the engine's folder.
 
 ## Building and testing here
 

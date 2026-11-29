@@ -18,7 +18,9 @@ plugins {
 // The public API is written down in api/: `./gradlew apiCheck` fails on a change to it, and
 // `./gradlew apiDump` records an intended one (specs/playback-contract.md).
 apiValidation {
-    ignoredProjects += listOf("ffmpeg", "desktop", "android")
+    ignoredProjects += "ffmpeg"
+    // The sample hosts exist only when this build runs by itself (settings.gradle.kts).
+    if (gradle.parent == null) ignoredProjects += listOf("desktop", "android")
 }
 
 // The coordinates a host app's included build resolves: com.ks:playback-engine.

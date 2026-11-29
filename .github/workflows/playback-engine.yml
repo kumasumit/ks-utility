@@ -39,6 +39,8 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
       - name: Public API unchanged, unit tests, both libraries, and a host with R8
         run: ./gradlew apiCheck desktopTest assemble :sample-host:android:assembleRelease
+      - name: An app that includes the engine builds
+        run: ./gradlew -p sample-host/included assembleRelease
 
   macos:
     name: macOS playback
