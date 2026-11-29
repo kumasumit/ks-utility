@@ -1,5 +1,6 @@
 # 2026-11-29
 
+* **Update**: [Release workflow](release-workflow.md) "Faster DEV builds" (new, for the next tag): DEV builds write and read Gradle's cache and an optional native cache, and may leave out tests the app's CI passed for the commit; releases and production rehearsals use no cache and always test.
 * **Update**: [Usage](usage.md): `v0.20.0` tagged at `d735e0a`, with the owner's approval of that commit.
 * **Update**: fix in both release workflows ([Release workflow](release-workflow.md) "Production rehearsal"): the rehearsal's draft names no target commit; the first rehearsal stopped there with HTTP 403.
 * **Update**: the next tag is `v0.20.0` (new behaviour raises MINOR); the specs name it. [Release workflow](release-workflow.md) "Production rehearsal": it waits for the `production` approval before anything is signed, and keeps no production-signed file as an artifact (encrypted between jobs, kept only in the draft).

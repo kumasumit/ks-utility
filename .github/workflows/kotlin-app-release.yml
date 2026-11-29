@@ -94,6 +94,22 @@ on:
         description: "Gradle tasks run on macOS and Windows before packaging. Empty: none."
         type: string
         default: ""
+      ci-workflow:
+        description: "DEV builds only: the app's CI workflow file (e.g. ci.yml). With ci-tested, a DEV build leaves out tests that a successful run of it already ran for the same commit."
+        type: string
+        default: ""
+      ci-tested:
+        description: "The builds whose test tasks that CI workflow runs in full on the same system, space-separated: android (test-tasks on Linux), mac and windows (desktop-test-tasks). Empty: every DEV build tests."
+        type: string
+        default: ""
+      native-cache-paths:
+        description: "DEV builds only: folders to keep between runs, one per line, for what the app downloads or builds from pinned sources and checks by hash (e.g. build/ffmpeg-download)."
+        type: string
+        default: ""
+      native-cache-files:
+        description: "The files that pin those sources (globs, one per line, e.g. gradle/bundled-ffmpeg.gradle.kts); a change in them starts a new cache. Needed with native-cache-paths."
+        type: string
+        default: ""
       node:
         description: "Set up Node (the ks-utility language-file tools need it)."
         type: boolean
@@ -153,6 +169,7 @@ jobs:
       days: ${{ steps.variant.outputs.days }}
       tag: ${{ steps.variant.outputs.tag }}
       draft_tag: ${{ steps.variant.outputs.draft_tag }}
+      ci_passed: ${{ steps.ci.outputs.passed }}
       tools_ref: ${{ steps.suite.outputs.ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -279,6 +296,26 @@ jobs:
             if [ "$PLATFORM" = all ]; then echo "tag=v$NAME"; else echo "tag=$PLATFORM-v$NAME"; fi
             echo "draft_tag=ks-rehearsal-$GITHUB_RUN_ID"
           fi >> "$GITHUB_OUTPUT"
+
+      # A DEV build only: did the app's CI already pass for exactly this commit? Any doubt (no
+      # such run, still running, an unreadable answer) and the DEV build runs its tests itself.
+      - name: CI of this commit
+        id: ci
+        if: steps.variant.outputs.prod != 'true' && inputs.ci-workflow != '' && inputs.ci-tested != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI: ${{ inputs.ci-workflow }}
+          TESTED: ${{ inputs.ci-tested }}
+        run: |
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$GITHUB_SHA&status=success&per_page=20" \
+            --jq '[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion == "success") | .html_url] | first // ""' || true)"
+          if [[ "$runs" == https://* ]]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$CI passed for this commit ($runs): its tests are not run again for $TESTED."
+            echo "Tests for $TESTED: passed in [$CI]($runs) for this commit." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::no successful $CI run for this commit yet: this DEV build runs the tests."
+          fi
 
       # ks-suite-check (specs/suite-check.md): the suite rules that code can check, from
       # ks-utility's newest tag, which the app's pin must also be. A failure stops the release
@@ -581,7 +618,19 @@ jobs:
           systemProp.org.gradle.internal.repository.max.retries=6
           systemProp.org.gradle.internal.repository.initial.backoff=2000
           PROPS
+      # DEV builds write Gradle's cache (dependencies and the build cache) on dev and read it
+      # everywhere; a production build and its rehearsal use no cache at all.
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: Restore the native sources and builds
+        id: native
+        if: needs.version.outputs.prod != 'true' && inputs.native-cache-paths != '' && inputs.native-cache-files != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ inputs.native-cache-paths }}
+          key: ks-native-android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
 
       # The keystore goes into the runner's temp folder, readable by this user only, and is
       # opened once here so a wrong password or alias fails before the build.
@@ -609,7 +658,7 @@ jobs:
           echo "cert_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
 
       - name: Tests
-        if: inputs.test-tasks != ''
+        if: inputs.test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'android'))
         run: ./gradlew ${{ inputs.test-tasks }}
 
       - name: Build release APK and AAB
@@ -704,6 +753,12 @@ jobs:
             cp "$TV_AAB" "dist/$BASE-google-tv$SUFFIX.aab"
           fi
 
+      - name: Keep the native sources and builds
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ inputs.native-cache-paths }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
       - name: Check the built version
@@ -735,6 +790,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ needs.version.outputs.prefix }}android
+          compression-level: 0 # installers are compressed already
           path: dist/
           if-no-files-found: error
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
@@ -785,9 +841,21 @@ jobs:
           systemProp.org.gradle.internal.repository.max.retries=6
           systemProp.org.gradle.internal.repository.initial.backoff=2000
           PROPS
+      # DEV builds write Gradle's cache (dependencies and the build cache) on dev and read it
+      # everywhere; a production build and its rehearsal use no cache at all.
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: Restore the native sources and builds
+        id: native
+        if: needs.version.outputs.prod != 'true' && inputs.native-cache-paths != '' && inputs.native-cache-files != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ inputs.native-cache-paths }}
+          key: ks-native-mac-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
       - name: Tests
-        if: inputs.desktop-test-tasks != ''
+        if: inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'mac'))
         run: ./gradlew ${{ inputs.desktop-test-tasks }}
       # Not signed with a Developer ID yet: the dmg is ad-hoc signed, and the first open needs
       # System Settings › Privacy & Security › Open Anyway.
@@ -805,6 +873,12 @@ jobs:
           dmg="$(find "$dir/build/compose/binaries" -name '*.dmg' | sed -n '1p')"
           [ -s "$dmg" ] || { echo "::error::No dmg under $dir/build/compose/binaries."; exit 1; }
           mkdir -p dist && cp "$dmg" "dist/$NAME"
+      - name: Keep the native sources and builds
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ inputs.native-cache-paths }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
       - name: Check the built version
@@ -827,6 +901,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ needs.version.outputs.prefix }}macos-${{ matrix.arch }}
+          compression-level: 0 # installers are compressed already
           path: dist/
           if-no-files-found: error
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
@@ -868,9 +943,21 @@ jobs:
           systemProp.org.gradle.internal.repository.max.retries=6
           systemProp.org.gradle.internal.repository.initial.backoff=2000
           PROPS
+      # DEV builds write Gradle's cache (dependencies and the build cache) on dev and read it
+      # everywhere; a production build and its rehearsal use no cache at all.
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: Restore the native sources and builds
+        id: native
+        if: needs.version.outputs.prod != 'true' && inputs.native-cache-paths != '' && inputs.native-cache-files != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ inputs.native-cache-paths }}
+          key: ks-native-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
       - name: Tests
-        if: inputs.desktop-test-tasks != ''
+        if: inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'windows'))
         run: ./gradlew ${{ inputs.desktop-test-tasks }}
       # Not Authenticode-signed yet: SmartScreen warns on first run (More info › Run anyway).
       - name: Build the msi
@@ -887,6 +974,12 @@ jobs:
           msi="$(find "$dir/build/compose/binaries" -name '*.msi' | sed -n '1p')"
           [ -s "$msi" ] || { echo "::error::No msi under $dir/build/compose/binaries."; exit 1; }
           mkdir -p dist && cp "$msi" "dist/$NAME"
+      - name: Keep the native sources and builds
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ inputs.native-cache-paths }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
       - name: Check the built version
@@ -911,6 +1004,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ needs.version.outputs.prefix }}windows
+          compression-level: 0 # installers are compressed already
           path: dist/
           if-no-files-found: error
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
@@ -1069,6 +1163,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ needs.version.outputs.prefix }}release-files
+          compression-level: 0 # installers are compressed already
           path: release/
           if-no-files-found: error
           retention-days: ${{ needs.version.outputs.days }}

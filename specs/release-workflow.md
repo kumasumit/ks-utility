@@ -252,6 +252,40 @@ A Tauri app passes the same input to the check, checks out its `production-commi
 
 A DEV build (a manual run without `production-commit`) runs the same verify jobs on its own files; every problem is a warning, so a DEV build's expected differences (its ID, name and version) show there. Nothing is attested, drafted or published. Publishing itself first runs on a real tag.
 
+## Faster DEV builds
+From `v0.21.0`. A DEV build is made to be quick; a release and a production rehearsal change in nothing, and no check, signing step or verification is left out.
+
+| What | DEV build | Release, production rehearsal |
+|---|---|---|
+| Gradle's cache (dependencies, wrapper, build cache), by `setup-gradle` | Written by runs on `dev`, read by every DEV build | No cache at all |
+| `native-cache-paths` | Restored; saved by runs on `dev`, keyed on the system, chip and `native-cache-files` | Not used |
+| Tests the app's CI passed for the same commit | Left out, for the builds in `ci-tested` | Always run |
+| Build and release-file artifacts | Not compressed again | The same |
+
+Inputs of `kotlin-app-release.yml`:
+
+| Input | Meaning |
+|---|---|
+| `ci-workflow` | The app's CI workflow file, e.g. `ci.yml`. The version job asks GitHub for a successful run of it (a push or a manual run) for the commit. No answer, or none yet: the DEV build tests |
+| `ci-tested` | `android`, `mac`, `windows`, space-separated: only a build whose test tasks that CI runs **in full on the same system** |
+| `native-cache-paths` | Folders to keep, one per line: only what the app's build checks against a pinned hash before using, such as a download folder |
+| `native-cache-files` | The files that pin those sources, one glob per line |
+
+What an app does:
+
+- **Cancel a superseded DEV build.** Only the caller can: replace its `concurrency` with the one below. A newer manual run for the same branch and platform cancels the older one; tags and production rehearsals are never cancelled.
+
+  ```yaml
+  concurrency:
+    group: release-${{ github.ref }}-${{ inputs.platform || 'all' }}-${{ inputs.production-commit && 'rehearsal' || 'dev' }}
+    cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.production-commit }}
+  ```
+
+- **Make native builds cacheable.** A task that builds from pinned source (FFmpeg, libVLC) is only skipped when Gradle's build cache can restore it: declare every input, **including the system and chip** and the source's hash (otherwise one Mac's build could be restored on the other), declare the outputs, and add `outputs.cacheIf { true }`.
+- **Dispatch after CI** when `ci-tested` is set, to gain from it.
+
+The Tauri apps build in their own jobs: the same `concurrency` and their own caches apply; the shared Tauri workflows hold nothing to speed up.
+
 ## Which version an app calls
 From `v0.18.0`, an app calls every shared workflow at `@main` (`kumasumit/ks-utility/.github/workflows/<name>.yml@main`), not at a tag, and [ks-suite-check](suite-check.md) fails a release that calls one at anything else:
 
