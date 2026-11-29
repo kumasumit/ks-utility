@@ -195,6 +195,8 @@ test("Google TV and Chrome tags", () => {
   const one = parseRelease(release("v1.2.0", [asset("ks-app-v1.2.0.apk", 9), asset("ks-app-v1.2.0-extension.zip", 9)]), repo)!;
   assert.equal(pickAsset(both.assets, "google-tv", repo)?.name, "ks-app-v1.2.0-google-tv.apk");
   assert.equal(pickAsset(one.assets, "google-tv", repo)?.name, "ks-app-v1.2.0.apk", "no TV build: the plain APK");
+  const biggerTv = parseRelease(release("v1.2.0", [asset("ks-app-v1.2.0.apk", 5), asset("ks-app-v1.2.0-google-tv.apk", 9)]), repo)!;
+  assert.equal(pickAsset(biggerTv.assets, "android", repo)?.name, "ks-app-v1.2.0.apk", "a phone never takes the TV build, however large");
   assert.equal(pickAsset(one.assets, "chrome", repo), null, "an extension has no installer");
   const list = JSON.stringify([JSON.parse(release("chrome-v2.1.0", [])), JSON.parse(release("v2.0.0", [asset("ks-app-v2.0.0.apk")]))]);
   const found = parseReleases(JSON.parse(list), repo, "chrome");

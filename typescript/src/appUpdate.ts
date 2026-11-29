@@ -255,7 +255,7 @@ function rank(name: string, platform: Platform, repo: Repo): number {
       return hasAny(n, X64) ? 2 : 1;
     }
     case "android":
-      return n.endsWith(".apk") ? 2 : 0;
+      return n.endsWith(".apk") && !TV.test(n) ? 2 : 0;
     case "google-tv":
       return n.endsWith(".apk") ? (TV.test(n) ? 2 : 1) : 0;
     case "chrome":

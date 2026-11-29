@@ -25,6 +25,7 @@ test("each release file has a kind and a platform", () => {
   assert.deepEqual(files("1.0.0").map((f) => `${classify(f).kind} ${classify(f).platform}`), ["apk android", "apk google-tv", "dmg macos-arm64", "dmg macos-x64", "msi windows-x64"]);
   assert.deepEqual(classify("ks-app-extension-v1.0.0.zip"), { kind: "extension", platform: "chrome" });
   assert.equal(classify("ffmpeg-7.1.tar.xz"), null);
+  assert.equal(classify("app-release.apk", "google-tv-v1.0.0").platform, "google-tv", "a TV-only app's APK");
 });
 
 function folder(contents: Record<string, string>): string {
@@ -65,6 +66,14 @@ test("the previous release is the newest published one below this version with s
   assert.equal(find("x.apk").asset, "ks-app-v1.1.0.apk");
   assert.equal(find("x-windows-x64.msi").version, "1.1.5");
   assert.equal(previousRelease(list, "1.0.0", classify("x.apk"), updater), null, "a first release");
+});
+
+test("a TV-only app's own tags find its previous release", () => {
+  const list = [release("google-tv-v1.1.0", ["app-release.apk"])];
+  const target = classify("app-release.apk", "google-tv-v1.2.0");
+  assert.equal(previousRelease(list, "1.2.0", target, updater).version, "1.1.0");
+  const draft = release("google-tv-v1.2.0", ["app-release.apk"], { draft: true });
+  assert.deepEqual(updaterProblems(updater, draft, list, repo, target, "app-release.apk", "1.2.0", "1.1.0", "u"), []);
 });
 
 test("this updater and the previous one must take the release", () => {
@@ -118,6 +127,17 @@ test("the files and updater commands on a release folder", async () => {
   assert.match((await command("files", o)).join(), /not a draft.*pre-release/);
 });
 
+test("a production rehearsal builds only a commit of dev or main, never publishes and makes no tag", () => {
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml"]) {
+    const text = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+    assert.match(text, /merge-base --is-ancestor "\$COMMIT" origin\/dev/, name);
+  }
+  const kotlin = readFileSync(new URL("../../.github/workflows/kotlin-app-release.yml", import.meta.url), "utf8");
+  assert.match(kotlin, /echo "draft_tag=ks-rehearsal-\$GITHUB_RUN_ID"/);
+  assert.equal(kotlin.match(/ref: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.production-commit \|\| '' \}\}/g)?.length, 4, "every build checks out that commit");
+  assert.doesNotMatch(kotlin, /release == 'true' && secrets\./, "the production key goes with prod, not only a tag");
+});
+
 /** The jobs of a workflow: name and text. */
 function jobs(name: string): Map<string, string> {
   const text = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
@@ -142,5 +162,9 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
     assert.doesNotMatch(all.get("publish")!, /upload-artifact|gradlew|gh release (create|upload)/, `${name}: nothing is rebuilt or replaced`);
     assert.match(all.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published/);
     assert.match(all.get("discard")!, /gh release delete/);
+    // A production rehearsal: its draft has its own name, is always deleted, and publishing needs a tag.
+    assert.match(all.get("draft")!, /ks-rehearsal-\$GITHUB_RUN_ID|draft_tag/);
+    assert.match(all.get("draft")!, /--draft --target /);
+    assert.match(all.get("publish")!, name.startsWith("kotlin") ? /outputs\.release == 'true'/ : /github\.ref_type == 'tag'/);
   }
 });

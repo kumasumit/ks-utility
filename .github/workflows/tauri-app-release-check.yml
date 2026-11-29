@@ -21,6 +21,10 @@ on:
         description: "Rehearsal only: the version, X.Y.Z (a manual run passes its input). A tag run ignores it."
         type: string
         default: ""
+      production-commit:
+        description: "Production rehearsal (a manual run): a full commit SHA on dev or main. variant is prod; the publish workflow drafts, verifies and deletes; no tag, no publish."
+        type: string
+        default: ""
       platform:
         description: "Rehearsal only: all, or one platform from `platforms`, as its tag would. A tag run takes it from the tag."
         type: string
@@ -66,6 +70,9 @@ on:
       variant:
         description: "dev for a manual run (the DEV build: the app builds its DEV variant, e.g. tauri build --config tauri.dev.conf.json), prod for a tag."
         value: ${{ jobs.check.outputs.variant }}
+      production-commit:
+        description: "The production rehearsal's commit (empty otherwise): the app's build jobs check it out, and it is passed to the publish workflow."
+        value: ${{ jobs.check.outputs.production_commit }}
       dev-version:
         description: "The DEV build's version, X.Y.Z-dev+<commit> (empty for a release); its files are named <app>-dev-<dev-version>-<platform>.<ext>."
         value: ${{ jobs.check.outputs.dev_version }}
@@ -91,11 +98,23 @@ jobs:
       ks_utility: ${{ steps.suite.outputs.ks_utility }}
       variant: ${{ steps.variant.outputs.variant }}
       dev_version: ${{ steps.variant.outputs.dev_version }}
+      production_commit: ${{ steps.variant.outputs.production_commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
+      # The app builds a production rehearsal with its production signing, so only a commit of
+      # this repository's own dev or main may be given.
+      - name: The production rehearsal's commit
+        if: github.event_name == 'workflow_dispatch' && inputs.production-commit != ''
+        env:
+          COMMIT: ${{ inputs.production-commit }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "::error::production-commit must be a full commit SHA."; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" origin/dev 2>/dev/null || git merge-base --is-ancestor "$COMMIT" origin/main ||
+            { echo "::error::$COMMIT is not on dev or main."; exit 1; }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -199,12 +218,14 @@ jobs:
         env:
           KS_VERSION: ${{ steps.v.outputs.version }}
           KS_REHEARSAL: ${{ steps.v.outputs.rehearsal }}
+          KS_COMMIT: ${{ inputs.production-commit }}
         run: |
           # A release has no DEV version at all: dev_version stays empty.
-          if [ "$KS_REHEARSAL" = true ]; then
-            echo "variant=dev"; echo "dev_version=$KS_VERSION-dev+${GITHUB_SHA:0:7}"
+          if [ "$KS_REHEARSAL" = true ] && [ -z "$KS_COMMIT" ]; then
+            echo "variant=dev"; echo "dev_version=$KS_VERSION-dev+${GITHUB_SHA:0:7}"; echo "production_commit="
           else
             echo "variant=prod"; echo "dev_version="
+            if [ "$KS_REHEARSAL" = true ]; then echo "production_commit=$KS_COMMIT"; else echo "production_commit="; fi
           fi >> "$GITHUB_OUTPUT"
 
       - name: The tagged commit is on main

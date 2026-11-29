@@ -43,6 +43,10 @@ on:
         description: "From the check: true for a manual run."
         type: string
         required: true
+      production-commit:
+        description: "From the check: the production rehearsal's commit, or empty. Drafted, verified and deleted; never published."
+        type: string
+        default: ""
       files:
         description: "The release files, space-separated (e.g. ks-forge-v1.2.0-macos-arm64.dmg ks-forge-v1.2.0-windows-x64-setup.exe), each in exactly one artifact of the run."
         type: string
@@ -92,6 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.production-commit }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -100,7 +105,7 @@ jobs:
         env:
           KS_FILES: ${{ inputs.files }}
           KS_VERSION: ${{ inputs.version }}
-          KS_REHEARSAL: ${{ inputs.rehearsal }}
+          KS_REHEARSAL: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' }}
         run: |
           # A release's file names carry the tag's version and nothing of a DEV build.
           # release-names script: begin
@@ -127,7 +132,7 @@ jobs:
           (cd release/files && sha256sum $(ls | LC_ALL=C sort)) > release/meta/SHA256SUMS
           cat release/meta/SHA256SUMS
       - name: Build provenance for every file
-        if: inputs.rehearsal != 'true'
+        if: (inputs.rehearsal != 'true' || inputs.production-commit != '')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/files/*
@@ -160,10 +165,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Create the draft release
-        if: inputs.rehearsal != 'true'
+        if: (inputs.rehearsal != 'true' || inputs.production-commit != '')
         env:
           KS_TITLE: ${{ inputs.title }}
+          KS_COMMIT: ${{ inputs.production-commit }}
         run: |
+          # A production rehearsal's draft has its own name, which can never be a release tag.
+          checked="$KS_TAG"; [ -z "$KS_COMMIT" ] || KS_TAG="ks-rehearsal-$GITHUB_RUN_ID"
           if state=$(gh release view "$KS_TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             if [ "$state" = "true" ]; then
               gh release delete "$KS_TAG" --yes
@@ -173,20 +181,26 @@ jobs:
             fi
           fi
           cp release/meta/SHA256SUMS release/files/SHA256SUMS
-          gh release create "$KS_TAG" --draft --verify-tag --title "$KS_TITLE" --notes-file notes.md release/files/*
+          if [ -z "$KS_COMMIT" ]; then
+            gh release create "$KS_TAG" --draft --verify-tag --title "$KS_TITLE" --notes-file notes.md release/files/*
+          else
+            # A draft makes no tag, and this one is deleted after the verification.
+            { echo "**Production rehearsal. Never publish this draft.**"; echo; cat notes.md; } > rehearsal.md
+            gh release create "$KS_TAG" --draft --target "$KS_COMMIT" --title "Rehearsal (do not publish): $KS_TITLE" --notes-file rehearsal.md release/files/*
+          fi
           # What is verified from here on is what the draft holds, downloaded from it.
           rm -rf release/files && mkdir release/files
           gh release download "$KS_TAG" --dir release/files
           rm release/files/SHA256SUMS
           id="$(gh release view "$KS_TAG" --json databaseId --jq .databaseId)"
-          gh api "repos/$GH_REPO/releases/$id" > release/meta/release.json
+          gh api "repos/$GH_REPO/releases/$id" | jq --arg tag "$checked" '.tag_name = $tag' > release/meta/release.json
           gh api "repos/$GH_REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > release/meta/releases.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
           path: release/
           if-no-files-found: error
-          retention-days: ${{ inputs.rehearsal == 'true' && 14 || 30 }}
+          retention-days: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 1 || 14) || 30 }}
 
   verify-release:
     name: Verify release
@@ -201,11 +215,11 @@ jobs:
       KS_TAG: ${{ inputs.tag }}
       KS_VERSION: ${{ inputs.version }}
       KS_REHEARSAL: ${{ inputs.rehearsal }}
-      KS_MODE: ${{ inputs.rehearsal == 'true' && '--report' || '' }}
+      KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
           path: release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -227,7 +241,7 @@ jobs:
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           verify files
       - name: Attestation of every file
-        if: ${{ !cancelled() && inputs.rehearsal != 'true' }}
+        if: ${{ !cancelled() && (inputs.rehearsal != 'true' || inputs.production-commit != '') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -271,12 +285,12 @@ jobs:
       KS_TAG: ${{ inputs.tag }}
       KS_VERSION: ${{ inputs.version }}
       KS_REHEARSAL: ${{ inputs.rehearsal }}
-      KS_MODE: ${{ inputs.rehearsal == 'true' && '--report' || '' }}
+      KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
       KS_ONLY: macos-${{ matrix.arch }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
           path: release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -328,11 +342,11 @@ jobs:
       KS_TAG: ${{ inputs.tag }}
       KS_VERSION: ${{ inputs.version }}
       KS_REHEARSAL: ${{ inputs.rehearsal }}
-      KS_MODE: ${{ inputs.rehearsal == 'true' && '--report' || '' }}
+      KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
           path: release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -371,7 +385,7 @@ jobs:
     needs: [draft, verify-release, verify-mac, verify-windows]
     if: >-
       !cancelled() &&
-      inputs.rehearsal != 'true' &&
+      github.event_name == 'push' && github.ref_type == 'tag' && inputs.rehearsal != 'true' &&
       needs.draft.result == 'success' &&
       needs.verify-release.result == 'success' &&
       (needs.verify-mac.result == 'success' || (needs.verify-mac.result == 'skipped' && inputs.platform != 'all' && inputs.platform != 'mac')) &&
@@ -388,12 +402,12 @@ jobs:
       KS_TAG: ${{ inputs.tag }}
       KS_VERSION: ${{ inputs.version }}
       KS_REHEARSAL: ${{ inputs.rehearsal }}
-      KS_MODE: ${{ inputs.rehearsal == 'true' && '--report' || '' }}
+      KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
       KS_PLATFORM: ${{ inputs.platform }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
           path: release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -433,11 +447,12 @@ jobs:
           verify published
 
   discard:
-    name: Delete the failed draft
+    name: Delete the draft
     needs: [draft, verify-release, verify-mac, verify-windows]
     if: >-
-      always() && inputs.rehearsal != 'true' &&
-      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+      always() &&
+      (inputs.production-commit != '' ||
+      (inputs.rehearsal != 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -448,8 +463,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KS_TAG: ${{ inputs.tag }}
+          KS_COMMIT: ${{ inputs.production-commit }}
         run: |
+          [ -z "$KS_COMMIT" ] || KS_TAG="ks-rehearsal-$GITHUB_RUN_ID"
           if [ "$(gh release view "$KS_TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
             gh release delete "$KS_TAG" --yes
-            echo "::error::$KS_TAG failed its verification; the draft release was deleted."
+            if [ -z "$KS_COMMIT" ]; then
+              echo "::error::$KS_TAG failed its verification; the draft release was deleted."
+            else
+              echo "::notice::The rehearsal's draft was deleted."
+            fi
+          fi
+          if [ -n "$KS_COMMIT" ]; then
+            ! gh release view "$KS_TAG" --json isDraft > /dev/null 2>&1 || { echo "::error::The rehearsal's draft $KS_TAG is still there; delete it by hand."; exit 1; }
+            [ -z "$(git ls-remote --tags "https://github.com/$GH_REPO.git" "refs/tags/$KS_TAG")" ] || { echo "::error::The rehearsal made the tag $KS_TAG."; exit 1; }
           fi

@@ -50,6 +50,10 @@ on:
         description: "The app's name as people see it (e.g. KS JaiPlayer)."
         type: string
         required: true
+      production-commit:
+        description: "Production rehearsal (a manual run): a full commit SHA on dev or main. Builds the production variant of it with the production key, drafts it, verifies the draft and deletes it; no tag, no publish."
+        type: string
+        default: ""
       platform:
         description: "Rehearsal only: which platform to build (all, android, google-tv, mac, windows), as a platform tag would. A tag run takes it from the tag."
         type: string
@@ -143,12 +147,30 @@ jobs:
       ks_utility: ${{ steps.suite.outputs.ks_utility }}
       variant: ${{ steps.variant.outputs.variant }}
       dev_name: ${{ steps.variant.outputs.dev_name }}
+      # release: a tag. prod: a release or a production rehearsal (production build, strict checks).
+      prod: ${{ steps.variant.outputs.prod }}
+      prefix: ${{ steps.variant.outputs.prefix }}
+      days: ${{ steps.variant.outputs.days }}
+      tag: ${{ steps.variant.outputs.tag }}
+      draft_tag: ${{ steps.variant.outputs.draft_tag }}
       tools_ref: ${{ steps.suite.outputs.ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
+
+      # A production rehearsal builds with the production key, so only a commit of this
+      # repository's own dev or main may be given, checked before anything uses a secret.
+      - name: The production rehearsal's commit
+        if: github.event_name == 'workflow_dispatch' && inputs.production-commit != ''
+        env:
+          COMMIT: ${{ inputs.production-commit }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "::error::production-commit must be a full commit SHA."; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" origin/dev 2>/dev/null || git merge-base --is-ancestor "$COMMIT" origin/main ||
+            { echo "::error::$COMMIT is not on dev or main."; exit 1; }
 
       # A tag gives the version; a manual run uses the latest tag (or 0.0.0, a build from source)
       # and never publishes.
@@ -231,12 +253,31 @@ jobs:
         env:
           NAME: ${{ steps.ver.outputs.name }}
           RELEASE: ${{ steps.ver.outputs.release }}
+          PLATFORM: ${{ steps.ver.outputs.platform }}
+          COMMIT: ${{ inputs.production-commit }}
         run: |
-          # A release has no DEV version at all: dev_name stays empty, so no build can pick it up.
           if [ "$RELEASE" = true ]; then
-            echo "variant=prod"; echo "dev_name="
+            mode=release
+          elif [ -n "$COMMIT" ]; then
+            mode=production
+            echo "::notice::Production rehearsal of $NAME at ${COMMIT:0:7}: drafted, verified and deleted; no tag, no publish."
           else
-            echo "variant=dev"; echo "dev_name=$NAME-dev+${GITHUB_SHA:0:7}"
+            mode=dev
+          fi
+          # Only a DEV build has a DEV version: otherwise dev_name stays empty, so no build can pick it up.
+          if [ "$mode" = dev ]; then
+            echo "variant=dev"; echo "prod=false"; echo "dev_name=$NAME-dev+${GITHUB_SHA:0:7}"; echo "prefix=dev-"; echo "days=14"
+          else
+            echo "variant=prod"; echo "prod=true"; echo "dev_name="
+            # A production rehearsal's files are signed for production: kept one day only.
+            if [ "$mode" = release ]; then echo "prefix="; echo "days=30"; else echo "prefix=rehearsal-"; echo "days=1"; fi
+          fi >> "$GITHUB_OUTPUT"
+          # The tag the checks read, and the draft's own: a rehearsal's can never be a release tag.
+          if [ "$mode" = release ]; then
+            echo "tag=$GITHUB_REF_NAME"; echo "draft_tag=$GITHUB_REF_NAME"
+          else
+            if [ "$PLATFORM" = all ]; then echo "tag=v$NAME"; else echo "tag=$PLATFORM-v$NAME"; fi
+            echo "draft_tag=ks-rehearsal-$GITHUB_RUN_ID"
           fi >> "$GITHUB_OUTPUT"
 
       # ks-suite-check (specs/suite-check.md): the suite rules that code can check, from
@@ -307,11 +348,11 @@ jobs:
       - name: Check signing secrets
         id: signing
         env:
-          KEYSTORE_BASE64: ${{ needs.version.outputs.release == 'true' && secrets.KEYSTORE_BASE64 || (needs.version.outputs.release != 'true' && secrets.DEV_KEYSTORE_BASE64 || '') }}
-          KEYSTORE_PASSWORD: ${{ needs.version.outputs.release == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.release != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '') }}
-          KEY_ALIAS: ${{ needs.version.outputs.release == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.release != 'true' && secrets.DEV_KEY_ALIAS || '') }}
-          KEY_PASSWORD: ${{ needs.version.outputs.release == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.release != 'true' && secrets.DEV_KEY_PASSWORD || '') }}
-          RELEASE: ${{ needs.version.outputs.release }}
+          KEYSTORE_BASE64: ${{ needs.version.outputs.prod == 'true' && secrets.KEYSTORE_BASE64 || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_BASE64 || '') }}
+          KEYSTORE_PASSWORD: ${{ needs.version.outputs.prod == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '') }}
+          KEY_ALIAS: ${{ needs.version.outputs.prod == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_ALIAS || '') }}
+          KEY_PASSWORD: ${{ needs.version.outputs.prod == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_PASSWORD || '') }}
+          RELEASE: ${{ needs.version.outputs.prod }}
         run: |
           # A release uses the production key; a DEV build (manual run) uses DEV_KEYSTORE_* only.
           p=""; [ "$RELEASE" = "true" ] || p="DEV_"
@@ -334,6 +375,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
           fetch-depth: 0
           submodules: true
           persist-credentials: false
@@ -524,9 +566,9 @@ jobs:
         id: keystore
         if: steps.signing.outputs.signed == 'true'
         env:
-          KEYSTORE_BASE64: ${{ needs.version.outputs.release == 'true' && secrets.KEYSTORE_BASE64 || (needs.version.outputs.release != 'true' && secrets.DEV_KEYSTORE_BASE64 || '') }}
-          KEYSTORE_PASSWORD: ${{ needs.version.outputs.release == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.release != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '') }}
-          KEY_ALIAS: ${{ needs.version.outputs.release == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.release != 'true' && secrets.DEV_KEY_ALIAS || '') }}
+          KEYSTORE_BASE64: ${{ needs.version.outputs.prod == 'true' && secrets.KEYSTORE_BASE64 || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_BASE64 || '') }}
+          KEYSTORE_PASSWORD: ${{ needs.version.outputs.prod == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '') }}
+          KEY_ALIAS: ${{ needs.version.outputs.prod == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_ALIAS || '') }}
         run: |
           umask 077
           mkdir -p "$RUNNER_TEMP/ks-signing"
@@ -550,9 +592,9 @@ jobs:
       - name: Build release APK and AAB
         env:
           SIGNING_STORE_FILE: ${{ steps.keystore.outputs.path }}
-          SIGNING_STORE_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.release == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.release != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '')) || '' }}
-          SIGNING_KEY_ALIAS: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.release == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.release != 'true' && secrets.DEV_KEY_ALIAS || '')) || '' }}
-          SIGNING_KEY_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.release == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.release != 'true' && secrets.DEV_KEY_PASSWORD || '')) || '' }}
+          SIGNING_STORE_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '')) || '' }}
+          SIGNING_KEY_ALIAS: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_ALIAS || '')) || '' }}
+          SIGNING_KEY_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_PASSWORD || '')) || '' }}
           MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
           TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
           PLAY: ${{ inputs.play-build-type }}
@@ -565,7 +607,7 @@ jobs:
           [ -z "$MODULE" ] || tasks+=("$MODULE:assembleRelease" "$MODULE:$bundle")
           [ -z "$TV_MODULE" ] || tasks+=("$TV_MODULE:assembleRelease" "$TV_MODULE:$bundle")
           ./gradlew "${tasks[@]}" \
-            "-PversionName=${{ needs.version.outputs.release == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"}
+            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"}
 
       - name: Find the outputs
         id: out
@@ -645,13 +687,13 @@ jobs:
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
           VERSION: ${{ needs.version.outputs.name }}
-          RELEASE: ${{ needs.version.outputs.release }}
+          RELEASE: ${{ needs.version.outputs.prod }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
           git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
-          if [ ! -f "$tool" ] && [ "$RELEASE" != true ]; then
+          if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
@@ -661,11 +703,11 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}android
+          name: ${{ needs.version.outputs.prefix }}android
           path: dist/
           if-no-files-found: error
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
-          retention-days: ${{ needs.version.outputs.release == 'true' && 30 || 14 }}
+          retention-days: ${{ needs.version.outputs.days }}
 
       - name: Remove keystore
         if: always()
@@ -685,6 +727,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
           fetch-depth: 0
           submodules: true
           persist-credentials: false
@@ -734,13 +777,13 @@ jobs:
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
           VERSION: ${{ needs.version.outputs.name }}
-          RELEASE: ${{ needs.version.outputs.release }}
+          RELEASE: ${{ needs.version.outputs.prod }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
           git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
-          if [ ! -f "$tool" ] && [ "$RELEASE" != true ]; then
+          if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
@@ -749,11 +792,11 @@ jobs:
           node "$tool" --expected "$VERSION" "${mode[@]}" dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}macos-${{ matrix.arch }}
+          name: ${{ needs.version.outputs.prefix }}macos-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
-          retention-days: ${{ needs.version.outputs.release == 'true' && 30 || 14 }}
+          retention-days: ${{ needs.version.outputs.days }}
 
   windows:
     name: Windows
@@ -764,6 +807,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
           fetch-depth: 0
           submodules: true
           persist-credentials: false
@@ -812,14 +856,14 @@ jobs:
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
           VERSION: ${{ needs.version.outputs.name }}
-          RELEASE: ${{ needs.version.outputs.release }}
+          RELEASE: ${{ needs.version.outputs.prod }}
           MODULE: ${{ inputs.windows-module }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
           git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
-          if [ ! -f "$tool" ] && [ "$RELEASE" != true ]; then
+          if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
@@ -829,11 +873,11 @@ jobs:
           node "$tool" --expected "$VERSION" "${mode[@]}" --app-image "$image" dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}windows
+          name: ${{ needs.version.outputs.prefix }}windows
           path: dist/
           if-no-files-found: error
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
-          retention-days: ${{ needs.version.outputs.release == 'true' && 30 || 14 }}
+          retention-days: ${{ needs.version.outputs.days }}
 
   # From here on, specs/release-workflow.md "Draft, verify, publish". The files the builds made
   # become a draft release; the verify jobs check those exact files with a read-only token; only
@@ -850,7 +894,7 @@ jobs:
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.version.outputs.phone != 'true' && needs.version.outputs.tv != 'true')) &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && needs.version.outputs.mac != 'true')) &&
       (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.version.outputs.windows != 'true')) &&
-      (needs.version.outputs.release != 'true' || (needs.version.outputs.phone != 'true' && needs.version.outputs.tv != 'true') || (needs.android.outputs.signed == 'true' && needs.android.outputs.verified == 'true'))
+      (needs.version.outputs.prod != 'true' || (needs.version.outputs.phone != 'true' && needs.version.outputs.tv != 'true') || (needs.android.outputs.signed == 'true' && needs.android.outputs.verified == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -861,11 +905,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
-          pattern: "{android,macos-*,windows,dev-android,dev-macos-*,dev-windows}"
+          pattern: "{,dev-,rehearsal-}{android,macos-*,windows}"
           merge-multiple: true
 
       - name: Exactly the expected files
-        if: needs.version.outputs.release == 'true'
+        if: needs.version.outputs.prod == 'true'
         env:
           BASE: ${{ inputs.app-name }}-v${{ needs.version.outputs.name }}
           APK_BASE: ${{ inputs.android-file-name != '' && inputs.android-file-name || format('{0}-v{1}', inputs.app-name, needs.version.outputs.name) }}
@@ -897,16 +941,19 @@ jobs:
           (cd release/files && sha256sum $(ls | LC_ALL=C sort) > ../meta/SHA256SUMS && cat ../meta/SHA256SUMS)
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: needs.version.outputs.release == 'true'
+        if: needs.version.outputs.prod == 'true'
         with:
           subject-path: release/files/*
 
       - name: Create the draft release
-        if: needs.version.outputs.release == 'true'
+        if: needs.version.outputs.prod == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.draft_tag }}
+          CHECKED_TAG: ${{ needs.version.outputs.tag }}
+          RELEASE: ${{ needs.version.outputs.release }}
+          COMMIT: ${{ inputs.production-commit }}
           NAME: ${{ inputs.display-name }}
           VERSION: ${{ needs.version.outputs.name }}
           PLATFORM: ${{ needs.version.outputs.platform }}
@@ -937,21 +984,28 @@ jobs:
             windows) title="$NAME for Windows $VERSION" ;;
           esac
           cp release/meta/SHA256SUMS release/files/SHA256SUMS
-          gh release create "$TAG" --draft --verify-tag --notes-file notes.md --generate-notes --title "$title" release/files/*
+          if [ "$RELEASE" = true ]; then
+            gh release create "$TAG" --draft --verify-tag --notes-file notes.md --generate-notes --title "$title" release/files/*
+          else
+            # A draft makes no tag, and this one is deleted after the verification.
+            { echo "**Production rehearsal. Never publish this draft.**"; echo; cat notes.md; } > rehearsal.md
+            gh release create "$TAG" --draft --target "$COMMIT" --notes-file rehearsal.md --title "Rehearsal (do not publish): $title" release/files/*
+          fi
           # What is verified from here on is what the draft holds, downloaded from it.
           rm -rf release/files && mkdir release/files
           gh release download "$TAG" --dir release/files
           rm release/files/SHA256SUMS
           id="$(gh release view "$TAG" --json databaseId --jq .databaseId)"
-          gh api "repos/$GH_REPO/releases/$id" > release/meta/release.json
+          # The checks read the tag the release would have (a rehearsal's draft has its own).
+          gh api "repos/$GH_REPO/releases/$id" | jq --arg tag "$CHECKED_TAG" '.tag_name = $tag' > release/meta/release.json
           gh api "repos/$GH_REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > release/meta/releases.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}release-files
+          name: ${{ needs.version.outputs.prefix }}release-files
           path: release/
           if-no-files-found: error
-          retention-days: ${{ needs.version.outputs.release == 'true' && 30 || 14 }}
+          retention-days: ${{ needs.version.outputs.days }}
 
   # The checks every release has, and the Android files: signing, identity, and an install on an
   # emulator (over the previous release's APK). The app runs only in steps without a token.
@@ -969,13 +1023,13 @@ jobs:
     env:
       KS_REPO: ${{ github.repository }}
       KS_VERSION: ${{ needs.version.outputs.name }}
-      KS_TAG: ${{ needs.version.outputs.release == 'true' && github.ref_name || format('v{0}', needs.version.outputs.name) }}
-      KS_MODE: ${{ needs.version.outputs.release != 'true' && '--report' || '' }}
+      KS_TAG: ${{ needs.version.outputs.tag }}
+      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
       KS_ANDROID: ${{ needs.version.outputs.phone == 'true' || needs.version.outputs.tv == 'true' }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}release-files
+          name: ${{ needs.version.outputs.prefix }}release-files
           path: release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -983,12 +1037,11 @@ jobs:
       - name: ks-utility's release tools
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
-          RELEASE: ${{ needs.version.outputs.release }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$RELEASE" != true ]; then
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
@@ -999,7 +1052,7 @@ jobs:
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           verify files
       - name: Attestation of every file
-        if: ${{ !cancelled() && needs.version.outputs.release == 'true' }}
+        if: ${{ !cancelled() && needs.version.outputs.prod == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1065,13 +1118,13 @@ jobs:
     env:
       KS_REPO: ${{ github.repository }}
       KS_VERSION: ${{ needs.version.outputs.name }}
-      KS_TAG: ${{ needs.version.outputs.release == 'true' && github.ref_name || format('v{0}', needs.version.outputs.name) }}
-      KS_MODE: ${{ needs.version.outputs.release != 'true' && '--report' || '' }}
+      KS_TAG: ${{ needs.version.outputs.tag }}
+      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
       KS_ONLY: macos-${{ matrix.arch }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}release-files
+          name: ${{ needs.version.outputs.prefix }}release-files
           path: release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -1079,12 +1132,11 @@ jobs:
       - name: ks-utility's release tools
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
-          RELEASE: ${{ needs.version.outputs.release }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$RELEASE" != true ]; then
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
@@ -1120,12 +1172,12 @@ jobs:
     env:
       KS_REPO: ${{ github.repository }}
       KS_VERSION: ${{ needs.version.outputs.name }}
-      KS_TAG: ${{ needs.version.outputs.release == 'true' && github.ref_name || format('v{0}', needs.version.outputs.name) }}
-      KS_MODE: ${{ needs.version.outputs.release != 'true' && '--report' || '' }}
+      KS_TAG: ${{ needs.version.outputs.tag }}
+      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}release-files
+          name: ${{ needs.version.outputs.prefix }}release-files
           path: release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -1133,12 +1185,11 @@ jobs:
       - name: ks-utility's release tools
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
-          RELEASE: ${{ needs.version.outputs.release }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$RELEASE" != true ]; then
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
@@ -1180,12 +1231,12 @@ jobs:
     env:
       KS_REPO: ${{ github.repository }}
       KS_VERSION: ${{ needs.version.outputs.name }}
-      KS_TAG: ${{ needs.version.outputs.release == 'true' && github.ref_name || format('v{0}', needs.version.outputs.name) }}
-      KS_MODE: ${{ needs.version.outputs.release != 'true' && '--report' || '' }}
+      KS_TAG: ${{ needs.version.outputs.tag }}
+      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}release-files
+          name: ${{ needs.version.outputs.prefix }}release-files
           path: release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -1193,12 +1244,11 @@ jobs:
       - name: ks-utility's release tools
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
-          RELEASE: ${{ needs.version.outputs.release }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$RELEASE" != true ]; then
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
@@ -1226,15 +1276,16 @@ jobs:
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           verify published
 
-  # A release that failed its verification leaves no draft behind. The tag stays (tags are never
-  # moved); after a fix, the next version gets a new tag.
+  # A release that failed its verification leaves no draft behind (the tag stays: tags are never
+  # moved; after a fix, the next version gets a new tag). A production rehearsal's draft is always
+  # deleted, and it made no tag.
   discard:
-    name: Delete the failed draft
+    name: Delete the draft
     needs: [version, draft, verify-release, verify-mac, verify-windows]
     if: >-
       always() &&
-      needs.version.outputs.release == 'true' &&
-      (needs.draft.result == 'failure' || needs.draft.result == 'cancelled' ||
+      needs.version.outputs.prod == 'true' &&
+      (needs.version.outputs.release != 'true' ||
       contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1245,9 +1296,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.draft_tag }}
+          RELEASE: ${{ needs.version.outputs.release }}
         run: |
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
             gh release delete "$TAG" --yes
-            echo "::error::$TAG failed its verification; the draft release was deleted."
+            if [ "$RELEASE" = true ]; then
+              echo "::error::$TAG failed its verification; the draft release was deleted."
+            else
+              echo "::notice::The rehearsal's draft was deleted."
+            fi
+          fi
+          if gh release view "$TAG" --json isDraft > /dev/null 2>&1 && [ "$RELEASE" != true ]; then
+            echo "::error::The rehearsal's draft $TAG is still there; delete it by hand."; exit 1
+          fi
+          if [ "$RELEASE" != true ] && [ -n "$(git ls-remote --tags "https://github.com/$GH_REPO.git" "refs/tags/$TAG")" ]; then
+            echo "::error::The rehearsal made the tag $TAG."; exit 1
           fi

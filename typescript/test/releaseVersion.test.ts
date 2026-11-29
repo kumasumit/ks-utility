@@ -107,7 +107,7 @@ test("the Kotlin release passes the DEV version to DEV builds only, and checks e
   const w = workflow("kotlin-app-release.yml");
   assert.equal(w.match(/\$\{DEV_NAME:\+"-PksDevVersion=\$DEV_NAME"\}/g)?.length, 3);
   assert.equal(w.match(/-PksDevVersion=\$\{\{/g), null, "never passed unconditionally");
-  assert.match(w, /echo "variant=prod"; echo "dev_name="\n/);
+  assert.match(w, /echo "variant=prod"; echo "prod=true"; echo "dev_name="\n/);
   assert.equal(w.match(/name: Check the built version/g)?.length, 3, "Android, macOS, Windows");
   assert.match(workflow("tauri-app-release-check.yml"), /echo "variant=prod"; echo "dev_version="\n/);
 });

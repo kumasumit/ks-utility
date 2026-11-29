@@ -218,14 +218,37 @@ The checks, each against the previous release (the newest published, non-pre-rel
 | Install and start | The file does not install (an APK: over the previous release's APK, on an API 34 emulator), the system reports another version, or the app is not running 20 seconds after starting |
 
 Limits:
-- The updater is run as its TypeScript form (the Kotlin and Rust forms follow the same rules); an app's own code around it is not run. A previous release whose notes record no ks-utility version is checked with this updater only.
+- The updater is run as its TypeScript form, which picks files as the Kotlin and Rust forms do (before `v0.19.1` the TypeScript and Rust forms could give a phone the TV APK; the check leaves TV builds out for a phone when it runs such an old one); an app's own code around it is not run. A previous release whose notes record no ks-utility version is checked with this updater only.
 - An `.exe` and a Chrome extension carry no application ID, and an extension is not installed. An AAB is not installed; its name is the APK's.
 - A desktop app's version is read from its installed files and the system, not asked from the running program. On Windows the app's own version inside the app is checked in the build, from the app image the msi is packed from.
 - An APK with no native library for the emulator is not installed (a notice).
 - The step that starts an app has no token, and no verify job may write anything.
 - A rejected approval leaves the draft. After a failed verification, re-run **all** jobs (the draft is gone), or fix and tag the next version.
 
-A rehearsal (DEV build) runs the same verify jobs on its own files; every problem is a warning, so a DEV build's expected differences (its ID, name and version) show there. Nothing is attested, drafted or published, so the draft, publish and discard steps first run on a real tag.
+### Production rehearsal
+A manual run that tries the draft and verify path before a real release. Given `production-commit` (a full SHA of a commit on `dev` or `main`) and a version, it builds the **production** variant of that commit, signed with the production key, attests the files, creates a draft, runs the full verification (every problem fails), and deletes the draft whether it passed or not. It never publishes, makes no tag and changes no branch.
+
+- Give a version above the latest release, or the updater and `versionCode` checks fail as they would for a real release.
+- The draft is named `ks-rehearsal-<run id>`, never a release tag, and its title and notes say not to publish it. The checks read it as `vX.Y.Z` (a platform rehearsal as `<platform>-vX.Y.Z`).
+- It uses production signing secrets without the `production` approval, so only someone who may run the app's workflows can start it. Its artifacts are kept one day; in a public repository they can be downloaded by signed-in users until then.
+- Its attestations are permanent public records. They name the branch the run was started from, so they never satisfy a release's check, which requires the release tag. If `production-commit` is not that branch's head, the attestation records the head, not the commit built.
+
+A Kotlin app adds to its caller (only while it calls `@dev`, until the tag that has this input):
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      production-commit: { description: "Production rehearsal: full commit SHA (empty: DEV build)", required: false, type: string }
+jobs:
+  release:
+    with:
+      production-commit: ${{ inputs.production-commit }}
+```
+
+A Tauri app passes the same input to the check, checks out its `production-commit` output in its build jobs, builds and names the production variant whenever `variant` is `prod` (also when `rehearsal` is `true`), and passes `production-commit` to the publish workflow.
+
+A DEV build (a manual run without `production-commit`) runs the same verify jobs on its own files; every problem is a warning, so a DEV build's expected differences (its ID, name and version) show there. Nothing is attested, drafted or published. Publishing itself first runs on a real tag.
 
 ## Which version an app calls
 From `v0.18.0`, an app calls every shared workflow at `@main` (`kumasumit/ks-utility/.github/workflows/<name>.yml@main`), not at a tag, and [ks-suite-check](suite-check.md) fails a release that calls one at anything else:

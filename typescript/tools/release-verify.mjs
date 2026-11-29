@@ -29,10 +29,13 @@ import { aabAttribute, aapt2, checkFile, installerWant, msiProperty, powershell,
 const TV = /google-?tv|android-?tv|[-_.]tv[-_.]/i;
 const KS_UTILITY = "https://github.com/kumasumit/ks-utility.git";
 
-/** What a release file is: its kind and the updater's platform for it; null for other files. */
-export function classify(name) {
+/**
+ * What a release file is: its kind and the updater's platform for it; null for other files. In a
+ * `google-tv-v…` release every APK is the TV's, also one whose name does not say so (a TV-only app).
+ */
+export function classify(name, tag = "") {
   const n = name.toLowerCase();
-  const tv = TV.test(n);
+  const tv = TV.test(n) || tag.startsWith("google-tv-");
   if (n.endsWith(".apk")) return { kind: "apk", platform: tv ? "google-tv" : "android" };
   if (n.endsWith(".aab")) return { kind: "aab", platform: tv ? "google-tv" : "android" };
   if (n.endsWith(".dmg")) {
@@ -100,7 +103,7 @@ export function previousRelease(releases, version, target, { tagVersion, isNewer
     if (r.draft || r.prerelease) continue;
     const v = tagVersion(r.tag_name, target.platform);
     if (v === null || !isNewerVersion(version, v)) continue;
-    const asset = (r.assets ?? []).find((a) => sameTarget(classify(a.name), target));
+    const asset = (r.assets ?? []).find((a) => sameTarget(classify(a.name, r.tag_name), target));
     if (asset && (best === null || isNewerVersion(v, best.version))) best = { version: v, release: r, asset: asset.name };
   }
   return best;
@@ -123,7 +126,8 @@ export function updaterProblems(updater, release, releases, repo, target, file, 
     if (from && !updater.isNewerVersion(found.version, from)) problems.push(`${who}: ${version} is not newer than ${from}`);
     return problems;
   }
-  // A phone never takes the TV build (Kotlin's updater leaves it out; say the same here).
+  // A phone never takes the TV build: the Kotlin updater (the one in the apps with APKs) never
+  // does, while the TypeScript one of a previous ks-utility (before v0.19.1) could.
   const assets = target.platform === "android" ? found.assets.filter((a) => !TV.test(a.name)) : found.assets;
   const asset = updater.pickAsset(assets, target.platform, repo);
   if (from) {
@@ -303,7 +307,7 @@ async function startWindows(file, kind, version) {
   return [...problems, ...(await staysUp(basename(file), exe, []))];
 }
 
-async function startApk(file, previousFile, version) {
+async function startApk(file, previousFile, version, tag) {
   const adb = (...args) => run("adb", args, { timeout: 180_000 });
   const { id } = readIdentity(file, "apk");
   const problems = [];
@@ -320,7 +324,7 @@ async function startApk(file, previousFile, version) {
   const installed = /versionName=(\S+)/.exec(adb("shell", "dumpsys", "package", id))?.[1];
   console.log(`${basename(file)}: installed${previousFile ? ` over ${basename(previousFile)}` : ""}, Android reports ${installed}`);
   if (installed !== version) problems.push(`${basename(file)}: Android reports the installed version ${installed}, not ${version}`);
-  const category = classify(basename(file)).platform === "google-tv" ? "LEANBACK_LAUNCHER" : "LAUNCHER";
+  const category = classify(basename(file), tag).platform === "google-tv" ? "LEANBACK_LAUNCHER" : "LAUNCHER";
   adb("logcat", "-c");
   try { adb("shell", "monkey", "-p", id, "-c", `android.intent.category.${category}`, "1"); } catch { problems.push(`${basename(file)}: no activity to start (${category})`); }
   await sleep(ALIVE_MS);
@@ -360,7 +364,7 @@ export async function command(name, o) {
   const repo = { owner, name: repoName };
   const filesDir = o.dir ? join(o.dir, "files") : null;
   const meta = (f) => join(o.dir, "meta", f);
-  const all = () => readdirSync(filesDir).filter((f) => f !== "SHA256SUMS").map((f) => ({ f, target: classify(f) })).filter((x) => x.target);
+  const all = () => readdirSync(filesDir).filter((f) => f !== "SHA256SUMS").map((f) => ({ f, target: classify(f, o.tag) })).filter((x) => x.target);
   const wanted = () => all().filter((x) => !o.only || o.only.includes(x.target.kind) || o.only.includes(x.target.platform));
   const api = (path) => JSON.parse(run("gh", ["api", path]));
   const releases = () => (existsSync(meta("releases.json")) ? json(meta("releases.json")) : api(`repos/${o.repo}/releases?per_page=100`));
@@ -422,7 +426,7 @@ export async function command(name, o) {
   } else if (name === "start") {
     for (const { f, target } of wanted()) {
       const file = join(filesDir, f);
-      if (target.kind === "apk") await attempt(f, () => startApk(file, previousFile(f), o.version));
+      if (target.kind === "apk") await attempt(f, () => startApk(file, previousFile(f), o.version, o.tag));
       else if (target.kind === "dmg") await attempt(f, () => startDmg(file, o.version));
       else if (target.kind === "msi" || target.kind === "exe") await attempt(f, () => startWindows(file, target.kind, o.version));
     }

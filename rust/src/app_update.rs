@@ -350,7 +350,7 @@ pub fn pick_asset<'a>(assets: &'a [Asset], platform: Platform, repo: &Repo) -> O
                     _ => 0,
                 }
             }
-            Platform::Android if n.ends_with(".apk") => 2,
+            Platform::Android if n.ends_with(".apk") && !is_tv_build(&n) => 2,
             Platform::GoogleTv if n.ends_with(".apk") => {
                 if is_tv_build(&n) {
                     2
@@ -438,6 +438,8 @@ mod tests {
         assert_eq!(name(&both, Platform::GoogleTv).as_deref(), Some("ks-app-v1.2.0-google-tv.apk"));
         assert_eq!(name(&one, Platform::GoogleTv).as_deref(), Some("ks-app-v1.2.0.apk"), "no TV build: the plain APK");
         assert_eq!(name(&one, Platform::Chrome), None, "an extension has no installer");
+        let big_tv = parse_release(&release("v1.2.0", &[asset("ks-app-v1.2.0.apk", 5, &sha), asset("ks-app-v1.2.0-google-tv.apk", 9, &sha)]), &r).unwrap();
+        assert_eq!(name(&big_tv, Platform::Android).as_deref(), Some("ks-app-v1.2.0.apk"), "a phone never takes the TV build, however large");
         assert!(is_tv_build("ks-app_tv.apk") && is_tv_build("ks-app-androidtv.apk") && !is_tv_build("ks-tvlauncher.apk"));
     }
 
