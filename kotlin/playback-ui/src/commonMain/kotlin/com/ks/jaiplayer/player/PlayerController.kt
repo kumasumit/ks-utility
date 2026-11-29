@@ -64,7 +64,7 @@ class PlayerController(
     fun changeVolume(delta: Int) = setVolume(state.volume + delta)
 
     companion object {
-        const val SEEK_STEP_MS = 10_000L
+        const val SEEK_STEP_MS = com.ks.jaiplayer.player.SEEK_STEP_MS
         const val SEEK_LONG_STEP_MS = 60_000L
         const val VOLUME_STEP = 5
         const val MAX_VOLUME = 100

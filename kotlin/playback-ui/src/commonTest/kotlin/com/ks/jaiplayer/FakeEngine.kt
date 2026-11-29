@@ -16,7 +16,7 @@ class FakeEngine(initial: PlaybackState = PlaybackState()) : PlayerEngine {
         state.value = state.value.f()
     }
 
-    override fun open(media: MediaRef) = update("open ${media.uri}") { copy(media = media, status = PlaybackStatus.Playing) }
+    override fun open(media: MediaRef, startPositionMs: Long) = update("open ${media.uri}") { copy(media = media, status = PlaybackStatus.Playing) }
     override fun play() = update("play") { copy(status = PlaybackStatus.Playing) }
     override fun pause() = update("pause") { copy(status = PlaybackStatus.Paused) }
     override fun seekTo(positionMs: Long) = update("seek $positionMs") { copy(positionMs = positionMs) }
