@@ -75,6 +75,14 @@ jobs:
           export JAIPLAYER_TEST_VLC="$PWD/sample-host/desktop/build/vlc-resources/common/vlc"
           export JAIPLAYER_TEST_MEDIA="$RUNNER_TEMP/two-audio.mp4" JAIPLAYER_TEST_HLS="$RUNNER_TEMP/hls"
           ./gradlew desktopTest
+      # A crash in native code leaves a report: its thread and the Java frames say which test.
+      - name: The crash report
+        if: failure()
+        run: |
+          for f in hs_err_pid*.log; do
+            [ -f "$f" ] || continue
+            sed -n '/Current thread (/,/^Registers:/p' "$f" | head -80
+          done
 
   windows:
     name: Windows
