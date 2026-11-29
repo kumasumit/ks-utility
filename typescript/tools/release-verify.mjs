@@ -127,7 +127,7 @@ export function updaterProblems(updater, release, releases, repo, target, file, 
     return problems;
   }
   // A phone never takes the TV build: the Kotlin updater (the one in the apps with APKs) never
-  // does, while the TypeScript one of a previous ks-utility (before v0.19.1) could.
+  // does, while the TypeScript one of a previous ks-utility (before v0.20.0) could.
   const assets = target.platform === "android" ? found.assets.filter((a) => !TV.test(a.name)) : found.assets;
   const asset = updater.pickAsset(assets, target.platform, repo);
   if (from) {

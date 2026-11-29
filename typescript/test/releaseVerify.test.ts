@@ -3,10 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as updater from "../src/appUpdate.ts";
+// @ts-ignore: a plain JavaScript module
+import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
 import { assetProblems, builtVersionProblems, classify, command, identityProblems, parseSums, pretendRelease, previousRelease, publishedProblems, sumProblems, updaterProblems } from "../tools/release-verify.mjs";
 
@@ -138,6 +140,38 @@ test("a production rehearsal builds only a commit of dev or main, never publishe
   assert.doesNotMatch(kotlin, /release == 'true' && secrets\./, "the production key goes with prod, not only a tag");
 });
 
+test("a production rehearsal is approved before signing, and keeps no signed file as an artifact", () => {
+  const kotlin = jobs("kotlin-app-release.yml");
+  for (const build of ["android", "mac", "windows"]) {
+    assert.match(kotlin.get(build)!, /needs: \[version, approve\]/);
+    assert.match(kotlin.get(build)!, /needs\.approve\.result == 'success' \|\| \(needs\.approve\.result == 'skipped' && \(needs\.version\.outputs\.release == 'true' \|\| needs\.version\.outputs\.prod != 'true'\)\)/);
+  }
+  // Every job that uploads signed Android files seals them first.
+  for (const [job, dir] of [["android", "dist"], ["draft", "release/files"]]) {
+    const text = kotlin.get(job)!;
+    const seal = text.lastIndexOf(`release-seal.mjs" seal ${dir}`);
+    assert.ok(seal > 0 && seal < text.lastIndexOf("actions/upload-artifact"), `${job} seals before it uploads`);
+  }
+  assert.match(kotlin.get("draft")!, /release-seal\.mjs" open dist/);
+  assert.match(kotlin.get("verify-release")!, /release-seal\.mjs" open release\/files[\s\S]*verify files/);
+  assert.match(jobs("tauri-app-release-check.yml").get("approve")!, /environment: production[\s\S]*required_reviewers/);
+});
+
+test("sealing hides a signed file and opening gives it back", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-seal-"));
+  writeFileSync(join(dir, "a.apk"), "signed apk");
+  writeFileSync(join(dir, "a.aab"), "signed aab");
+  writeFileSync(join(dir, "a.dmg"), "a disk image");
+  const env = { KS_SEAL: "keystore", GITHUB_RUN_ID: "7" };
+  assert.deepEqual(seal(dir, env).sort(), ["a.aab", "a.apk"]);
+  assert.deepEqual(readdirSync(dir).sort(), ["a.aab.sealed", "a.apk.sealed", "a.dmg"]);
+  assert.doesNotMatch(readFileSync(join(dir, "a.apk.sealed"), "latin1"), /signed apk/);
+  assert.throws(() => open(dir, { ...env, GITHUB_RUN_ID: "8" }), "another run's key opens nothing");
+  open(dir, env);
+  assert.equal(readFileSync(join(dir, "a.apk"), "utf8"), "signed apk");
+  assert.throws(() => seal(dir, { GITHUB_RUN_ID: "7" }), /KS_SEAL/, "no key: it stops, and nothing goes out in the clear");
+});
+
 /** The jobs of a workflow: name and text. */
 function jobs(name: string): Map<string, string> {
   const text = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
@@ -151,7 +185,7 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
     assert.match(all.get("draft")!, /gh release create .*--draft /, name);
     for (const [job, text] of all) {
       assert.equal(/gh release create/.test(text), job === "draft", `${name} ${job}: only the draft job creates a release`);
-      assert.equal(/\n    environment: production/.test(text), job === "publish", `${name} ${job}: approval at publish only`);
+      assert.equal(/\n    environment: production/.test(text), job === "publish" || job === "approve", `${name} ${job}: approval at publish, and before a rehearsal`);
       if (job.startsWith("verify-")) {
         assert.doesNotMatch(text, /: write\b/, `${name} ${job} is read-only`);
         assert.match(all.get("publish")!, new RegExp(`needs\\.${job}\\.result == 'success'`), `${name}: publish waits for ${job}`);

@@ -22,7 +22,7 @@ Every KS-Suite app offers English and Hindi ([Languages](languages.md)). This gu
 
 ## Term list
 
-The data file `lang/hindi-terms.json` holds the same rows; a test fails if this table and the file differ. **Description** (optional, from `v0.19.1`) is a short Hindi explanation an app may show under the word, such as "मूल ऑडियो (बिना बदलाव वाला)" for Original; the translation editor shows it next to the term. An app keeps the text it shows in its own language files. The language-file check ([usage](usage.md#language-files)) fails when a Hindi string uses a word from the **Avoid** column (matched as whole words, so प्रगति does not match गति).
+The data file `lang/hindi-terms.json` holds the same rows; a test fails if this table and the file differ. **Description** (optional, from `v0.20.0`) is a short Hindi explanation an app may show under the word, such as "मूल ऑडियो (बिना बदलाव वाला)" for Original; the translation editor shows it next to the term. An app keeps the text it shows in its own language files. The language-file check ([usage](usage.md#language-files)) fails when a Hindi string uses a word from the **Avoid** column (matched as whole words, so प्रगति does not match गति).
 
 | English | Hindi | Avoid | Status | Description |
 |---|---|---|---|---|

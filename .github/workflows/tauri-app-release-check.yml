@@ -257,3 +257,22 @@ jobs:
           KS_TAG: ${{ steps.v.outputs.tag }}
           KS_SET_VERSION: ${{ inputs.set-version }}
         run: eval "$KS_SET_VERSION"
+
+  # A production rehearsal waits here for the owner's approval (the environment "production", as a
+  # release waits before publishing) before the app builds its production variant: the app's build
+  # jobs need this workflow, so they start only after it. Every other run skips it.
+  approve:
+    name: Approve the production rehearsal
+    needs: check
+    if: needs.check.outputs.production_commit != ''
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: The environment asks for an approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n="$(gh api "repos/$GH_REPO/environments/production" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')"
+          [ "$n" -gt 0 ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
