@@ -1,13 +1,13 @@
 ---
 type: Plan
 title: One module per helper
-description: "Draft for the owner's approval: split ks-utility's Kotlin helpers into one module each, add per-helper exports in TypeScript, so apps take only what they use."
+description: "Approved plan, not yet implemented: split ks-utility's Kotlin helpers into one module each, add per-helper exports in TypeScript, so apps take only what they use."
 tags: [plan, modules, layout, size]
 ---
 
 # One module per helper
 
-**Status:** draft for the owner's approval (gate 1). Nothing changes until it is approved. Made by Claude Opus 5.5 · medium effort, 2026-11-29, in the KS-Suite orchestrator session.
+**Status:** approved by the owner, 2026-11-29 (gate 1). Implementation has not started: it comes after StreamFlix phase 1's release and the playback-engine switch, in a later ks-utility release ([Timing](#timing)). Made by Claude Opus 5.5 · medium effort, 2026-11-29, in the KS-Suite orchestrator session.
 
 Goal: each helper is its own module (or export); an app declares only what it uses, and a heavy helper can never reach an app that does not ask for it.
 
@@ -99,3 +99,4 @@ The decisions M1 to M7, the rules, and the timing.
 
 - 2026-11-29, Claude Opus 5.5 · medium: first draft.
 - 2026-11-29, Claude Opus 5.5 · medium: corrected from ks-utility's check: Rust's real modules, the `lang` → updater JSON dependency (now `utility-json`), `com.ks` coordinates with a `utility-` prefix, and the engine keeping `com.ks:playback-engine`.
+- 2026-11-29: approved by the owner ("Approve all three", relayed by the KS-Suite orchestrator session); status recorded in the ks-utility session.

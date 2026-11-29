@@ -1,5 +1,6 @@
 # 2026-11-29
 
+* **Update**: [One module per helper](plan-modules.md) approved by the owner; implementation waits for StreamFlix phase 1's release and the playback-engine switch.
 * **Update**: [One module per helper](plan-modules.md) corrected by the KS-Suite orchestrator session (Rust's modules, the shared JSON reader as `utility-json`, coordinates, the engine's name kept); still a draft awaiting the owner's approval.
 * **Update**: [One module per helper](plan-modules.md) replaced by the KS-Suite orchestrator session's draft (still awaiting the owner's approval).
 * **Creation**: [One module per helper](plan-modules.md), a draft plan awaiting the owner's approval; no code, layout or workflow changes.

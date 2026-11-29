@@ -26,7 +26,7 @@ okf_version: "0.2"
 
 # Plans
 
-* [One module per helper](plan-modules.md) - Draft for the owner's approval: split ks-utility's Kotlin helpers into one module each, add per-helper exports in TypeScript, so apps take only what they use.
+* [One module per helper](plan-modules.md) - Approved plan, not yet implemented: split ks-utility's Kotlin helpers into one module each, add per-helper exports in TypeScript, so apps take only what they use.
 
 # Policies
 
