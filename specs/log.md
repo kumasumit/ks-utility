@@ -1,3 +1,7 @@
+# 2026-11-30
+
+* **Update**: [Release workflow](release-workflow.md) "Two desktop apps from one tag" (new, for the next tag): the `desktop-apps` input builds, drafts and verifies each app by itself; [App updates](app-update.md): `forDesktopApp` (Kotlin, TypeScript). Asked for by `ks-streamflix` (phase 2, train 2A).
+
 # 2026-11-29
 
 * **Update**: [One module per helper](plan-modules.md) approved by the owner; implementation waits for StreamFlix phase 1's release and the playback-engine switch.

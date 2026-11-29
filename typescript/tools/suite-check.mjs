@@ -146,7 +146,8 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   // labels it so by default, and turning that off needs the pass recorded in specs/progress.md.
   for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)))) {
     const t = read(f).replace(/^\s*#.*$/gm, "");
-    const windows = /^\s*windows-module\s*:\s*["']?:/m.test(t) || (/tauri-app-release-publish\.yml/.test(t) && /windows/i.test(t));
+    // `windows-module`, as an input of its own or inside `desktop-apps`.
+    const windows = /\bwindows-module["']?\s*:\s*["']?:/.test(t) || (/tauri-app-release-publish\.yml/.test(t) && /windows/i.test(t));
     if (!windows) continue;
     for (const m of t.matchAll(/^\s*beta-platforms\s*:\s*(.*?)\s*(?:#.*)?$/gm)) {
       const value = m[1].replace(/^(["'])(.*)\1$/, "$2");

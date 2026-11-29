@@ -281,6 +281,17 @@ export function pickAsset(assets: Asset[], platform: Platform, repo: Repo): Asse
   return best;
 }
 
+/**
+ * `release` with only one desktop app's files, for a repository whose release holds several
+ * (`<app>-v1.2.0-server-macos-arm64.dmg` and `<app>-v1.2.0-macos-arm64.dmg`): those whose version
+ * is followed by `fileInfix` ("" for the app without one) and then the system.
+ */
+export function forDesktopApp(release: Release, fileInfix: string): Release {
+  const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const own = new RegExp(`-v?${literal(release.version)}${fileInfix ? `-${literal(fileInfix)}` : ""}-(macos|windows)-`, "i");
+  return { ...release, assets: release.assets.filter((a) => own.test(a.name)) };
+}
+
 export type Outcome =
   | { result: "upToDate"; version: string }
   | { result: "available"; version: string; asset: Asset }

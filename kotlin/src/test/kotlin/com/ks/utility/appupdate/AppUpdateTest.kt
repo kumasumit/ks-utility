@@ -33,6 +33,18 @@ class AppUpdateTest {
     }
 
     @Test
+    fun `each of two desktop apps takes only its own file`() {
+        fun file(name: String) = ReleaseAsset(name, 1, "https://github.com/someone/ks-app/releases/download/v1.2.0/$name", "a".repeat(64))
+        val server = "ks-app-v1.2.0-server-windows-x64.msi"
+        val client = "ks-app-v1.2.0-windows-x64.msi"
+        val release = Release("1.2.0", listOf(file(server), file(client), file("ks-app-v1.2.0.apk")), "windows-v1.2.0")
+        assertEquals(listOf(server), release.forDesktopApp("server").assets.map { it.name })
+        assertEquals(listOf(client), release.forDesktopApp("").assets.map { it.name })
+        assertEquals("windows-v1.2.0", release.forDesktopApp("server").tag)
+        assertNull(AppUpdate.pickAsset(release.forDesktopApp("other").assets, UpdatePlatform.WINDOWS_X64, repo))
+    }
+
+    @Test
     fun versions() {
         assertEquals(listOf(1L, 2L, 3L), AppUpdate.parseVersion("v1.2.3"))
         for (bad in listOf("1.2.3.4.5", "1..2", "../evil", "1.2.3-beta", "")) assertNull(AppUpdate.parseVersion(bad), bad)

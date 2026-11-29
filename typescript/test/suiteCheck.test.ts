@@ -103,6 +103,9 @@ test("Windows stops being a beta only with the owner's recorded pass", () => {
   assert.equal(app('""', "Windows is untested by hand. Windows hands-on pass: pending\n").length, 1);
   assert.deepEqual(app('""', "# Progress\n\n- **Windows hands-on pass:** 2026-12-01, v1.4.0 on the owner's PC.\n"), []);
   assert.deepEqual(app('""', "Windows hands-on pass: 2026-12-01\n"), []);
+  const several = goodApp();
+  write(several, w, '    with:\n      desktop-apps: |\n        [{"name": "A", "windows-module": ":desktop:windows"}]\n      beta-platforms: ""\n');
+  assert.equal(check(several).filter((p) => /beta-platforms/.test(p)).length, 1, "a Windows app inside desktop-apps");
   const noWindows = goodApp();
   write(noWindows, w, '    with:\n      beta-platforms: ""\n');
   assert.deepEqual(check(noWindows), [], "no Windows build");

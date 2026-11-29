@@ -77,6 +77,7 @@ export {
   pickAsset,
   releasePageUrl,
   releaseTagPageUrl,
+  forDesktopApp,
   releasesApiUrl,
   RELEASES_PER_PAGE,
   tagPrefix,

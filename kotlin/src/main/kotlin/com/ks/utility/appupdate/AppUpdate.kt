@@ -111,6 +111,18 @@ data class Release(
 ) {
     /** The first usable file whose name passes [matches] (for apps with their own names). */
     fun find(matches: (String) -> Boolean): ReleaseAsset? = assets.firstOrNull { matches(it.name) }
+
+    /**
+     * This release with only one desktop app's files, for a repository whose release holds several
+     * (`<app>-v1.2.0-server-macos-arm64.dmg` and `<app>-v1.2.0-macos-arm64.dmg`): those whose
+     * version is followed by [fileInfix] (`""` for the app without one) and then the system. Each
+     * such app passes the result to [AppUpdate.pickAsset], so it never takes another's installer.
+     */
+    fun forDesktopApp(fileInfix: String): Release {
+        val infix = if (fileInfix.isEmpty()) "" else "-" + Regex.escape(fileInfix)
+        val own = Regex("-v?" + Regex.escape(version) + infix + "-(macos|windows)-", RegexOption.IGNORE_CASE)
+        return copy(assets = assets.filter { own.containsMatchIn(it.name) })
+    }
 }
 
 /** What a check found. */

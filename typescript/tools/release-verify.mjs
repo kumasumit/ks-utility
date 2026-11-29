@@ -6,6 +6,7 @@
 //
 //   node release-verify.mjs <command> --dir <release files> --repo <owner/name> --tag <tag>
 //       --version <X.Y.Z> [--report] [--only <kinds>] [--previous <dir>] [--cert <sha256>]
+//       [--apps <the desktop-apps JSON, when one release holds several desktop apps>]
 //
 //   files      SHA256SUMS matches the files, and the draft holds exactly them.
 //   updater    The release is a normal one to this updater and to the previous release's.
@@ -24,6 +25,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { appRelease, infixOf, parseApps } from "./desktop-apps.mjs";
 import { aabAttribute, aapt2, checkFile, installerWant, msiProperty, powershell, zipEntries } from "./release-version.mjs";
 
 const TV = /google-?tv|android-?tv|[-_.]tv[-_.]/i;
@@ -95,15 +97,16 @@ export function assetProblems(release, sumsText) {
 /**
  * The newest published release (no draft, no pre-release) below `version` that has a file of the
  * same kind and platform as `target`, with that file's name; null for a first release.
- * `tagVersion` and `isNewer` are the updater's.
+ * `tagVersion` and `isNewer` are the updater's. With several desktop apps, `mine` narrows each
+ * release to the target app's files.
  */
-export function previousRelease(releases, version, target, { tagVersion, isNewerVersion }) {
+export function previousRelease(releases, version, target, { tagVersion, isNewerVersion }, mine = (r) => r) {
   let best = null;
   for (const r of releases) {
     if (r.draft || r.prerelease) continue;
     const v = tagVersion(r.tag_name, target.platform);
     if (v === null || !isNewerVersion(version, v)) continue;
-    const asset = (r.assets ?? []).find((a) => sameTarget(classify(a.name, r.tag_name), target));
+    const asset = (mine(r).assets ?? []).find((a) => sameTarget(classify(a.name, r.tag_name), target));
     if (asset && (best === null || isNewerVersion(v, best.version))) best = { version: v, release: r, asset: asset.name };
   }
   return best;
@@ -138,6 +141,23 @@ export function updaterProblems(updater, release, releases, repo, target, file, 
   return problems;
 }
 
+/**
+ * The former app's installed copies from before its updater took only its own file take the
+ * largest installer of a release: it must be theirs, unless the app names the release from which
+ * its copies know better (`own-files-since`) and that release is out.
+ */
+export function formerCopyProblems(updater, release, releases, repo, target, file, app) {
+  const found = updater.parseRelease({ ...release, draft: false }, repo);
+  const picked = found ? updater.pickAsset(found.assets, target.platform, repo)?.name : undefined;
+  if (picked === file) return [];
+  const since = app["own-files-since"];
+  if (since && releases.some((r) => r.tag_name === since && !r.draft && !r.prerelease)) {
+    console.log(`::notice::copies older than ${since} would take ${picked ?? "no file"} for ${target.platform}, not ${file}`);
+    return [];
+  }
+  return [`installed copies that take the larger file would pick ${picked ?? "no file"} for ${target.platform}, not ${file}: keep ${app.name}'s file the larger, or first release the updater that takes only its own file and name that release in own-files-since${since ? ` (${since} is not a published release)` : ""}`];
+}
+
 /** The built version is a release to the updater: it checks by itself and is up to date with itself. */
 export function builtVersionProblems(updater, version) {
   const problems = [];
@@ -147,8 +167,27 @@ export function builtVersionProblems(updater, version) {
   return problems;
 }
 
-/** Why an identity read from a production file is wrong, also against the previous release's file. */
-export function identityProblems(file, now, before = null) {
+/**
+ * Why a desktop file is not the app `app` says it is (several apps in one release): its bundle ID,
+ * and its name (the .app folder on a Mac, the product name on Windows). A DEV build has the DEV ones.
+ */
+export function appIdentityProblems(file, kind, now, app, dev = false) {
+  const problems = [];
+  const name = dev ? `${app.name} DEV` : app.name;
+  const got = kind === "dmg" ? now.bundle : now.name;
+  if (got !== name) problems.push(`${file}: the app is called "${got ?? "(none)"}", not "${name}"`);
+  if (kind === "dmg") {
+    const id = dev ? `${app["bundle-id"]}.dev` : app["bundle-id"];
+    if (now.id !== id) problems.push(`${file}: the bundle ID is ${now.id || "(none)"}, not ${id}`);
+  }
+  return problems;
+}
+
+/**
+ * Why an identity read from a production file is wrong, also against the previous release's file.
+ * `renamedFrom`: the one earlier product name the app may have had.
+ */
+export function identityProblems(file, now, before = null, renamedFrom = null) {
   const problems = [];
   if (now.id !== undefined) {
     if (!now.id || !now.id.startsWith("com.ks.")) problems.push(`${file}: the ID ${now.id || "(none)"} does not start with com.ks.`);
@@ -159,6 +198,7 @@ export function identityProblems(file, now, before = null) {
   if (now.cert !== undefined && !now.cert) problems.push(`${file}: not signed, or the certificate cannot be read`);
   if (before) {
     for (const [k, what] of [["id", "ID"], ["name", "name"], ["cert", "signing certificate"], ["upgradeCode", "MSI UpgradeCode"]]) {
+      if (k === "name" && renamedFrom && before.name === renamedFrom) continue;
       if (before[k] && now[k] !== before[k]) problems.push(`${file}: the ${what} is ${now[k] || "(none)"}; the previous release has ${before[k]} (production identities never change)`);
     }
     if (before.code && !(Number(now.code) > Number(before.code))) problems.push(`${file}: versionCode ${now.code} is not above the previous release's ${before.code}`);
@@ -210,7 +250,7 @@ export function readIdentity(file, kind) {
       cert: /jar verified/.test(verified) ? colonless(/SHA256:\s*([0-9A-Fa-f:]+)/.exec(printed)?.[1]) : "",
     };
   }
-  if (kind === "dmg") return withDmg(file, (app) => ({ id: plist(app, "CFBundleIdentifier"), name: plist(app, "CFBundleName"), version: plist(app, "CFBundleShortVersionString") }));
+  if (kind === "dmg") return withDmg(file, (app, bundle) => ({ id: plist(app, "CFBundleIdentifier"), name: plist(app, "CFBundleName"), bundle: bundle.replace(/\.app$/, ""), version: plist(app, "CFBundleShortVersionString") }));
   if (kind === "msi") return { name: msiProperty(file, "ProductName"), upgradeCode: msiProperty(file, "UpgradeCode"), version: msiProperty(file, "ProductVersion") };
   if (kind === "exe") {
     const out = powershell("$v = (Get-Item -LiteralPath $env:KS_FILE).VersionInfo; \"$($v.ProductName)`n$($v.ProductVersion)\"", { KS_FILE: resolve(file) }).split(/\r?\n/);
@@ -229,8 +269,11 @@ export function readIdentity(file, kind) {
   throw new Error(`${basename(file)}: a file type that cannot be read`);
 }
 
-/** The version and identity problems of one release file. `cert`: the production key's, for Android. */
-function fileProblems(file, kind, version, previousFile, cert) {
+/**
+ * The version and identity problems of one release file. `cert`: the production key's, for
+ * Android. `app`: the desktop app the file is for, when the release holds several.
+ */
+function fileProblems(file, kind, version, previousFile, cert, app = null, dev = false) {
   const name = basename(file);
   const problems = [];
   if (name.includes("-dev")) problems.push(`${name}: a DEV file name`);
@@ -243,7 +286,8 @@ function fileProblems(file, kind, version, previousFile, cert) {
   const before = previousFile ? readIdentity(previousFile, kind) : null;
   console.log(`${name}: ${JSON.stringify(now)}`);
   console.log(before ? `previous ${basename(previousFile)}: ${JSON.stringify(before)}` : `${name}: no previous release to compare with`);
-  problems.push(...identityProblems(name, now, before));
+  problems.push(...identityProblems(name, now, before, app?.["renamed-from"]));
+  if (app) problems.push(...appIdentityProblems(name, kind, now, app, dev));
   if (cert && (kind === "apk" || kind === "aab") && now.cert !== colonless(cert)) problems.push(`${name}: signed with ${now.cert || "nothing"}, not the release key ${colonless(cert)}`);
   if (now.version !== undefined) {
     // Windows writes an .exe's version with a fourth number.
@@ -394,6 +438,10 @@ export async function command(name, o) {
   const meta = (f) => join(o.dir, "meta", f);
   const all = () => readdirSync(filesDir).filter((f) => f !== "SHA256SUMS").map((f) => ({ f, target: classify(f, o.tag) })).filter((x) => x.target);
   const wanted = () => all().filter((x) => !o.only || o.only.includes(x.target.kind) || o.only.includes(x.target.platform));
+  // Several desktop apps in one release: which one a file is for, and a release as that app sees it.
+  const apps = o.apps ? parseApps(o.apps) : null;
+  const appFor = (f, target) => (apps && ["dmg", "msi", "exe"].includes(target.kind) ? apps.find((a) => a["file-infix"] === infixOf(f, apps)) : null);
+  const mine = (app) => (r) => (app ? appRelease(r, apps, app) : r);
   const api = (path) => JSON.parse(run("gh", ["api", path]));
   const releases = () => (existsSync(meta("releases.json")) ? json(meta("releases.json")) : api(`repos/${o.repo}/releases?per_page=100`));
   const previousFile = (f) => (o.previous && existsSync(join(o.previous, f)) ? join(o.previous, f, readdirSync(join(o.previous, f))[0] ?? "") : null);
@@ -420,14 +468,17 @@ export async function command(name, o) {
     const modules = new Map();
     for (const { f, target } of all().filter((x) => x.target.kind !== "aab")) {
       await attempt(`${f}: the updater`, async () => {
-        const previous = previousRelease(list, o.version, target, updater);
-        const found = updaterProblems(updater, release, list, repo, target, f, o.version, previous?.version ?? null, "this updater");
+        const app = appFor(f, target);
+        const own = mine(app);
+        const previous = previousRelease(list, o.version, target, updater, own);
+        const found = updaterProblems(updater, own(release), list.map(own), repo, target, f, o.version, previous?.version ?? null, "this updater");
+        if (app?.former) found.push(...formerCopyProblems(updater, release, list, repo, target, f, app));
         const ref = /Built on ks-utility (v\d+\.\d+\.\d+)/.exec(previous?.release.body ?? "")?.[1];
         if (!previous) console.log(`${f}: first release for ${target.platform}`);
         else if (!ref) console.log(`::notice::${previous.release.tag_name} does not record its ks-utility version: only this updater was asked`);
         else {
           if (!modules.has(ref)) modules.set(ref, await updaterModule(ref));
-          found.push(...updaterProblems(modules.get(ref), release, list, repo, target, f, o.version, previous.version, `the updater of ${previous.release.tag_name} (ks-utility ${ref})`));
+          found.push(...updaterProblems(modules.get(ref), own(release), list.map(own), repo, target, f, o.version, previous.version, `the updater of ${previous.release.tag_name} (ks-utility ${ref})`));
         }
         if (found.length === 0) console.log(`${f}: offered${previous ? ` to ${previous.version}` : ""}`);
         return found;
@@ -438,7 +489,7 @@ export async function command(name, o) {
     const list = releases();
     for (const { f, target } of wanted()) {
       await attempt(`${f}: the previous release`, async () => {
-        const previous = previousRelease(list, o.version, target, updater);
+        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target)));
         if (!previous) { console.log(`${f}: no previous release`); return []; }
         const dir = join(o.previous, f);
         mkdirSync(dir, { recursive: true });
@@ -450,7 +501,8 @@ export async function command(name, o) {
   } else if (name === "identity") {
     if (wanted().length === 0) problems.push("no file of this runner's kinds in the release");
     for (const { f, target } of wanted()) {
-      await attempt(f, async () => fileProblems(join(filesDir, f), target.kind, o.version, previousFile(f), o.cert));
+      const app = appFor(f, target);
+      await attempt(f, async () => fileProblems(join(filesDir, f), target.kind, o.version, previousFile(f), o.cert, app, o.report));
     }
   } else if (name === "start") {
     for (const { f, target } of wanted()) {
@@ -497,7 +549,7 @@ async function main(argv) {
   }
   o.only = o.only?.split(",");
   if (!name || !o.repo || !o.tag || !/^\d+\.\d+\.\d+$/.test(o.version ?? "")) {
-    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--report]");
+    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--apps <JSON>] [--report]");
     return 2;
   }
   let problems;

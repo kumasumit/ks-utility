@@ -49,6 +49,8 @@ Assets are matched by file name, case-insensitive, following the same rules as t
 
 KS-Suite macOS releases are Apple silicon only (from `v0.21.0`). An Intel Mac is never offered an Apple silicon file: `parse_releases` leaves out releases without a file for it, and `evaluate` and `evaluate_releases` answer "up to date". An app that calls `parse_release` and picks the file itself gets no file, and shows no installer. A copy built on an older ks-utility shows "newer version, no installer" for such a release.
 
+**A repository with two desktop apps** ([release workflow](release-workflow.md#two-desktop-apps-from-one-tag)) puts a word after the version in one app's file names (`…-v1.2.0-server-macos-arm64.dmg`). Each such app narrows the release to its own files before choosing (`release.forDesktopApp("server")`, `""` for the app without a word) and passes the result to `pickAsset` and `decide`; otherwise it would take the larger file, whichever app's it is. A release without its file gives "no installer".
+
 Of two matches of the same kind, the larger wins (a universal APK over a split one). An app with other names uses `Release.find(predicate)` instead of `pickAsset` and passes the result to `decide`.
 
 ### Which files are trusted
@@ -97,7 +99,7 @@ Same names in each language, written in its own style. None of them opens a conn
 | Read the response | `AppUpdate.parseRelease(json, repo)` → `Release(version, assets, tag)` | `parse_release(json, &repo)` → `Release` | `parseRelease(textOrObject, repo)` → `Release` (`tag` added) |
 | DEV builds (from `v0.19.0`) | `AppUpdate.isDevBuild(version)`: `0.0.0` or `X.Y.Z-dev+<commit>`, never offered a release | `is_dev_build` | `isDevBuild` |
 | Platform tags (from `v0.10.0`) | `UpdatePlatform.tagPrefix`, `AppUpdate.tagVersion(tag, platform)`, `GitHubRepo.releasesApiUrl`, `.releasePageUrl(tag)`, `AppUpdate.parseReleases(json, repo, platform)`, `evaluateReleases(json, repo, current, platform)` | `Platform::tag_prefix()`, `tag_version`, `Repo::releases_api_url()`, `.release_page_url(tag)`, `parse_releases` → `TaggedRelease { release, tag }`, `evaluate_releases` | `tagPrefix`, `tagVersion`, `releasesApiUrl`, `releaseTagPageUrl`, `parseReleases`, `evaluateReleases` |
-| Choose the file | `AppUpdate.pickAsset`, `Release.find` | `pick_asset`, `Release::find` | `pickAsset` |
+| Choose the file | `AppUpdate.pickAsset`, `Release.find`; from `v0.21.0` `Release.forDesktopApp` | `pick_asset`, `Release::find` | `pickAsset`; from `v0.21.0` `forDesktopApp` |
 | Decide | `AppUpdate.evaluate` / `decide` → `UpdateOutcome` (`UpToDate`, `Available`, `NoInstaller`); null = unreadable | `evaluate` / `decide` → `Outcome`; `None` = unreadable | `evaluateRelease` / `decide` → `Outcome` (`result`: `upToDate`, `available`, `noInstaller`); null = unreadable |
 | Checksum | `Sha256.hex(bytes \| stream \| file)`, `Sha256.matches` | `Sha256`, `sha256_hex`, `sha256_reader`, `sha256_file`, `sha256_matches` | `sha256Hex` (Web Crypto), `sha256Matches` |
 | Section state | — (Compose apps hold it in their view model) | — | `createUpdateStore(driver, appName)`: `getState`, `subscribe` (fits `useSyncExternalStore`), `setCurrent`, `setAvailable`, `checkNow`, `installNow`, `dismiss`, `showBanner`; notes are `{ key, params }` for the app's translator; `openedNote` |

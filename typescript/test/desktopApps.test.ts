@@ -1,0 +1,182 @@
+// Several desktop apps in one release (typescript/tools/desktop-apps.mjs, the multi-app parts of
+// release-verify.mjs, forDesktopApp, and the release workflow's scripts for them).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import * as updater from "../src/appUpdate.ts";
+// @ts-ignore: a plain JavaScript module
+import { appRelease, infixOf, parseApps } from "../tools/desktop-apps.mjs";
+// @ts-ignore: a plain JavaScript module
+import { appIdentityProblems, command, formerCopyProblems, identityProblems, previousRelease, updaterProblems } from "../tools/release-verify.mjs";
+
+const server = { name: "KS App Server", "file-infix": "server", "mac-module": ":desktop:mac", "windows-module": ":desktop:windows", "bundle-id": "com.ks.app", former: true, "renamed-from": "KS App" };
+const client = { name: "KS App", "mac-module": ":desktop:mac:client", "windows-module": ":desktop:windows:client", "bundle-id": "com.ks.app.client" };
+const input = JSON.stringify([server, client]);
+const apps = parseApps(input);
+/** As the workflow passes it on: checked, with every file-infix written out. */
+const checked = JSON.stringify(apps);
+const repo = { owner: "kumasumit", name: "ks-app" };
+const hex = (s: string) => createHash("sha256").update(s).digest("hex");
+const release = (tag: string, sized: Record<string, number>) => ({
+  tag_name: tag, draft: false, prerelease: false,
+  assets: Object.entries(sized).map(([name, size]) => ({ name, size, digest: `sha256:${hex(name)}`, browser_download_url: `https://github.com/kumasumit/ks-app/releases/download/${tag}/${name}` })),
+});
+const old = release("v1.0.0", { "ks-app-v1.0.0-macos-arm64.dmg": 90, "ks-app-v1.0.0.apk": 5 });
+const both = release("v2.0.0", { "ks-app-v2.0.0-macos-arm64.dmg": 80, "ks-app-v2.0.0-server-macos-arm64.dmg": 95, "ks-app-v2.0.0.apk": 5 });
+const names = (r: { assets: { name: string }[] }) => r.assets.map((a) => a.name);
+const dmg = { kind: "dmg", platform: "macos-arm64" };
+
+test("desktop-apps is checked, with every reason it is wrong", () => {
+  assert.equal(apps.length, 2);
+  assert.equal(apps[1]["file-infix"], "");
+  const bad = (list: unknown, why: RegExp) => assert.throws(() => parseApps(typeof list === "string" ? list : JSON.stringify(list)), why);
+  bad("nonsense", /not valid JSON/);
+  bad([server], /two or more/);
+  bad([server, { ...client, "file-infix": "server" }], /two apps have the file-infix/);
+  bad([server, { ...client, "file-infix": "macos" }], /name no platform/);
+  bad([server, { ...client, "file-infix": "tv-app" }], /name no platform/);
+  bad([server, { ...client, "bundle-id": "com.ks.app.client.dev" }], /production ID/);
+  bad([server, { ...client, "bundle-id": undefined }], /needs its bundle-id/);
+  bad([server, { ...client, "bundle-id": "com.ks.app" }], /two apps have the bundle-id/);
+  bad([server, { ...client, "mac-module": ":desktop:mac" }], /two apps have the mac-module/);
+  bad([server, { ...client, "mac-module": "desktop/mac" }], /not a Gradle module path/);
+  bad([server, { ...client, name: "KS App DEV" }], /adds " DEV" itself/);
+  bad([server, { ...client, former: true }], /only one app can be "former"/);
+  bad([server, { ...client, "renamed-from": "X" }], /belongs to the former app/);
+  bad([server, { ...client, stem: "x" }], /unknown field "stem"/);
+  const cli = spawnSync(process.execPath, [new URL("../tools/desktop-apps.mjs", import.meta.url).pathname, input], { encoding: "utf8" });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal(cli.stdout.trim().split("\n").length, 1);
+});
+
+test("each desktop file belongs to one app; a release from before has the former app's", () => {
+  assert.equal(infixOf("ks-app-v2.0.0-server-windows-x64.msi", apps), "server");
+  assert.equal(infixOf("ks-app-dev-2.0.0-dev+abc1234-server-macos-arm64.dmg", apps), "server");
+  assert.equal(infixOf("ks-app-v2.0.0-macos-arm64.dmg", apps), "");
+  assert.deepEqual(names(appRelease(both, apps, apps[0])), ["ks-app-v2.0.0-server-macos-arm64.dmg", "ks-app-v2.0.0.apk"]);
+  assert.deepEqual(names(appRelease(both, apps, apps[1])), ["ks-app-v2.0.0-macos-arm64.dmg", "ks-app-v2.0.0.apk"]);
+  assert.deepEqual(names(appRelease(old, apps, apps[0])), ["ks-app-v1.0.0-macos-arm64.dmg", "ks-app-v1.0.0.apk"]);
+  assert.deepEqual(names(appRelease(old, apps, apps[1])), ["ks-app-v1.0.0.apk"]);
+});
+
+test("each app's previous release is its own; the new app's first release has none", () => {
+  const of = (i: number, version: string, list = [both, old]) => previousRelease(list, version, dmg, updater, (r: any) => appRelease(r, apps, apps[i]));
+  assert.equal(of(0, "2.0.0").asset, "ks-app-v1.0.0-macos-arm64.dmg");
+  assert.equal(of(1, "2.0.0"), null);
+  assert.equal(of(0, "2.1.0").asset, "ks-app-v2.0.0-server-macos-arm64.dmg");
+  assert.equal(of(1, "2.1.0").asset, "ks-app-v2.0.0-macos-arm64.dmg");
+});
+
+test("each app's updater takes only its own file", () => {
+  for (const [i, file] of [[0, "ks-app-v2.0.0-server-macos-arm64.dmg"], [1, "ks-app-v2.0.0-macos-arm64.dmg"]] as const) {
+    const own = (r: any) => appRelease(r, apps, apps[i]);
+    assert.deepEqual(updaterProblems(updater, own(both), [old].map(own), repo, dmg, file, "2.0.0", "1.0.0", "this updater"), []);
+    // The updater's own helper takes the same files.
+    const parsed = updater.parseRelease(both, repo)!;
+    assert.deepEqual(updater.forDesktopApp(parsed, apps[i]["file-infix"]).assets.map((a) => a.name), [file]);
+  }
+  const platformTag = updater.parseReleases([release("mac-v2.0.0", { "ks-app-v2.0.0-server-macos-arm64.dmg": 1 })], repo, "macos-arm64")!;
+  assert.equal(updater.forDesktopApp(platformTag, "server").assets.length, 1);
+  assert.equal(updater.forDesktopApp(platformTag, "").assets.length, 0);
+});
+
+test("older installed copies take the larger file: it must be the former app's, or they must know better", () => {
+  const file = "ks-app-v2.0.0-server-macos-arm64.dmg";
+  assert.deepEqual(formerCopyProblems(updater, both, [old], repo, dmg, file, apps[0]), []);
+  const smaller = release("v2.0.0", { "ks-app-v2.0.0-macos-arm64.dmg": 99, [file]: 95 });
+  assert.match(formerCopyProblems(updater, smaller, [old], repo, dmg, file, apps[0]).join(), /would pick ks-app-v2\.0\.0-macos-arm64\.dmg/);
+  assert.deepEqual(formerCopyProblems(updater, smaller, [old], repo, dmg, file, { ...apps[0], "own-files-since": "v1.0.0" }), []);
+  assert.match(formerCopyProblems(updater, smaller, [old], repo, dmg, file, { ...apps[0], "own-files-since": "v1.5.0" }).join(), /not a published release/);
+});
+
+test("each file carries its app's name and bundle ID; only the stated rename passes", () => {
+  const now = { id: "com.ks.app", name: "KS App Server", bundle: "KS App Server" };
+  assert.deepEqual(appIdentityProblems("f.dmg", "dmg", now, apps[0]), []);
+  assert.match(appIdentityProblems("f.dmg", "dmg", now, apps[1]).join(), /called "KS App Server".*bundle ID is com\.ks\.app, not com\.ks\.app\.client/);
+  assert.deepEqual(appIdentityProblems("f.dmg", "dmg", { id: "com.ks.app.client.dev", bundle: "KS App DEV" }, apps[1], true), []);
+  assert.deepEqual(appIdentityProblems("f.msi", "msi", { name: "KS App" }, apps[1]), []);
+  const before = { id: "com.ks.app", name: "KS App" };
+  assert.deepEqual(identityProblems("f.dmg", now, before, "KS App"), []);
+  assert.match(identityProblems("f.dmg", now, before).join(), /production identities never change/);
+  assert.match(identityProblems("f.dmg", { ...now, id: "com.ks.other" }, before, "KS App").join(), /the ID is com\.ks\.other/);
+});
+
+test("the updater command asks for each app by itself", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-apps-test-"));
+  mkdirSync(join(dir, "files"));
+  mkdirSync(join(dir, "meta"));
+  const files = { "ks-app-v2.0.0-macos-arm64.dmg": "c", "ks-app-v2.0.0-server-macos-arm64.dmg": "server" };
+  for (const [n, t] of Object.entries(files)) writeFileSync(join(dir, "files", n), t);
+  writeFileSync(join(dir, "meta", "releases.json"), JSON.stringify([old]));
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const o = { dir, repo: "kumasumit/ks-app", tag: "v2.0.0", version: "2.0.0" };
+    assert.deepEqual(await command("updater", { ...o, apps: input }), []);
+    assert.notDeepEqual(await command("updater", o), [], "without the apps list the two files are one product");
+  } finally {
+    console.log = log;
+  }
+});
+
+const workflow = readFileSync(new URL("../../.github/workflows/kotlin-app-release.yml", import.meta.url), "utf8");
+/** The bash between two markers of the workflow, without its indentation. */
+const block = (name: string) => workflow.slice(workflow.indexOf(`# ${name} script: begin`), workflow.indexOf(`# ${name} script: end`));
+const hasJq = spawnSync("jq", ["--version"]).status === 0;
+const bash = (script: string, env: Record<string, string>, cwd?: string) => spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+const one = JSON.stringify([{ name: "KS App", "file-infix": "", "mac-module": ":desktop:mac", "windows-module": "" }]);
+
+test("the workflow collects each app's dmg under its own name", { skip: !hasJq }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-collect-"));
+  for (const [m, n] of [["desktop/mac", "S.dmg"], ["desktop/mac/client", "C.dmg"]]) {
+    const f = join(dir, m, "build/compose/binaries/main-release/dmg", n);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, n);
+  }
+  const env = { BASE: "ks-app-v2.0.0", TAIL: "macos-arm64.dmg" };
+  const r = bash(block("desktop-collect"), { ...env, APPS: checked }, dir);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(readFileSync(join(dir, "dist/ks-app-v2.0.0-server-macos-arm64.dmg"), "utf8"), "S.dmg");
+  assert.equal(readFileSync(join(dir, "dist/ks-app-v2.0.0-macos-arm64.dmg"), "utf8"), "C.dmg");
+  assert.equal(bash(block("desktop-collect"), { ...env, APPS: one }, dir).status, 0);
+});
+
+test("the draft holds exactly each app's files, and the notes name them", { skip: !hasJq }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-expected-"));
+  mkdirSync(join(dir, "dist"));
+  const env = { BASE: "ks-app-v2.0.0", APK_BASE: "ks-app-v2.0.0", PHONE: "false", TV: "false", MAC: "true", WINDOWS: "true", APPS: checked };
+  const all = ["-macos-arm64.dmg", "-windows-x64.msi", "-server-macos-arm64.dmg", "-server-windows-x64.msi"].map((t) => `ks-app-v2.0.0${t}`);
+  for (const f of all.slice(1)) writeFileSync(join(dir, "dist", f), f);
+  assert.notEqual(bash(block("release-expected"), env, dir).status, 0, "a missing app file");
+  writeFileSync(join(dir, "dist", all[0]), "x");
+  const r = bash(block("release-expected"), env, dir);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const notes = bash(block("release-apps"), { ...env, WINDOWS: "false" }).stdout;
+  assert.equal(notes, "- KS App Server: `ks-app-v2.0.0-server-macos-arm64.dmg`\n- KS App: `ks-app-v2.0.0-macos-arm64.dmg`\n");
+  const beta = bash(block("release-beta"), { BETA: "windows", PLATFORM: "all", MAC: "true", WINDOWS: "true", ANDROID: "false", APPS: checked });
+  assert.equal(beta.status, 0, beta.stderr);
+  assert.deepEqual(beta.stdout.match(/\*\*Windows: Beta\*\* \([^)]*\)/g), ["**Windows: Beta** (KS App Server)", "**Windows: Beta** (KS App)"]);
+});
+
+test("every script of the release workflow is valid bash", () => {
+  const lines = workflow.split("\n");
+  let checked = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)run: (\|)?\s*(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    let script = m[3];
+    if (m[2]) {
+      const body: string[] = [];
+      while (i + 1 < lines.length && (lines[i + 1] === "" || lines[i + 1].startsWith(`${m[1]}  `))) body.push(lines[++i].slice(m[1].length + 2));
+      script = body.join("\n");
+    }
+    const r = spawnSync("bash", ["-n"], { input: script.replace(/\$\{\{.*?\}\}/g, "x"), encoding: "utf8" });
+    assert.equal(r.status, 0, `line ${i}: ${r.stderr}`);
+    checked++;
+  }
+  assert.ok(checked > 40);
+});

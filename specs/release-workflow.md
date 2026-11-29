@@ -60,6 +60,7 @@ jobs:
 | `android-file-name` | APK/AAB name without extension, for an app whose installed copies look for a fixed name (`ks-tv-launcher`: `app-release`) | `<app>-v<version>` |
 | `mac-module` | Gradle path of the Compose Desktop module packaged for macOS | none |
 | `windows-module` | Gradle path of the Compose Desktop module packaged for Windows | none |
+| `desktop-apps` | From `v0.21.0`: two or more desktop apps from one tag, instead of `mac-module` and `windows-module` ([Two desktop apps from one tag](#two-desktop-apps-from-one-tag)) | none |
 | `test-tasks` | Gradle tasks run before the Android build | `testDebugUnitTest` |
 | `desktop-test-tasks` | Gradle tasks run on macOS and Windows before packaging | none |
 | `node` | Set up Node, which the language-file tools need | `true` |
@@ -87,6 +88,38 @@ Every action is pinned to a full commit SHA with its version in a comment, runne
 | Windows | `<app>-v<version>-windows-x64.msi` |
 
 These match the asset rules of [App updates](app-update.md), so an app finds its own update file, and GitHub lists a SHA-256 digest for each.
+
+With `desktop-apps`, each app's `.dmg` and `.msi` carry its `file-infix` after the version: `<app>-v<version>-server-macos-arm64.dmg`, `<app>-v<version>-server-windows-x64.msi`; the app whose infix is empty has the names above. DEV files alike (`<app>-dev-<version>-dev+<commit>-server-…`).
+
+## Two desktop apps from one tag
+From `v0.21.0`. A repository that ships two desktop programs (`ks-streamflix`: its server and its client) lists them in `desktop-apps`, and gives no `mac-module` or `windows-module`:
+
+```yaml
+    with:
+      desktop-apps: |
+        [
+          {"name": "KS StreamFlix Server", "file-infix": "server", "mac-module": ":desktop:mac", "windows-module": ":desktop:windows",
+           "bundle-id": "com.ks.streamflix", "former": true, "renamed-from": "KS StreamFlix"},
+          {"name": "KS StreamFlix", "mac-module": ":desktop:mac:client", "windows-module": ":desktop:windows:client",
+           "bundle-id": "com.ks.streamflix.client"}
+        ]
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | The production product name: the `.app` folder and the MSI's product name. A DEV build has `<name> DEV` |
+| `file-infix` | The word after the version in this app's file names; empty (or left out) for one app. It names no platform, chip or DEV build |
+| `mac-module`, `windows-module` | The Gradle modules packaged; at least one |
+| `bundle-id` | The production macOS bundle ID (required with `mac-module`); a DEV build has `.dev` after it |
+| `former` | `true` for the one app that was released before the repository had several |
+| `renamed-from` | Former app only: its one earlier product name, so the rename passes the identity check. Its bundle ID and UpgradeCode still never change |
+| `own-files-since` | Former app only: the tag of the first published release whose installed copies take only their own file |
+
+- **Build.** One Gradle run per system packages every app; each msi's version is read from its own app image. Each app needs its own bundle ID, UpgradeCode, name and icons in its build files, and DEV ones.
+- **Release.** The draft must hold each app's files and no other; `SHA256SUMS` and the attestations cover each. The notes name each app's files, and a beta system's label appears once per app. `beta-platforms` is still one list for the repository.
+- **Verification**, each app by itself: its previous release is the newest one with its own file (the new app's first release has none; a release made before there were several apps holds the former app's files only); the updater, given only that app's files ([App updates](app-update.md), `forDesktopApp`), must pick its file; name and bundle ID must be the listed ones; each file is installed, started and, on Windows, uninstalled.
+- **Older copies.** Copies of the former app installed before its updater took only its own file take the largest installer of a release. The verification therefore requires the former app's file to be the one they pick, until `own-files-since` names a published release; after that it only notes it.
+- Not checked: an app's own updater code, and the two apps installed at the same time.
 
 ## Tauri apps
 From `v0.14.0`. An app's `release.yml` calls `tauri-app-release-check.yml` first, then runs its own build jobs, each uploading its release files as artifacts, then calls `tauri-app-release-publish.yml`:
