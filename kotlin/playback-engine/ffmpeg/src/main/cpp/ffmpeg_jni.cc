@@ -1,4 +1,4 @@
-// Changed for KS JaiPlayer: the Java classes it binds live in com.ks.jaiplayer.ffmpeg (Kotlin).
+// Changed for KS JaiPlayer: the Java classes it binds live in com.ks.utility.playbackengine.ffmpeg (Kotlin).
 /*
  * Copyright (C) 2016 The Android Open Source Project
  *
@@ -49,7 +49,7 @@ static const AVSampleFormat OUTPUT_FORMAT_PCM_FLOAT = AV_SAMPLE_FMT_FLT;
 // LINT.IfChange
 static const int AUDIO_DECODER_ERROR_INVALID_DATA = -1;
 static const int AUDIO_DECODER_ERROR_OTHER = -2;
-// LINT.ThenChange(../java/com/ks/jaiplayer/ffmpeg/FfmpegAudioDecoder.java)
+// LINT.ThenChange(../java/com/ks/utility/playbackengine/ffmpeg/FfmpegAudioDecoder.java)
 
 static jmethodID growOutputBufferMethod;
 
@@ -396,7 +396,7 @@ jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     return -1;
   }
   jclass clazz =
-      env->FindClass("com/ks/jaiplayer/ffmpeg/FfmpegAudioDecoder");
+      env->FindClass("com/ks/utility/playbackengine/ffmpeg/FfmpegAudioDecoder");
   if (!clazz) {
     LOGE("JNI_OnLoad: FindClass failed");
     return -1;
@@ -431,7 +431,7 @@ jint JNI_OnLoad(JavaVM* vm, void* reserved) {
   }
 
   jclass libraryClazz =
-      env->FindClass("com/ks/jaiplayer/ffmpeg/FfmpegLibrary");
+      env->FindClass("com/ks/utility/playbackengine/ffmpeg/FfmpegLibrary");
   if (!libraryClazz) {
     LOGE("JNI_OnLoad: FindClass failed for FfmpegLibrary");
     return -1;

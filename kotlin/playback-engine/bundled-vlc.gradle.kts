@@ -28,7 +28,7 @@ if (vlcPackage != null) {
     val bundleVlc = tasks.register<JavaExec>("bundleVlc") {
         description = "Downloads VLC $vlcVersion and keeps libVLC with its LGPL plugins for the installer."
         classpath = project.extensions.getByType<SourceSetContainer>()["main"].runtimeClasspath
-        mainClass.set("com.ks.jaiplayer.vlc.VlcBundleKt")
+        mainClass.set("com.ks.utility.playbackengine.vlc.VlcBundleKt")
         val out = vlcResources.get().asFile
         args(vlcPackage.first, vlcPackage.second, vlcDownloads.get().asFile.path, licenceUrl, licenceSha, vlcVersion, out.path)
         inputs.property("package", vlcPackage.first)
@@ -43,7 +43,7 @@ if (vlcPackage != null) {
         val cache = tasks.register<JavaExec>("vlcPluginCache$type") {
             description = "Writes libVLC's plugin cache into the ${type.ifEmpty { "debug" }} app, so it starts fast."
             classpath = project.extensions.getByType<SourceSetContainer>()["main"].runtimeClasspath
-            mainClass.set("com.ks.jaiplayer.vlc.VlcBundleKt")
+            mainClass.set("com.ks.utility.playbackengine.vlc.VlcBundleKt")
             args("cache", appDir.get().asFile.path)
             dependsOn("create${type}Distributable")
         }

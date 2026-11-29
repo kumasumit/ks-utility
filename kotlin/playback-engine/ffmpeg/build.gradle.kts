@@ -11,7 +11,7 @@ val abis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val minSdkLevel = libs.versions.androidMinSdk.get().toInt()
 
 android {
-    namespace = "com.ks.jaiplayer.ffmpeg"
+    namespace = "com.ks.utility.playbackengine.ffmpeg"
     compileSdk = libs.versions.androidCompileSdk.get().toInt()
     ndkVersion = libs.versions.androidNdk.get()
     defaultConfig {

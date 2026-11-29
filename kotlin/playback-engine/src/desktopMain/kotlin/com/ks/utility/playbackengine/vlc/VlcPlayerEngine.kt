@@ -1,0 +1,548 @@
+package com.ks.utility.playbackengine.vlc
+
+import com.ks.utility.playbackengine.audio.AudioChain
+import com.ks.utility.playbackengine.audio.AudioSupport
+import com.ks.utility.playbackengine.player.MediaRef
+import com.ks.utility.playbackengine.player.clampSpeed
+import com.ks.utility.playbackengine.player.PlaybackState
+import com.ks.utility.playbackengine.player.PlaybackStatus
+import com.ks.utility.playbackengine.player.PlayerEngine
+import com.ks.utility.playbackengine.player.PlayerError
+import com.ks.utility.playbackengine.player.Track
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.ks.utility.playbackengine.net.PinnedProxy
+import com.ks.utility.playbackengine.net.classifyStreamFailure
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
+import java.net.URI
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * The desktop engine (macOS and Windows): libVLC 3.x, drawing through video callbacks.
+ *
+ * Every libVLC call runs on one thread of its own, in order, so the interface never waits for
+ * libVLC and libVLC is never called from two threads at once. The state is polled five times a
+ * second, which is enough for the time display and simpler than libVLC's event callbacks.
+ */
+class VlcPlayerEngine private constructor(
+    private val vlc: LoadedVlc?,
+    private val extraArgs: List<String>,
+    /**
+     * A media option that decodes in hardware (macOS: VideoToolbox), used for files without
+     * subtitles, since libVLC cannot draw subtitles onto those frames; null for none.
+     */
+    private val hardwareOption: String?,
+    /** The platform's own video output (macOS's layer), tried before the app draws frames itself. */
+    private val videoOutput: NativeVideoOutput?,
+) : PlayerEngine {
+
+    private val _state = MutableStateFlow(
+        if (vlc == null) PlaybackState(error = PlayerError.EngineMissing) else PlaybackState(),
+    )
+    override val state: StateFlow<PlaybackState> = _state
+
+    internal val frames = VideoFrames()
+
+    /**
+     * The platform's video output in use (macOS's layer), or null when the app draws frames
+     * itself. Compose state, so the video surface switches once libVLC has taken it.
+     */
+    private val nativeOutputState = androidx.compose.runtime.mutableStateOf<NativeVideoOutput?>(null)
+    internal val nativeOutput: NativeVideoOutput? get() = nativeOutputState.value
+
+    private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "libvlc").apply { isDaemon = true } }
+    private val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
+
+    private val lib = vlc?.lib
+    private var instance: Pointer? = null
+    private var player: Pointer? = null
+    private var wantedVolume = 100
+    private var wantedMute = false
+    private var wantedSpeed = 1f
+    @Volatile private var videoEffects: AudioChain? = null
+    @Volatile private var musicEffects: AudioChain? = null
+    /** The chain last given to libVLC; only touched on the libVLC thread. */
+    private var appliedEffects: Any? = UNSET
+    private var everPlayed = false
+    private val pendingSeek = AtomicLong(-1)
+    @Volatile private var seekTarget = -1L
+    @Volatile private var seekShownUntil = 0L
+    /** Whether the current file decodes in hardware ([hardwareOption]); only touched on the libVLC thread. */
+    private var hardwareNow = false
+    private var currentPath: String? = null
+    private var slaveAfterSwitch: String? = null
+    private var spuAfterSwitch: Int? = null
+
+    /** How full libVLC's buffer is, in percent, from its buffering events. */
+    @Volatile private var bufferedPercent = 100f
+
+    // libvlc_event_t: int type, void *p_obj, then the event's data (here float new_cache) at byte 16.
+    private val onBuffering = LibVlc.EventCallback { event, _ -> bufferedPercent = event.getFloat(16) }
+
+    /** The libVLC version in use, or null when it could not be loaded. */
+    val vlcVersion: String? = vlc?.version
+
+    init {
+        if (lib != null) scope.launch {
+            FrameStats.mark("libvlcNewStart")
+            val args = vlcArgs(withStats = FrameStats.enabled || STATS_ARG in extraArgs) + extraArgs.filter { it != STATS_ARG }
+            val inst = lib.libvlc_new(args.size, args)
+            val mp = inst?.let(lib::libvlc_media_player_new)
+            if (inst == null || mp == null) {
+                _state.value = PlaybackState(error = PlayerError.EngineMissing)
+                return@launch
+            }
+            // The platform's own video output when it has one (macOS), else the app draws the frames.
+            val location = vlc?.location
+            if (videoOutput != null && location != null && videoOutput.install(location.libDir, mp)) {
+                nativeOutputState.value = videoOutput
+                if (FrameStats.enabled) FrameStats.watch(videoOutput)
+            } else {
+                lib.libvlc_video_set_format_callbacks(mp, frames.format, frames.cleanup)
+                lib.libvlc_video_set_callbacks(mp, frames.lockFrame, null, frames.display, null)
+            }
+            lib.libvlc_media_player_event_manager(mp)?.let { lib.libvlc_event_attach(it, LibVlc.EVENT_BUFFERING, onBuffering, null) }
+            TestSteps.start(this@VlcPlayerEngine)
+            instance = inst
+            player = mp
+            applyEffects(lib, mp, audioOnly = false)
+            FrameStats.mark("libvlcReady")
+            poll()
+        }
+    }
+
+    private inline fun call(crossinline block: LibVlc.(Pointer) -> Unit) {
+        val l = lib ?: return
+        scope.launch { player?.let { l.block(it) } }
+    }
+
+    /** The question to a failed stream's server about why; null while nothing failed. */
+    private var classifying: Deferred<PlayerError>? = null
+
+    /**
+     * The local route of pinned media: libVLC cannot check a server key the host chose, so it
+     * fetches through [PinnedProxy], which can. Null for other media; replaced with the media.
+     */
+    @Volatile private var proxy: PinnedProxy? = null
+
+    private fun closeProxy() {
+        proxy?.close()
+        proxy = null
+    }
+
+    override fun capabilities() = desktopCapabilities(platformHdr = nativeOutput != null)
+
+    override fun open(media: MediaRef, startPositionMs: Long) {
+        val l = lib ?: return
+        _state.update {
+            it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
+                hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(),
+                audioTrackId = null, subtitleTrackId = null)
+        }
+        scope.launch {
+            val inst = instance ?: return@launch
+            val mp = player ?: return@launch
+            FrameStats.mark("mediaOpen")
+            everPlayed = false
+            classifying = null
+            l.libvlc_media_player_stop(mp)
+            closeProxy()
+            frames.clear()
+            applyEffects(l, mp, audioOnly = false)
+            // A stream goes to libVLC as its URL; a file as its path.
+            val path = if (media.isStream) {
+                if (media.serverPins.isEmpty()) media.uri
+                else PinnedProxy(media.serverPins, media.headers).also { proxy = it }.address(media.uri)
+            } else {
+                runCatching { File(URI(media.uri)).path }.getOrNull()
+            }
+            currentPath = path
+            bufferedPercent = 100f
+            // HDR is tone-mapped by the surface, which needs the colours the file states.
+            // Streams are not read for colours: the surface guesses them from the picture's size.
+            frames.colour = path?.takeUnless { media.isStream }?.let(VideoColour::read) ?: VideoColour.Unknown
+            frames.colour.let { c -> nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel) }
+            // A stream's subtitle tracks are not known in advance, so it decodes in software,
+            // which can always draw them.
+            val hardware = hardwareOption != null && path != null && !media.isStream && !hasSubtitles(l, inst, path)
+            if (path == null || !start(l, inst, mp, path, hardware, startMs = startPositionMs.coerceAtLeast(0))) {
+                _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.CannotOpen) }
+            }
+            FrameStats.mark("mediaStarted")
+        }
+    }
+
+    /** Starts [path] from [startMs], decoding in hardware or software; false if libVLC refuses it. */
+    private fun start(l: LibVlc, inst: Pointer, mp: Pointer, path: String, hardware: Boolean, startMs: Long): Boolean {
+        val stream = MediaRef(path, "").isStream
+        val m = (if (stream) l.libvlc_media_new_location(inst, path) else l.libvlc_media_new_path(inst, path)) ?: return false
+        if (hardware) hardwareOption?.let { l.libvlc_media_add_option(m, it) }
+        if (startMs > 0) l.libvlc_media_add_option(m, ":start-time=${startMs / 1000.0}")
+        l.libvlc_media_player_set_media(mp, m)
+        l.libvlc_media_release(m)
+        hardwareNow = hardware
+        return l.libvlc_media_player_play(mp) == 0
+    }
+
+    /**
+     * Whether subtitles may show for [path]: a subtitle file beside it (libVLC loads those by
+     * itself) or a subtitle track inside it (a quick parse of the local file).
+     */
+    private fun hasSubtitles(l: LibVlc, inst: Pointer, path: String): Boolean {
+        val file = File(path)
+        val base = file.nameWithoutExtension.lowercase()
+        val beside = file.parentFile?.listFiles()?.any { f ->
+            f.extension.lowercase() in SUBTITLE_EXTENSIONS && f.name.lowercase().startsWith(base)
+        } ?: false
+        if (beside) return true
+        return runCatching {
+            val m = l.libvlc_media_new_path(inst, path) ?: return@runCatching true
+            try {
+                l.libvlc_media_parse(m)
+                val ref = com.sun.jna.ptr.PointerByReference()
+                val count = l.libvlc_media_tracks_get(m, ref)
+                val tracks = ref.value
+                val text = tracks != null && (0 until count).any { i ->
+                    tracks.getPointer(i.toLong() * Native.POINTER_SIZE).getInt(TRACK_TYPE_OFFSET) == TRACK_TEXT
+                }
+                if (tracks != null) l.libvlc_media_tracks_release(tracks, count)
+                text
+            } finally {
+                l.libvlc_media_release(m)
+            }
+        }.getOrDefault(true)
+    }
+
+    /**
+     * Restarts the current file at the same place with software decoding, so subtitles can be
+     * drawn; then adds [slave] or selects [spu] once it plays. Runs on the libVLC thread.
+     */
+    private fun switchToSoftware(l: LibVlc, mp: Pointer, slave: String? = null, spu: Int? = null) {
+        val inst = instance ?: return
+        val path = currentPath ?: return
+        val position = l.libvlc_media_player_get_time(mp).coerceAtLeast(0)
+        slaveAfterSwitch = slave
+        spuAfterSwitch = spu
+        l.libvlc_media_player_stop(mp)
+        start(l, inst, mp, path, hardware = false, startMs = position)
+    }
+
+    override fun play() = call { mp ->
+        when (libvlc_media_player_get_state(mp)) {
+            LibVlc.STATE_PAUSED -> libvlc_media_player_set_pause(mp, 0)
+            LibVlc.STATE_ENDED, LibVlc.STATE_STOPPED -> {
+                libvlc_media_player_stop(mp)
+                libvlc_media_player_play(mp)
+            }
+            else -> libvlc_media_player_play(mp)
+        }
+    }
+
+    override fun pause() = call { mp -> libvlc_media_player_set_pause(mp, 1) }
+
+    override fun seekTo(positionMs: Long) {
+        _state.update { it.copy(positionMs = positionMs) }
+        seekShownUntil = System.nanoTime() + SEEK_SETTLE_NS
+        seekTarget = positionMs
+        // Seeks are coalesced: while one runs, newer requests replace each other, and only the
+        // last one is sent. Dragging the bar or holding an arrow key never builds a queue.
+        if (pendingSeek.getAndSet(positionMs) < 0) call { mp ->
+            val target = pendingSeek.getAndSet(-1)
+            if (target >= 0) libvlc_media_player_set_time(mp, target)
+        }
+    }
+
+    override fun setVolume(volume: Int) {
+        wantedVolume = volume.coerceIn(0, 100)
+        _state.update { it.copy(volume = wantedVolume) }
+        call { mp -> libvlc_audio_set_volume(mp, wantedVolume) }
+    }
+
+    override fun setMuted(muted: Boolean) {
+        wantedMute = muted
+        _state.update { it.copy(muted = muted) }
+        call { mp -> libvlc_audio_set_mute(mp, if (muted) 1 else 0) }
+    }
+
+    override fun setSpeed(speed: Float) {
+        wantedSpeed = clampSpeed(speed)
+        _state.update { it.copy(speed = wantedSpeed) }
+        call { mp -> libvlc_media_player_set_rate(mp, wantedSpeed) }
+    }
+
+    override val audioSupport = AudioSupport.Equalizer
+
+    override fun setAudioEffects(video: AudioChain?, music: AudioChain?) {
+        videoEffects = video
+        musicEffects = music
+        call { mp -> applyEffects(this, mp, audioOnly = isAudioOnly()) }
+    }
+
+    /** Known to be music: a second has played and no video frame has come. */
+    private fun isAudioOnly(): Boolean = _state.value.let { it.status == PlaybackStatus.Playing && !it.hasVideo && it.positionMs >= 1000 }
+
+    /**
+     * libVLC's equalizer, with its preamp lowered by the curve's highest boost so nothing clips
+     * ([VLC_UNITY_PREAMP_DB] is unchanged level: measured, as VLC's own flat preset).
+     * Null switches it off, and the audio passes unchanged. Runs on the libVLC thread.
+     */
+    private fun applyEffects(l: LibVlc, mp: Pointer, audioOnly: Boolean) {
+        val chain = if (audioOnly) musicEffects else videoEffects
+        if (chain == appliedEffects) return
+        appliedEffects = chain
+        if (chain == null) {
+            l.libvlc_media_player_set_equalizer(mp, null)
+            return
+        }
+        val eq = l.libvlc_audio_equalizer_new() ?: return
+        try {
+            l.libvlc_audio_equalizer_set_preamp(eq, (VLC_UNITY_PREAMP_DB - chain.peakBoostDb).coerceIn(-20f, VLC_UNITY_PREAMP_DB))
+            chain.bandsDb.forEachIndexed { band, db -> l.libvlc_audio_equalizer_set_amp_at_index(eq, db.coerceIn(-20f, 20f), band) }
+            l.libvlc_media_player_set_equalizer(mp, eq)
+        } finally {
+            l.libvlc_audio_equalizer_release(eq)
+        }
+    }
+
+    override fun selectAudioTrack(id: Int) {
+        _state.update { it.copy(audioTrackId = id) }
+        call { mp -> libvlc_audio_set_track(mp, id) }
+    }
+
+    override fun selectSubtitleTrack(id: Int?) {
+        _state.update { it.copy(subtitleTrackId = id) }
+        call { mp ->
+            if (hardwareNow && id != null) switchToSoftware(this, mp, spu = id) else libvlc_video_set_spu(mp, id ?: -1)
+        }
+    }
+
+    override fun addSubtitle(uri: String) = call { mp ->
+        // A subtitle link of pinned media is checked like the media itself.
+        @Suppress("NAME_SHADOWING")
+        val uri = proxy?.takeIf { MediaRef(uri, "").isStream }?.address(uri) ?: uri
+        if (hardwareNow) switchToSoftware(this, mp, slave = uri) else libvlc_media_player_add_slave(mp, LibVlc.SLAVE_SUBTITLE, uri, 1)
+    }
+
+    override fun stop() {
+        _state.update { PlaybackState(volume = it.volume, muted = it.muted, speed = it.speed, error = it.error.takeIf { e -> e == PlayerError.EngineMissing }) }
+        call { mp ->
+            libvlc_media_player_stop(mp)
+            closeProxy()
+        }
+        frames.clear()
+    }
+
+    override fun release() {
+        val l = lib
+        scope.launch {
+            player?.let { l?.libvlc_media_player_stop(it); l?.libvlc_media_player_release(it) }
+            closeProxy()
+            instance?.let { l?.libvlc_release(it) }
+            player = null
+            instance = null
+        }.invokeOnCompletion {
+            scope.cancel()
+            executor.shutdown()
+        }
+    }
+
+    /** libVLC's counters for the current media (only with statistics on), read on the libVLC thread. */
+    internal suspend fun stats(): VlcStats? = kotlinx.coroutines.withContext(scope.coroutineContext) {
+        val l = lib ?: return@withContext null
+        val media = player?.let(l::libvlc_media_player_get_media) ?: return@withContext null
+        val mem = com.sun.jna.Memory(15L * 4)
+        val ok = l.libvlc_media_get_stats(media, mem) != 0
+        l.libvlc_media_release(media)
+        if (!ok) null else VlcStats(
+            decodedVideo = mem.getInt(6L * 4), decodedAudio = mem.getInt(7L * 4),
+            displayedPictures = mem.getInt(8L * 4), lostPictures = mem.getInt(9L * 4),
+            playedAudioBuffers = mem.getInt(10L * 4), lostAudioBuffers = mem.getInt(11L * 4),
+        )
+    }
+
+    // ---- State polling -------------------------------------------------------------------------
+
+    @OptIn(ExperimentalCoroutinesApi::class) // getCompleted, after isCompleted
+    private suspend fun poll() {
+        val l = lib ?: return
+        var ticks = 0
+        var lastVlcState = -1
+        while (scope.isActive) {
+            val mp = player ?: return
+            val vlcState = l.libvlc_media_player_get_state(mp)
+            val current = _state.value
+            if (current.media != null && current.status != PlaybackStatus.Idle) {
+                var status = when (vlcState) {
+                    LibVlc.STATE_OPENING -> PlaybackStatus.Opening
+                    LibVlc.STATE_BUFFERING -> if (everPlayed) current.status else PlaybackStatus.Opening
+                    LibVlc.STATE_PLAYING -> PlaybackStatus.Playing
+                    LibVlc.STATE_PAUSED -> PlaybackStatus.Paused
+                    // A stream that ends without ever playing could not be opened (a missing page, say):
+                    // libVLC 3 reports it as ended.
+                    // Pinned media that stops because its server was refused or lost is an error too.
+                    LibVlc.STATE_ENDED -> if (current.media.isStream && (!everPlayed || proxy?.failure != null)) {
+                        PlaybackStatus.Error
+                    } else {
+                        PlaybackStatus.Ended
+                    }
+                    LibVlc.STATE_ERROR -> PlaybackStatus.Error
+                    else -> current.status
+                }
+                // libVLC does not say why a stream failed: its server is asked, and the error is
+                // reported once, with the answer.
+                if (status == PlaybackStatus.Error && current.status != PlaybackStatus.Error && current.media.isStream) {
+                    val route = proxy
+                    val played = everPlayed
+                    val asked = classifying ?: scope.async(Dispatchers.IO) {
+                        // Pinned media: the local route saw why. Without a failure there, libVLC could not play it.
+                        if (route != null) {
+                            route.failure ?: if (played) PlayerError.Playback else PlayerError.Unsupported
+                        } else {
+                            classifyStreamFailure(current.media.uri, played)
+                        }
+                    }.also { classifying = it }
+                    if (!asked.isCompleted) status = current.status
+                }
+                // A subtitle came into play on a hardware-decoded file: go on in software.
+                if (hardwareNow && vlcState == LibVlc.STATE_PLAYING && l.libvlc_video_get_spu(mp) >= 0) {
+                    switchToSoftware(l, mp, spu = l.libvlc_video_get_spu(mp))
+                }
+                if (!hardwareNow && vlcState == LibVlc.STATE_PLAYING && (slaveAfterSwitch != null || spuAfterSwitch != null)) {
+                    slaveAfterSwitch?.let { l.libvlc_media_player_add_slave(mp, LibVlc.SLAVE_SUBTITLE, it, 1) }
+                    spuAfterSwitch?.let { l.libvlc_video_set_spu(mp, it) }
+                    slaveAfterSwitch = null
+                    spuAfterSwitch = null
+                }
+                if (vlcState == LibVlc.STATE_PLAYING && lastVlcState != LibVlc.STATE_PLAYING) {
+                    // The audio output exists only once playing; apply the wanted volume then.
+                    l.libvlc_audio_set_volume(mp, wantedVolume)
+                    l.libvlc_audio_set_mute(mp, if (wantedMute) 1 else 0)
+                    // The speed carries over from one episode to the next.
+                    l.libvlc_media_player_set_rate(mp, wantedSpeed)
+                    everPlayed = true
+                }
+                val refreshTracks = vlcState != lastVlcState || ticks % 5 == 0
+                val length = l.libvlc_media_player_get_length(mp).coerceAtLeast(0)
+                val polled = if (status == PlaybackStatus.Ended) length else l.libvlc_media_player_get_time(mp).coerceAtLeast(0)
+                // Just after a seek libVLC may still report the old time; keep showing the target
+                // until it arrives (or a moment passes), so the bar never jumps back and forth.
+                val settling = seekTarget >= 0 && System.nanoTime() < seekShownUntil &&
+                    kotlin.math.abs(polled - seekTarget) > SEEK_NEAR_MS
+                if (!settling) seekTarget = -1
+                val time = if (settling) current.positionMs else polled
+                _state.update {
+                    var next = it.copy(
+                        status = status,
+                        buffering = status == PlaybackStatus.Opening || (status == PlaybackStatus.Playing && bufferedPercent < 100f),
+                        positionMs = time,
+                        durationMs = length,
+                        hasVideo = frames.width > 0 || (nativeOutput?.videoWidth ?: 0) > 0,
+                        error = when {
+                            status != PlaybackStatus.Error -> it.error.takeIf { e -> e == PlayerError.EngineMissing }
+                            it.status == PlaybackStatus.Error && it.error != null -> it.error
+                            classifying?.isCompleted == true -> classifying?.getCompleted()
+                            everPlayed -> PlayerError.Playback
+                            else -> PlayerError.CannotOpen
+                        },
+                    )
+                    if (refreshTracks && vlcState in PLAYING_STATES) {
+                        val audio = tracks(l, l.libvlc_audio_get_track_description(mp))
+                        val subs = tracks(l, l.libvlc_video_get_spu_description(mp))
+                        next = next.copy(
+                            audioTracks = audio,
+                            subtitleTracks = subs,
+                            audioTrackId = l.libvlc_audio_get_track(mp).takeIf { id -> id >= 0 },
+                            subtitleTrackId = l.libvlc_video_get_spu(mp).takeIf { id -> id >= 0 },
+                        )
+                    }
+                    next
+                }
+            }
+            if (vlcState == LibVlc.STATE_PLAYING) applyEffects(l, mp, audioOnly = isAudioOnly())
+            lastVlcState = vlcState
+            ticks++
+            delay(POLL_MS)
+        }
+    }
+
+    /** Reads a `libvlc_track_description_t` list (id, name, next) and frees it; skips "Disable" (-1). */
+    private fun tracks(l: LibVlc, list: Pointer?): List<Track> {
+        list ?: return emptyList()
+        val out = mutableListOf<Track>()
+        var p: Pointer? = list
+        val ptr = Native.POINTER_SIZE.toLong()
+        while (p != null) {
+            val id = p.getInt(0)
+            val name = p.getPointer(ptr)?.getString(0, "UTF-8")
+            if (id >= 0) out += Track(id, name)
+            p = p.getPointer(ptr * 2)
+        }
+        l.libvlc_track_description_list_release(list)
+        return out
+    }
+
+    companion object {
+        private val UNSET = Any()
+
+        /** libVLC's equalizer preamp that leaves the level unchanged (0 would lower it by 12 dB). */
+        internal const val VLC_UNITY_PREAMP_DB = 12f
+        private const val POLL_MS = 200L
+        private const val SEEK_SETTLE_NS = 1_500_000_000L
+        private const val SEEK_NEAR_MS = 1_000L
+        private val PLAYING_STATES = setOf(LibVlc.STATE_PLAYING, LibVlc.STATE_PAUSED)
+        private val VLC_ARGS = arrayOf("--no-video-title-show", "--no-snapshot-preview")
+
+        /** Passed in extra arguments (tests) to collect libVLC's playback statistics; see [stats]. */
+        internal const val STATS_ARG = "--stats"
+
+        /** For diagnosing playback problems: JAIPLAYER_VLC_LOG=<file> writes libVLC's detailed log there. */
+        private fun vlcArgs(withStats: Boolean): Array<String> {
+            val base = if (withStats) VLC_ARGS else VLC_ARGS + "--no-stats"
+            val log = System.getenv("JAIPLAYER_VLC_LOG")?.takeIf { it.isNotBlank() }
+            return if (log == null) base + "--quiet" else base + arrayOf("--file-logging", "--logfile=$log", "--log-verbose=2")
+        }
+
+        /** Loads libVLC from the first working [locations]; without one, the engine reports [PlayerError.EngineMissing]. */
+        fun create(
+            locations: List<VlcLocation>,
+            extraArgs: List<String> = emptyList(),
+            hardwareOption: String? = null,
+            videoOutput: NativeVideoOutput? = null,
+        ): VlcPlayerEngine {
+            FrameStats.mark("engineCreate")
+            val vlc = VlcLoader.load(locations)
+            FrameStats.mark("libvlcLoaded")
+            return VlcPlayerEngine(vlc, extraArgs, hardwareOption, videoOutput)
+        }
+
+        private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx", "smi", "txt")
+        /** libvlc_media_track_t: i_codec, i_original_fourcc, i_id, then i_type (4 bytes each). */
+        private const val TRACK_TYPE_OFFSET = 12L
+        private const val TRACK_TEXT = 2
+    }
+}
+
+/** A few of libVLC's playback counters (libvlc_media_stats_t), totals since the media opened. */
+internal data class VlcStats(
+    val decodedVideo: Int,
+    val decodedAudio: Int,
+    val displayedPictures: Int,
+    val lostPictures: Int,
+    val playedAudioBuffers: Int,
+    val lostAudioBuffers: Int,
+)

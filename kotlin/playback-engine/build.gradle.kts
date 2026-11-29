@@ -23,7 +23,7 @@ kotlin {
     }
 
     android {
-        namespace = "com.ks.jaiplayer.playback"
+        namespace = "com.ks.utility.playbackengine"
         compileSdk = libs.versions.androidCompileSdk.get().toInt()
         minSdk = libs.versions.androidMinSdk.get().toInt()
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
