@@ -1,6 +1,9 @@
 package com.ks.jaiplayer.mac
 
+import androidx.compose.runtime.mutableStateOf
 import com.ks.jaiplayer.vlc.NativeVideoOutput
+import com.ks.jaiplayer.vlc.PictureInPicture
+import com.sun.jna.Callback
 import com.sun.jna.Function
 import com.sun.jna.Memory
 import com.sun.jna.NativeLibrary
@@ -11,10 +14,43 @@ import java.io.File
  * macOS's video output (specs/plan-macos-playback.md, "Native video layer"): the helper built from
  * `desktop/mac/native/JaiVideoLayer.m` shows libVLC's frames in an AVSampleBufferDisplayLayer
  * under the Compose window, so macOS converts the colours, shows HDR and tone-maps it, and the
- * app neither converts nor uploads frames. Its C functions are libVLC's video callbacks.
+ * app neither converts nor uploads frames. Its C functions are libVLC's video callbacks. The
+ * same layer offers the system's Picture-in-Picture (macOS 12+).
  */
-class MacVideoLayer private constructor(private val helper: NativeLibrary) : NativeVideoOutput {
+class MacVideoLayer private constructor(private val helper: NativeLibrary) : NativeVideoOutput, PictureInPicture {
     private val handle: Pointer = fn("jvl_create").invokePointer(emptyArray())
+
+    /** `void (*)(int command, double value)`: 1 play, 2 pause, 3 skip by seconds, 4 started, 5 stopped. */
+    private fun interface CommandCallback : Callback { fun invoke(command: Int, value: Double) }
+
+    private val activeState = mutableStateOf(false)
+
+    // Kept referenced: the helper calls it for as long as the app runs.
+    private val commands = CommandCallback { command, value ->
+        when (command) {
+            1 -> onCommand?.invoke(PictureInPicture.Command.Play)
+            2 -> onCommand?.invoke(PictureInPicture.Command.Pause)
+            3 -> onCommand?.invoke(PictureInPicture.Command.SkipBy(value))
+            4 -> activeState.value = true
+            5 -> activeState.value = false
+        }
+    }
+
+    init {
+        fn("jvl_pip_commands").invokeVoid(arrayOf(handle, commands))
+    }
+
+    override val supported: Boolean get() = fn("jvl_pip_supported").invokeInt(emptyArray()) == 1
+
+    override val active: Boolean get() = activeState.value
+
+    override var onCommand: ((PictureInPicture.Command) -> Unit)? = null
+
+    override fun toggle() = fn("jvl_pip_toggle").invokeVoid(arrayOf(handle))
+
+    override fun playback(positionMs: Long, durationMs: Long, playing: Boolean, speed: Float) {
+        fn("jvl_playback").invokeVoid(arrayOf(handle, positionMs / 1000.0, durationMs / 1000.0, if (playing) 1 else 0, speed.toDouble()))
+    }
 
     private fun fn(name: String): Function = helper.getFunction(name)
 

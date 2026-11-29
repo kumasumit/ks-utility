@@ -5,17 +5,25 @@
 // tagged with the file's colours and HDR metadata, and an AVSampleBufferDisplayLayer under the
 // Compose window shows it: macOS does the colour conversion, HDR (EDR) and tone mapping, and stops
 // drawing while the window is hidden. Apple frameworks only; built by desktop/mac/build.gradle.kts.
+//
+// Picture-in-Picture (macOS 12+) is the system's own for this layer: AVPictureInPictureController
+// with a sample-buffer content source. Its play, pause and skip buttons call back into the app.
 
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>
 #include <mach/mach_time.h>
 #include <math.h>
+#include <math.h>
 #include <stdatomic.h>
 
 typedef struct { CVPixelBufferRef buffer; int locked; } JvlPicture;
+
+/** A command from the Picture-in-Picture window: 1 play, 2 pause, 3 skip by [value] seconds, 4 started, 5 stopped. */
+typedef void (*JvlCommand)(int command, double value);
 
 /**
  * libVLC locks a picture, fills it, unlocks it and then may display it. A buffer is let go as soon
@@ -38,6 +46,16 @@ typedef struct {
     _Atomic long decoded, shown, skipped;
     uint64_t lastShown, minInterval; // mach ticks; frames closer together than the screen shows are skipped
     _Atomic int visible, fill, attached;
+    // Picture-in-Picture: the controller (made at the first use and kept) with its delegate, the
+    // app's command callback, and the playback state its window shows. The timebase, once made, is
+    // kept too: frames read it.
+    id pip;
+    dispatch_source_t pipFit;
+    JvlCommand command;
+    CMTimebaseRef timebase;
+    double position, duration, rate;
+    int pipStarting;
+    _Atomic int playing, pipActive, timed;
 } JVL;
 
 static void onMain(dispatch_block_t b) {
@@ -106,6 +124,171 @@ static void attach(JVL *v) {
     v->attached = compose ? 1 : 2;
 }
 
+// ---- Picture-in-Picture ----
+
+API_AVAILABLE(macos(12.0))
+@interface JvlPip : NSObject <AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate>
+@property(nonatomic, assign) JVL *v;
+@property(nonatomic, strong) AVPictureInPictureController *controller;
+@end
+
+/**
+ * Main thread. macOS shows the layer in the Picture-in-Picture window at the layer's own size,
+ * not scaled to the window (the picture came out shifted and cropped), so while it runs the layer
+ * is given the window's size, centred under the app's "playing in Picture in Picture" screen. The
+ * window is found by its class; were it not found, the layer would simply keep its size.
+ */
+static void fitToPip(JVL *v) {
+    CALayer *parent = v->layer.superlayer;
+    if (!v->pipActive || !parent) return;
+    for (NSWindow *w in NSApp.windows) {
+        if (!w.visible || ![w.className isEqualToString:@"PIPPanel"]) continue;
+        CGSize s = w.contentView.bounds.size;
+        CGRect b = parent.bounds;
+        CGRect f = CGRectMake(CGRectGetMidX(b) - s.width / 2, CGRectGetMidY(b) - s.height / 2, s.width, s.height);
+        if (s.width < 1 || s.height < 1 || CGRectEqualToRect(v->layer.frame, f)) return;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        v->layer.autoresizingMask = kCALayerNotSizable;
+        v->layer.videoGravity = AVLayerVideoGravityResizeAspect;
+        v->layer.frame = f;
+        [CATransaction commit];
+        return;
+    }
+}
+
+/** Main thread: the layer fills the window again. */
+static void endPip(JVL *v) {
+    v->pipActive = 0;
+    v->pipStarting = 0;
+    v->timed = 0;
+    if (v->pipFit) { dispatch_source_cancel(v->pipFit); v->pipFit = nil; }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    v->layer.controlTimebase = NULL;
+    v->layer.frame = v->layer.superlayer.bounds;
+    v->layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+    v->layer.videoGravity = v->fill ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+    [CATransaction commit];
+}
+
+@implementation JvlPip
+- (void)send:(int)command value:(double)value { if (self.v->command) self.v->command(command, value); }
+- (void)pictureInPictureController:(AVPictureInPictureController *)c setPlaying:(BOOL)playing { [self send:playing ? 1 : 2 value:0]; }
+- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)c {
+    if (self.v->duration <= 0) return CMTimeRangeMake(kCMTimeNegativeInfinity, kCMTimePositiveInfinity); // Shown as live.
+    return CMTimeRangeMake(kCMTimeZero, CMTimeMakeWithSeconds(self.v->duration, 1000));
+}
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c { return !self.v->playing; }
+- (void)pictureInPictureController:(AVPictureInPictureController *)c didTransitionToRenderSize:(CMVideoDimensions)size { fitToPip(self.v); }
+- (void)pictureInPictureController:(AVPictureInPictureController *)c skipByInterval:(CMTime)interval completionHandler:(void (^)(void))done {
+    [self send:3 value:CMTimeGetSeconds(interval)];
+    done();
+}
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {
+    JVL *v = self.v;
+    v->pipActive = 1;
+    v->pipStarting = 0;
+    // Follows the window while the viewer resizes it.
+    v->pipFit = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(v->pipFit, DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC, 20 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(v->pipFit, ^{ fitToPip(v); });
+    dispatch_resume(v->pipFit);
+    [self send:4 value:0];
+}
+// The window shrinks away from here on: the layer must not be resized to follow it, which
+// crashed macOS's PIPAgent.
+- (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)c {
+    if (self.v->pipFit) { dispatch_source_cancel(self.v->pipFit); self.v->pipFit = nil; }
+    self.v->pipActive = 0;
+}
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {
+    [self send:5 value:0];
+    endPip(self.v);
+}
+- (void)pictureInPictureController:(AVPictureInPictureController *)c failedToStartPictureInPictureWithError:(NSError *)error {
+    fprintf(stderr, "Picture-in-Picture did not start: %s\n", error.localizedDescription.UTF8String);
+    [self send:5 value:0];
+    endPip(self.v);
+}
+- (void)pictureInPictureController:(AVPictureInPictureController *)c restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))done { done(YES); }
+@end
+
+/** Main thread: starts once the system says it can, which takes a moment for a new controller. */
+API_AVAILABLE(macos(12.0))
+static void startPip(JVL *v, JvlPip *pip, int tries) {
+    if (!v->pipStarting) return;
+    if (pip.controller.isPictureInPicturePossible) {
+        [pip.controller startPictureInPicture];
+    } else if (tries > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ startPip(v, pip, tries - 1); });
+    } else {
+        fprintf(stderr, "Picture-in-Picture is not possible now\n");
+        endPip(v);
+    }
+}
+
+int jvl_pip_supported(void) {
+    if (@available(macOS 12.0, *)) return [AVPictureInPictureController isPictureInPictureSupported] ? 1 : 0;
+    return 0;
+}
+
+void jvl_pip_commands(void *h, JvlCommand command) { ((JVL *)h)->command = command; }
+
+/** Starts or stops Picture-in-Picture for the video that is showing. */
+void jvl_pip_toggle(void *h) {
+    JVL *v = h;
+    onMain(^{
+        if (@available(macOS 12.0, *)) {
+            JvlPip *pip = v->pip;
+            if (pip.controller.isPictureInPictureActive) {
+                [pip.controller stopPictureInPicture];
+                return;
+            }
+            if (v->pipStarting || !v->visible || !v->width || !v->layer.superlayer || ![AVPictureInPictureController isPictureInPictureSupported]) return;
+            // The layer's timebase gives Picture-in-Picture the position; frames are still shown at once.
+            if (!v->timebase) CMTimebaseCreateWithSourceClock(NULL, CMClockGetHostTimeClock(), &v->timebase);
+            if (v->timebase) {
+                CMTimebaseSetTime(v->timebase, CMTimeMakeWithSeconds(v->position, 1000));
+                CMTimebaseSetRate(v->timebase, v->playing ? v->rate : 0);
+                v->layer.controlTimebase = v->timebase;
+                v->timed = 1;
+            }
+            if (!pip) {
+                pip = [JvlPip new];
+                pip.v = v;
+                AVPictureInPictureControllerContentSource *source =
+                    [[AVPictureInPictureControllerContentSource alloc] initWithSampleBufferDisplayLayer:v->layer playbackDelegate:pip];
+                pip.controller = [[AVPictureInPictureController alloc] initWithContentSource:source];
+                pip.controller.delegate = pip;
+                v->pip = pip;
+            } else {
+                [pip.controller invalidatePlaybackState];
+            }
+            v->pipStarting = 1;
+            startPip(v, pip, 20);
+        }
+    });
+}
+
+/** The player's position and duration (seconds), whether it plays, and its speed, as they change. */
+void jvl_playback(void *h, double position, double duration, int playing, double rate) {
+    JVL *v = h;
+    onMain(^{
+        BOOL changed = playing != v->playing || duration != v->duration || rate != v->rate;
+        v->position = position; v->duration = duration; v->playing = playing; v->rate = rate;
+        if (!v->pipActive && !v->pipStarting) return;
+        // Set again only when it drifts: after a seek, a change, or a stall.
+        BOOL drifted = v->timebase && fabs(position - CMTimeGetSeconds(CMTimebaseGetTime(v->timebase))) > 1.0;
+        if (!changed && !drifted) return;
+        if (v->timebase) {
+            CMTimebaseSetTime(v->timebase, CMTimeMakeWithSeconds(position, 1000));
+            CMTimebaseSetRate(v->timebase, playing ? rate : 0);
+        }
+        if (@available(macOS 12.0, *)) [((JvlPip *)v->pip).controller invalidatePlaybackState];
+    });
+}
+
 /** Makes the output; the layer is created and attached on the main thread. */
 void *jvl_create(void) {
     JVL *v = calloc(1, sizeof(JVL));
@@ -131,9 +314,16 @@ void jvl_show(void *h, int visible, int fill) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         v->layer.hidden = !visible;
-        v->layer.videoGravity = fill ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+        if (!v->pipActive) v->layer.videoGravity = fill ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
         [CATransaction commit];
-        if (!visible) [v->layer flushAndRemoveImage];
+        if (!visible) {
+            if (@available(macOS 12.0, *)) {
+                JvlPip *pip = v->pip;
+                if (pip.controller.isPictureInPictureActive) [pip.controller stopPictureInPicture];
+                else if (v->pipStarting) endPip(v);
+            }
+            [v->layer flushAndRemoveImage];
+        }
     });
 }
 
@@ -293,7 +483,9 @@ void jvl_display(void *opaque, void *picture) {
         v->desc = NULL;
         if (CMVideoFormatDescriptionCreateForImageBuffer(NULL, p->buffer, &v->desc) != noErr) { drop(p); return; }
     }
-    CMSampleTimingInfo timing = { kCMTimeInvalid, CMClockGetTime(CMClockGetHostTimeClock()), kCMTimeInvalid };
+    // Shown at once; in Picture-in-Picture stamped with the layer's own time, so its renderer agrees.
+    CMTime pts = v->timed ? CMTimebaseGetTime(v->timebase) : CMClockGetTime(CMClockGetHostTimeClock());
+    CMSampleTimingInfo timing = { kCMTimeInvalid, pts, kCMTimeInvalid };
     CMSampleBufferRef sample = NULL;
     if (CMSampleBufferCreateReadyWithImageBuffer(NULL, p->buffer, v->desc, &timing, &sample) != noErr) { drop(p); return; }
     CFArrayRef att = CMSampleBufferGetSampleAttachmentsArray(sample, true);
