@@ -1,5 +1,6 @@
 # 2026-11-29
 
+* **Update**: [One module per helper](plan-modules.md) replaced by the KS-Suite orchestrator session's draft (still awaiting the owner's approval).
 * **Creation**: [One module per helper](plan-modules.md), a draft plan awaiting the owner's approval; no code, layout or workflow changes.
 * **Update**: [Release workflow](release-workflow.md) "macOS: Apple silicon only" (new, for the next tag, the owner's rule for every app): no Intel or universal macOS build, DEV or release; `mac-intel: true` fails; [ks-suite-check](suite-check.md) fails an app that still builds one; [App updates](app-update.md): an Intel Mac sees no newer version in an Apple silicon only release.
 * **Update**: [Playback engine progress](playback-progress.md) (new): the open engine work taken over, and a crash seen once in CI.
