@@ -198,7 +198,7 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
     assert.match(all.get("discard")!, /gh release delete/);
     // A production rehearsal: its draft has its own name, is always deleted, and publishing needs a tag.
     assert.match(all.get("draft")!, /ks-rehearsal-\$GITHUB_RUN_ID|draft_tag/);
-    assert.match(all.get("draft")!, /--draft --target /);
+    assert.doesNotMatch(all.get("draft")!, /gh release create [^\n]*--target/, "a target with other workflow files is refused (HTTP 403)");
     assert.match(all.get("publish")!, name.startsWith("kotlin") ? /outputs\.release == 'true'/ : /github\.ref_type == 'tag'/);
   }
 });

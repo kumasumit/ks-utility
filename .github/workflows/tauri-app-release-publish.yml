@@ -184,9 +184,11 @@ jobs:
           if [ -z "$KS_COMMIT" ]; then
             gh release create "$KS_TAG" --draft --verify-tag --title "$KS_TITLE" --notes-file notes.md release/files/*
           else
-            # A draft makes no tag, and this one is deleted after the verification.
+            # A draft makes no tag, and this one is deleted after the verification. It names no
+            # target (so the default branch): GitHub refuses a workflow's token a release on a
+            # commit whose workflow files differ from the default branch's (HTTP 403).
             { echo "**Production rehearsal. Never publish this draft.**"; echo; cat notes.md; } > rehearsal.md
-            gh release create "$KS_TAG" --draft --target "$KS_COMMIT" --title "Rehearsal (do not publish): $KS_TITLE" --notes-file rehearsal.md release/files/*
+            gh release create "$KS_TAG" --draft --title "Rehearsal (do not publish): $KS_TITLE" --notes-file rehearsal.md release/files/*
           fi
           # What is verified from here on is what the draft holds, downloaded from it.
           rm -rf release/files && mkdir release/files

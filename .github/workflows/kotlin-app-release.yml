@@ -1010,7 +1010,6 @@ jobs:
           TAG: ${{ needs.version.outputs.draft_tag }}
           CHECKED_TAG: ${{ needs.version.outputs.tag }}
           RELEASE: ${{ needs.version.outputs.release }}
-          COMMIT: ${{ inputs.production-commit }}
           NAME: ${{ inputs.display-name }}
           VERSION: ${{ needs.version.outputs.name }}
           PLATFORM: ${{ needs.version.outputs.platform }}
@@ -1044,9 +1043,11 @@ jobs:
           if [ "$RELEASE" = true ]; then
             gh release create "$TAG" --draft --verify-tag --notes-file notes.md --generate-notes --title "$title" release/files/*
           else
-            # A draft makes no tag, and this one is deleted after the verification.
+            # A draft makes no tag, and this one is deleted after the verification. It names no
+            # target (so the default branch): GitHub refuses a workflow's token a release on a
+            # commit whose workflow files differ from the default branch's (HTTP 403).
             { echo "**Production rehearsal. Never publish this draft.**"; echo; cat notes.md; } > rehearsal.md
-            gh release create "$TAG" --draft --target "$COMMIT" --notes-file rehearsal.md --title "Rehearsal (do not publish): $title" release/files/*
+            gh release create "$TAG" --draft --notes-file rehearsal.md --title "Rehearsal (do not publish): $title" release/files/*
           fi
           # What is verified from here on is what the draft holds, downloaded from it.
           rm -rf release/files && mkdir release/files
