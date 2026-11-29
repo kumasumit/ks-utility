@@ -310,7 +310,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         // The title shows in the media session: picture-in-picture, Bluetooth, the TV's now-playing card.
         val metadata = MediaMetadata.Builder().setTitle(media.title).setDisplayTitle(media.title).build()
         val item = MediaItem.Builder().setUri(Uri.parse(media.uri)).setMediaMetadata(metadata).build()
-        pinnedSources = media.serverPins.takeIf { it.isNotEmpty() }?.let(::pinnedSourcesFor)
+        pinnedSources = if (media.serverPins.isEmpty()) null else pinnedSourcesFor(media.serverPins, media.headers)
         setItem(item, startPositionMs.coerceAtLeast(0))
         player.prepare()
         player.play()
@@ -320,9 +320,9 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
      * Network reads of pinned media all go through [PinnedDataSource]; files the host hands over
      * (subtitles) are read as usual. The reader belongs to the item, so other media cannot get it.
      */
-    private fun pinnedSourcesFor(pins: Set<ServerPin>): MediaSource.Factory {
+    private fun pinnedSourcesFor(pins: Set<ServerPin>, headers: Map<String, String>): MediaSource.Factory {
         val http = PinnedHttp(pins)
-        val sources = DefaultDataSource.Factory(context, DataSource.Factory { PinnedDataSource(http) })
+        val sources = DefaultDataSource.Factory(context, DataSource.Factory { PinnedDataSource(http, headers) })
         return DefaultMediaSourceFactory(sources)
     }
 

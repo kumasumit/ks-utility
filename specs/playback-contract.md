@@ -13,12 +13,16 @@ two specs list.
 
 ## Versions
 
-Tags `playback-vMAJOR.MINOR.PATCH`; a breaking change raises MAJOR. `playback-v1.0.0` is made only
-with a stable production release and the owner's approval; until then a host pins a commit.
+Tags `playback-vMAJOR.MINOR.PATCH`, on the commit of a production release; they build and publish
+nothing by themselves. MAJOR: a breaking change to anything these two specs list (a removed or
+changed call, field, error code meaning or security rule, or a new `PlayerError` value, since hosts
+match them all). MINOR: an addition that breaks no host, such as desktop pinned streams. PATCH: a
+fix. `playback-v1.0.0` is made only with a stable production release and the owner's approval; until
+then a host pins a `dev` commit, in DEV builds only.
 
 ## Pinned streams
 
-`MediaRef(uri, title, serverPins)`: `serverPins` is the set of server keys the host accepts, each a
+`MediaRef(uri, title, serverPins, headers)`: `serverPins` is the set of server keys the host accepts, each a
 `ServerPin` - the SHA-256 of the certificate's public key (SubjectPublicKeyInfo), as 64 hex digits
 (colons and capitals allowed). The host decides which keys; the module enforces them.
 
@@ -30,6 +34,9 @@ With pins set:
 - Plain `http`, including a redirect to it, is refused: `Untrusted`.
 - The pin replaces the certificate authority, host name and expiry checks, so a self-signed
   certificate on a bare address works. Rotating a key is the host's job: pass the old and new pins.
+- `headers` (an authorization header, say) go with every one of those requests. They are refused
+  without pins, so they never travel to an unchecked server; with several pins, every pinned server
+  gets them. `MediaRef.toString()` leaves their values out.
 - Local files the host hands over (subtitle files) are read as usual.
 - Verification cannot be switched off.
 
@@ -38,8 +45,8 @@ With pins set:
 | Android, Google TV | Yes |
 | macOS, Windows | **No**: media with pins is refused with `Untrusted`, never played unchecked ([Desktop](#desktop-pinned-streams)) |
 
-Without pins, https is checked by the platform's own certificate rules, as before. Custom request
-headers are not part of version 1: use signed links.
+Without pins, https is checked by the platform's own certificate rules, as before, and no custom
+headers can be set: use signed links.
 
 ## Errors
 
@@ -89,8 +96,20 @@ untrusted server. Not checked: subtitle links under pins, a real device, Windows
 
 ## Desktop pinned streams
 
-libVLC 3's public API offers no way to check a server key chosen by the host. Recommended, not yet
-built (owner's decision): a loopback proxy in the module, on `127.0.0.1` with a random one-time
-path, that fetches with the same pin check, passes byte ranges through and rewrites absolute links
-in HLS playlists. libVLC's media callbacks were set aside: they carry one stream and cannot fetch
-HLS segments.
+Whether libVLC 3 can be told to trust one key: **no**. Its TLS options are a directory of trusted
+certificates (`gnutls-dir-trust`) and the system's trust (`gnutls-system-trust`, and Secure
+Transport on macOS); none takes a key hash, each still checks the host name, and a certificate
+accepted that way is not a pin. Then, in the hand-off's order:
+
+1. **libVLC's media callbacks fed by a checked host connection:** carry one stream, so they could
+   play a single file with seeking but cannot fetch HLS playlists' segments. Not enough alone.
+2. **A loopback proxy** (recommended, **not built**: a security design the owner decides): in the
+   module, on `127.0.0.1`, a random port and a secret per session in the path; fetches with the same
+   pin check, passes byte ranges through, rewrites absolute links in HLS playlists.
+
+## Size a desktop host adds
+
+On macOS: the bundled libVLC 50 MB on disk (measured 2026-11-29), the module's jar 0.2 MB, JNA
+1.9 MB, the video layer 60 KB, and about 21 MB of Compose and coroutine jars for a host that has
+none ([Playback module](playback-module.md#what-the-host-app-inherits)). Android: a minimal host app
+with R8 is 2.5 MB.

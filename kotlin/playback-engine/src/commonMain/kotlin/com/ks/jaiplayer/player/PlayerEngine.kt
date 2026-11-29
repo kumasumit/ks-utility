@@ -62,8 +62,21 @@ interface PlayerEngine {
  * Something to play: a file or a stream. [uri] is a `file:` URI (also `content:` on Android) or an
  * `http:`/`https:` URL. With [serverPins], every request must go over TLS to a server holding one
  * of those keys, or playback fails with [PlayerError.Untrusted] (specs/playback-contract.md).
+ * [headers] (an authorization header, say) go with every one of those requests; they need pins.
  */
-data class MediaRef(val uri: String, val title: String, val serverPins: Set<ServerPin> = emptySet()) {
+data class MediaRef(
+    val uri: String,
+    val title: String,
+    val serverPins: Set<ServerPin> = emptySet(),
+    val headers: Map<String, String> = emptyMap(),
+) {
+    init {
+        require(headers.isEmpty() || serverPins.isNotEmpty()) { "Request headers are sent only to pinned servers" }
+    }
+
+    /** Header values are credentials: they never reach a log through this. */
+    override fun toString() = "MediaRef(uri=$uri, title=$title, pins=${serverPins.size}, headers=${headers.keys})"
+
     /** An http(s) stream link (handed over by ks-streamflix, for example), not a file on the device. */
     val isStream: Boolean get() = uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)
 

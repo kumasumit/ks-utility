@@ -1,5 +1,6 @@
 package com.ks.jaiplayer.net
 
+import com.ks.jaiplayer.player.MediaRef
 import com.ks.jaiplayer.player.PlayerError
 import com.ks.jaiplayer.player.ServerPin
 import com.sun.net.httpserver.HttpServer
@@ -149,6 +150,30 @@ class PinnedHttpTest {
             plain.stop(0)
         }
         assertEquals(PlayerError.Network, classifyStreamFailure("$base/odd", played = false))
+    }
+
+    @Test fun hostHeadersGoWithEveryRequestAndRedirect() {
+        val seen = CopyOnWriteArrayList<String?>()
+        server.handle("/auth") {
+            seen += it.requestHeaders.getFirst("Authorization")
+            it.responseHeaders.add("Location", "/auth2")
+            it.sendResponseHeaders(302, -1)
+            it.close()
+        }
+        server.handle("/auth2") {
+            seen += it.requestHeaders.getFirst("Authorization")
+            it.sendResponseHeaders(200, -1)
+            it.close()
+        }
+        PinnedHttp(setOf(server.pin)).get("${server.base}/auth", mapOf("Authorization" to "Bearer test")).disconnect()
+        assertEquals(listOf<String?>("Bearer test", "Bearer test"), seen.toList())
+    }
+
+    @Test fun headersNeedPinsAndStayOutOfLogs() {
+        val headers = mapOf("Authorization" to "Bearer test")
+        assertFailsWith<IllegalArgumentException> { MediaRef("https://host/a.mp4", "a", headers = headers) }
+        val text = MediaRef("https://host/a.mp4", "a", setOf(server.pin), headers).toString()
+        assertTrue("Authorization" in text && "Bearer" !in text, text)
     }
 
     @Test fun aPinIsSixtyFourHexDigits() {

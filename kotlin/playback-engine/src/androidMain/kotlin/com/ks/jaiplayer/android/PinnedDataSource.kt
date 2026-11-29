@@ -18,7 +18,11 @@ import javax.net.ssl.HttpsURLConnection
  * alike, goes through [PinnedHttp], which refuses plain http and any other server key.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class PinnedDataSource(private val http: PinnedHttp) : BaseDataSource(/* isNetwork = */ true), HttpDataSource {
+internal class PinnedDataSource(
+    private val http: PinnedHttp,
+    /** The host's headers, sent with every request. */
+    private val hostHeaders: Map<String, String>,
+) : BaseDataSource(/* isNetwork = */ true), HttpDataSource {
     private var connection: HttpsURLConnection? = null
     private var input: InputStream? = null
     private var uri: Uri? = null
@@ -30,6 +34,7 @@ internal class PinnedDataSource(private val http: PinnedHttp) : BaseDataSource(/
         transferInitializing(dataSpec)
         val position = dataSpec.position
         val headers = buildMap {
+            putAll(hostHeaders)
             putAll(requestProperties)
             putAll(dataSpec.httpRequestHeaders)
             put("Accept-Encoding", "identity")
