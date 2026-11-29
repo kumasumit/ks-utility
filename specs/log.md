@@ -1,3 +1,7 @@
+# 2026-11-29
+
+* **Update**: [Release workflow](release-workflow.md) "DEV builds, approval and production" and "The built version" (new, for the next tag): a release no longer gets `ksDevVersion` (Kotlin) or `dev-version` (Tauri), and fails before publishing when a built file reports a DEV version or not the tag's (`typescript/tools/release-version.mjs`; Tauri: file names). [ks-suite-check](suite-check.md): a build file that reads `ksDevVersion` must read `ksVariant`. Found in KS JaiPlayer 1.12.0.
+
 # 2026-11-28
 
 * **Update**: [Rules](rules.md) is now a pointer to `CLAUDE.md` "Rules (non-negotiable)", the one place the rules are kept (the development-tools sentence moved there). `CLAUDE.md` "Working efficiently": targeted search by default, graphify only where it is proven to save tokens.

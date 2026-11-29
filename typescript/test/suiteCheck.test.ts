@@ -39,6 +39,7 @@ test("each rule fails on its own", () => {
   const cases: [string, (root: string) => void, RegExp][] = [
     ["platform folder", (r) => write(r, "x", "") /* replaced below */, /platform folder mobile\/ios/],
     ["version", (r) => write(r, "mobile/android/build.gradle.kts", 'android { defaultConfig { versionName = "1.2.0"; versionCode = 10200 } }'), /hardcoded version/],
+    ["dev version", (r) => write(r, "desktop/mac/build.gradle.kts", 'val v = providers.gradleProperty("ksDevVersion").orNull\n'), /ksDevVersion without ksVariant/],
     ["tauri version", (r) => write(r, "shared/src-tauri/tauri.conf.json", '{"version": "1.2.0"}'), /version "1.2.0" is committed/],
     ["cargo version", (r) => write(r, "shared/src-tauri/Cargo.toml", '[package]\nname = "a"\nversion = "1.2.0"\n'), /version "1.2.0" is committed/],
     ["sdk", (r) => write(r, "gradle/libs.versions.toml", '[libraries]\nc = "com.google.firebase:firebase-crashlytics:1"\n'), /firebase-crashlytics/],

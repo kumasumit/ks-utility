@@ -140,6 +140,7 @@ jobs:
       ks_utility: ${{ steps.suite.outputs.ks_utility }}
       variant: ${{ steps.variant.outputs.variant }}
       dev_name: ${{ steps.variant.outputs.dev_name }}
+      tools_ref: ${{ steps.suite.outputs.ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -228,8 +229,12 @@ jobs:
           NAME: ${{ steps.ver.outputs.name }}
           RELEASE: ${{ steps.ver.outputs.release }}
         run: |
-          if [ "$RELEASE" = true ]; then echo "variant=prod"; else echo "variant=dev"; fi >> "$GITHUB_OUTPUT"
-          echo "dev_name=$NAME-dev+${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          # A release has no DEV version at all: dev_name stays empty, so no build can pick it up.
+          if [ "$RELEASE" = true ]; then
+            echo "variant=prod"; echo "dev_name="
+          else
+            echo "variant=dev"; echo "dev_name=$NAME-dev+${GITHUB_SHA:0:7}"
+          fi >> "$GITHUB_OUTPUT"
 
       # ks-suite-check (specs/suite-check.md): the suite rules that code can check, from
       # ks-utility's newest tag, which the app's pin must also be. A failure stops the release
@@ -280,6 +285,7 @@ jobs:
             fi
           fi
           git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$RUNNER_TEMP/ks-utility-newest"
+          echo "ref=$from" >> "$GITHUB_OUTPUT"
           node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
 
   android:
@@ -546,6 +552,7 @@ jobs:
           MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
           TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
           PLAY: ${{ inputs.play-build-type }}
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
         run: |
           # The APK is always the release build (GitHub, with the in-app updater); the AAB is the
           # Google Play build when play-build-type is set.
@@ -554,7 +561,7 @@ jobs:
           [ -z "$MODULE" ] || tasks+=("$MODULE:assembleRelease" "$MODULE:$bundle")
           [ -z "$TV_MODULE" ] || tasks+=("$TV_MODULE:assembleRelease" "$TV_MODULE:$bundle")
           ./gradlew "${tasks[@]}" \
-            "-PversionName=${{ needs.version.outputs.release == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" "-PksDevVersion=${{ needs.version.outputs.dev_name }}"
+            "-PversionName=${{ needs.version.outputs.release == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"}
 
       - name: Find the outputs
         id: out
@@ -628,6 +635,26 @@ jobs:
             cp "$TV_AAB" "dist/$BASE-google-tv$SUFFIX.aab"
           fi
 
+      # What the built files themselves report: a release stops here, before anything is
+      # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
+      - name: Check the built version
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+          VERSION: ${{ needs.version.outputs.name }}
+          RELEASE: ${{ needs.version.outputs.release }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          tool="$tools/typescript/tools/release-version.mjs"
+          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          # A rehearsal on a ks-utility tag from before this check takes it from dev.
+          if [ ! -f "$tool" ] && [ "$RELEASE" != true ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
+          mode=(); [ "$RELEASE" = true ] || mode=(--report)
+          node "$tool" --expected "$VERSION" "${mode[@]}" dist/*
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}android
@@ -686,7 +713,8 @@ jobs:
       - name: Build the dmg
         env:
           MODULE: ${{ inputs.mac-module }}
-        run: ./gradlew "$MODULE:packageReleaseDmg" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" "-PksDevVersion=${{ needs.version.outputs.dev_name }}"
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
+        run: ./gradlew "$MODULE:packageReleaseDmg" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"}
       - name: Collect
         env:
           MODULE: ${{ inputs.mac-module }}
@@ -696,6 +724,25 @@ jobs:
           dmg="$(find "$dir/build/compose/binaries" -name '*.dmg' | sed -n '1p')"
           [ -s "$dmg" ] || { echo "::error::No dmg under $dir/build/compose/binaries."; exit 1; }
           mkdir -p dist && cp "$dmg" "dist/$NAME"
+      # What the built files themselves report: a release stops here, before anything is
+      # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
+      - name: Check the built version
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+          VERSION: ${{ needs.version.outputs.name }}
+          RELEASE: ${{ needs.version.outputs.release }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          tool="$tools/typescript/tools/release-version.mjs"
+          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          # A rehearsal on a ks-utility tag from before this check takes it from dev.
+          if [ ! -f "$tool" ] && [ "$RELEASE" != true ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
+          mode=(); [ "$RELEASE" = true ] || mode=(--report)
+          node "$tool" --expected "$VERSION" "${mode[@]}" dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}macos-${{ matrix.arch }}
@@ -744,7 +791,8 @@ jobs:
       - name: Build the msi
         env:
           MODULE: ${{ inputs.windows-module }}
-        run: ./gradlew "$MODULE:packageReleaseMsi" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" "-PksDevVersion=${{ needs.version.outputs.dev_name }}"
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
+        run: ./gradlew "$MODULE:packageReleaseMsi" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"}
       - name: Collect
         env:
           MODULE: ${{ inputs.windows-module }}
@@ -754,6 +802,27 @@ jobs:
           msi="$(find "$dir/build/compose/binaries" -name '*.msi' | sed -n '1p')"
           [ -s "$msi" ] || { echo "::error::No msi under $dir/build/compose/binaries."; exit 1; }
           mkdir -p dist && cp "$msi" "dist/$NAME"
+      # What the built files themselves report: a release stops here, before anything is
+      # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
+      - name: Check the built version
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+          VERSION: ${{ needs.version.outputs.name }}
+          RELEASE: ${{ needs.version.outputs.release }}
+          MODULE: ${{ inputs.windows-module }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          tool="$tools/typescript/tools/release-version.mjs"
+          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          # A rehearsal on a ks-utility tag from before this check takes it from dev.
+          if [ ! -f "$tool" ] && [ "$RELEASE" != true ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
+          mode=(); [ "$RELEASE" = true ] || mode=(--report)
+          image="$(echo "${MODULE#:}" | tr ':' '/')/build/compose/binaries/main-release/app"
+          node "$tool" --expected "$VERSION" "${mode[@]}" --app-image "$image" dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ needs.version.outputs.release != 'true' && 'dev-' || '' }}windows

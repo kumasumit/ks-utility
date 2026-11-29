@@ -92,6 +92,15 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     if (pkg && pkg[1] !== "0.0.0") problems.push(`${rel(f)}: version "${pkg[1]}" is committed; keep 0.0.0, the release writes the tag's version`);
   }
 
+  // The DEV version belongs to the DEV variant only: a build file that reads ksDevVersion
+  // without ksVariant would give a release the DEV version.
+  for (const f of named(/\.gradle\.kts$/)) {
+    const t = read(f);
+    if (/["']ksDevVersion["']/.test(t) && !/["']ksVariant["']/.test(t)) {
+      problems.push(`${rel(f)}: reads ksDevVersion without ksVariant; use the DEV version only when ksVariant is "dev"`);
+    }
+  }
+
   // 3. No analytics, crash-reporting or ad SDK.
   const deps = all.filter((f) => /(\.gradle\.kts|libs\.versions\.toml|^package\.json|^Cargo\.toml)$/.test(basename(f)));
   for (const f of deps) {

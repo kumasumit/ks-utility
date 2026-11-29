@@ -169,8 +169,8 @@ It attests every file (not in a rehearsal), checks they arrived unchanged and ar
 From `v0.19.0`, following the suite's [release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md) ("DEV, test, approval, production"):
 
 - **The DEV build is the manual run** (on `dev`, the suite's release cycle, "DEV and PROD side by side"). It builds the app's DEV variant and never tags, attests or publishes anything:
-  - **Kotlin:** every Gradle build gets `-PksVariant=dev` (a release gets `-PksVariant=prod`) and `-PksDevVersion=X.Y.Z-dev+<commit>`. Android's `versionName` is that DEV version; macOS and Windows keep `X.Y.Z`, which jpackage needs, so a desktop app reports `ksDevVersion` itself. The app's build reads `ksVariant` for its DEV IDs (an `applicationId` suffix `.dev`, its own bundle ID and MSI UpgradeCode), so DEV and production install side by side.
-  - **Tauri:** the check gives `variant` (`dev` or `prod`) and `dev-version`; the app's build jobs build the DEV variant with them (for example `tauri build --config tauri.dev.conf.json`).
+  - **Kotlin:** every Gradle build gets `-PksVariant=dev` and `-PksDevVersion=X.Y.Z-dev+<commit>`. A release gets `-PksVariant=prod` and, from `v0.19.1`, no `ksDevVersion` at all (before, releases got it too, and an app that read it reported a DEV version and stopped checking for updates). Android's `versionName` is that DEV version; macOS and Windows keep `X.Y.Z`, which jpackage needs, so a desktop app reports `ksDevVersion` itself. The app's build reads `ksVariant` for its DEV IDs (an `applicationId` suffix `.dev`, its own bundle ID and MSI UpgradeCode), so DEV and production install side by side.
+  - **Tauri:** the check gives `variant` (`dev` or `prod`) and `dev-version` (empty for a release, from `v0.19.1`); the app's build jobs build the DEV variant with them (for example `tauri build --config tauri.dev.conf.json`).
   - **Files:** `<app>-dev-<X.Y.Z>-dev+<commit>-<platform>.<ext>` (`-android.apk`, `-google-tv.apk`, `-macos-arm64.dmg`, `-windows-x64.msi`), in artifacts named `dev-…`, kept 14 days for the owner's test by hand.
   - **Android signing:** with a separate DEV key from the secrets `DEV_KEYSTORE_BASE64`, `DEV_KEYSTORE_PASSWORD`, `DEV_KEY_ALIAS` and `DEV_KEY_PASSWORD` (passed by the caller like the production ones), never the production `ks-release` key; without them the DEV build fails and says which are missing. A release never falls back to the DEV key. The signature is verified as for a release.
   - **Trying ks-utility's `dev` first:** every app can pin ks-utility at a commit on its `dev` (ahead of the newest tag): a Kotlin app its submodule, a Tauri app `ks-utility.git#<commit>` in `package.json` and `rev = "<commit>"` in `Cargo.toml`, and run its DEV build with its callers at `@dev`, so unreleased ks-utility work is tested in the app before ks-utility is tagged. [ks-suite-check](suite-check.md) accepts that pin in a DEV build only; before the app's next release it moves to the new tag.
@@ -178,6 +178,21 @@ From `v0.19.0`, following the suite's [release cycle](https://github.com/kumasum
 - **The owner's approval gates production.** The Kotlin workflow's publish job, and the Tauri publish workflow's attest job, run in the environment `production`. Once the owner sets it up in an app's repository (Settings, Environments, `production`, with the owner as required reviewer), every release tag waits there for that click, before anything is attested or published. Until then GitHub creates the environment unprotected and nothing waits. A Tauri rehearsal's attest job runs in `dev`, which needs no approval. No workflow changes a repository's settings.
 - **Every production release** attaches `SHA256SUMS` (the SHA-256 of every release file) and its notes say: "Built on ks-utility vX.Y.Z (commit)", taken from the submodule's commit or the Tauri app's git tag; each platform's signing (Android: signed with the suite's key and verified, which blocks a release that fails; macOS and Windows: not signed unless the app says otherwise); and that every file has a build-provenance attestation.
 - Kept as before: the Android signature check, attestations, "the tag is on main", and [ks-suite-check](suite-check.md). No paid signing.
+
+## The built version
+From `v0.19.1`, what is published must report the tag's version.
+
+- **Kotlin:** after collecting its files, every build job runs `typescript/tools/release-version.mjs` (from the ks-utility ref [ks-suite-check](suite-check.md) comes from), before anything is published. A release fails on a file that reports no version, a version containing `-dev`, or a version other than the tag's:
+
+  | File | Read |
+  |---|---|
+  | `.apk` | `versionName` (aapt2) |
+  | `.aab` | `versionName` in the bundle's manifest |
+  | `.dmg` | `CFBundleShortVersionString`, then the app inside |
+  | `.msi` | `ProductVersion`, then the app image it is packed from (`build/compose/binaries/main-release/app`) |
+
+  In a desktop app, every `-D…version=` property in the launcher configuration (`*.cfg`) must be the tag's version, and `X.Y.Z-dev+` may be written nowhere in its jars or configuration files (a version compiled in). The installers' own numbers of a `0.x` app are `1.0.0`, which jpackage needs. A DEV build prints what its files report and does not fail.
+- **Tauri:** the publish workflow fails a release with a file name containing `-dev` or a `-vX.Y.Z` other than the tag's. It does not read inside the files.
 
 ## Which version an app calls
 From `v0.18.0`, an app calls every shared workflow at `@main` (`kumasumit/ks-utility/.github/workflows/<name>.yml@main`), not at a tag, and [ks-suite-check](suite-check.md) fails a release that calls one at anything else:

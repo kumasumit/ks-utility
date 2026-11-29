@@ -23,6 +23,7 @@ node <ks-utility>/typescript/tools/suite-check.mjs <app dir> [--newest <tag> --n
 |---|---|
 | Platform folders | One of `tv/google-tv/`, `desktop/mac/`, `desktop/windows/`, `mobile/android/`, `mobile/ios/` is missing ([platform folders](https://github.com/kumasumit/ks-suite/blob/main/specs/platform-folders.md)) |
 | Versions from the tag | A `*.gradle.kts` sets `versionName`, `versionCode`, `packageVersion` or `version` to a literal; a `tauri.conf.json`, `package.json`, extension `manifest.json` or `Cargo.toml` `[package]` has a version other than `0.0.0` |
+| DEV version only in DEV | From `v0.19.1`: a `*.gradle.kts` reads `ksDevVersion` but not `ksVariant`. It cannot see whether the code really tests the variant; the [built version check](release-workflow.md#the-built-version) reads the result |
 | No tracking | A dependency file (`*.gradle.kts`, `libs.versions.toml`, `package.json`, `Cargo.toml`) names an analytics, crash-reporting or ad SDK (Firebase Analytics or Crashlytics, Sentry, Bugsnag, AdMob, Mixpanel, Amplitude, App Center, PostHog and others: `TRACKING_SDKS`) |
 | The app's own icons | A launcher icon is Android Studio's robot; a Compose Desktop `nativeDistributions` has no `iconFile` (the Kotlin logo); a file under an `icons/` folder is one of Tauri's template icons (by SHA-256) ([app icons](https://github.com/kumasumit/ks-suite/blob/main/specs/conventions.md)) |
 | Language files | No `en.json` with a `hi.json`, or the [language-file check](usage.md#language-files) fails on them (and on any Chrome `_locales`) |

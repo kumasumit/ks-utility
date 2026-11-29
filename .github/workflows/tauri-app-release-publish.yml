@@ -89,7 +89,20 @@ jobs:
       - name: Collect exactly the release files
         env:
           KS_FILES: ${{ inputs.files }}
+          KS_VERSION: ${{ inputs.version }}
+          KS_REHEARSAL: ${{ inputs.rehearsal }}
         run: |
+          # A release's file names carry the tag's version and nothing of a DEV build.
+          # release-names script: begin
+          if [ "$KS_REHEARSAL" != true ]; then
+            for f in $KS_FILES; do
+              case "$f" in *-dev*) echo "::error::$f: a DEV file name in a release"; exit 1 ;; esac
+              for v in $(printf '%s\n' "$f" | grep -oE -- '-v[0-9]+\.[0-9]+\.[0-9]+' || true); do
+                [ "$v" = "-v$KS_VERSION" ] || { echo "::error::$f is not version $KS_VERSION"; exit 1; }
+              done
+            done
+          fi
+          # release-names script: end
           mkdir -p files meta
           n=0
           for f in $KS_FILES; do

@@ -67,7 +67,7 @@ on:
         description: "dev for a manual run (the DEV build: the app builds its DEV variant, e.g. tauri build --config tauri.dev.conf.json), prod for a tag."
         value: ${{ jobs.check.outputs.variant }}
       dev-version:
-        description: "The DEV build's version, X.Y.Z-dev+<commit>; its files are named <app>-dev-<dev-version>-<platform>.<ext>."
+        description: "The DEV build's version, X.Y.Z-dev+<commit> (empty for a release); its files are named <app>-dev-<dev-version>-<platform>.<ext>."
         value: ${{ jobs.check.outputs.dev_version }}
 
 permissions:
@@ -200,8 +200,12 @@ jobs:
           KS_VERSION: ${{ steps.v.outputs.version }}
           KS_REHEARSAL: ${{ steps.v.outputs.rehearsal }}
         run: |
-          if [ "$KS_REHEARSAL" = true ]; then echo "variant=dev"; else echo "variant=prod"; fi >> "$GITHUB_OUTPUT"
-          echo "dev_version=$KS_VERSION-dev+${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          # A release has no DEV version at all: dev_version stays empty.
+          if [ "$KS_REHEARSAL" = true ]; then
+            echo "variant=dev"; echo "dev_version=$KS_VERSION-dev+${GITHUB_SHA:0:7}"
+          else
+            echo "variant=prod"; echo "dev_version="
+          fi >> "$GITHUB_OUTPUT"
 
       - name: The tagged commit is on main
         if: github.event_name == 'push' && inputs.require-main
