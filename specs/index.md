@@ -16,6 +16,7 @@ okf_version: "0.2"
 * [Playback contract](playback-contract.md) - What a host app may rely on from the playback engine: version, transport security, error codes and the capability report.
 * [Audio effects](playback-audio-effects.md) - The engine's audio presets, bass and dialogue controls and custom equalizer, their limits and tests.
 * [Playback engine licences](playback-licences.md) - The licence of every library the engine and its hosts use, and what a release must keep for FFmpeg and libVLC.
+* [Playback engine progress](playback-progress.md) - The engine's state in ks-utility, the open work taken over from KS JaiPlayer, and what comes next.
 * [Desktop engine benchmark](playback-benchmark.md) - The measured comparison of libVLC and libmpv on macOS, and the decision to stay on libVLC.
 
 # Reference

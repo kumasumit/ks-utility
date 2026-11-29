@@ -1,5 +1,6 @@
 # 2026-11-29
 
+* **Update**: [Playback engine progress](playback-progress.md) (new): the open engine work taken over, and a crash seen once in CI.
 * **Update**: the [playback engine](playback-module.md) moved here from KS JaiPlayer with its history (`kotlin/playback-engine`, packages `com.ks.utility.playbackengine`, untagged), with its [contract](playback-contract.md), [audio effects](playback-audio-effects.md), [licences](playback-licences.md) and [benchmark](playback-benchmark.md); the owner's exceptions for it are in `CLAUDE.md` and [Dependencies](dependencies.md).
 * **Update**: [Release workflow](release-workflow.md) "Faster DEV builds": `native-cache-env` names a variable the app's build reads for a cache folder kept between DEV builds (never set in a release).
 * **Update**: [Release workflow](release-workflow.md) "Faster DEV builds" (new, for the next tag): DEV builds write and read Gradle's cache and an optional native cache, and may leave out tests the app's CI passed for the commit; releases and production rehearsals use no cache and always test.
