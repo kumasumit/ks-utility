@@ -90,6 +90,8 @@ with self-signed keys: the right key plays MP4 (with a seek by byte range) and H
 segments); another key gives `Untrusted` with **no request reaching the server**; so does plain
 http, and a redirect to a server with another key (nothing reached it); 403 gives `Unauthorized`,
 a self-signed server without pins `Untrusted`, no server `Network`, a missing file `CannotOpen`.
+With a server that demands an authorization header: HLS and MP4 play with it on every request (no
+request refused), and without it `Unauthorized`.
 Media3 asks a refused address up to four times before reporting. Desktop: unit tests of the TLS
 checks, and the bundled libVLC reporting `Untrusted` and `Network` without sending a request to an
 untrusted server. Not checked: subtitle links under pins, a real device, Windows.
