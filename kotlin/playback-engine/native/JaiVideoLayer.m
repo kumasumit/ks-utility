@@ -18,9 +18,11 @@
 typedef struct { CVPixelBufferRef buffer; int locked; } JvlPicture;
 
 /**
- * libVLC locks a picture, fills it, may display it, and unlocks it when it goes back to its pool;
- * the order differs by case, so pictures live in a ring and a slot's buffer is let go only when
- * the slot comes round again (the layer keeps its own reference to what it shows).
+ * libVLC locks a picture, fills it, unlocks it and then may display it. A buffer is let go as soon
+ * as it has been handed to the layer (which keeps its own reference to what it shows), so the pool
+ * holds only the frames in flight: kept until its slot came round again, eight 4K frames stayed
+ * allocated (190 MB). A picture that is never displayed is let go when its slot is used again, so
+ * pictures live in a small ring.
  */
 #define SLOTS 8
 
@@ -207,8 +209,22 @@ unsigned jvl_format(void **opaque, char *chroma, unsigned *width, unsigned *heig
     return 1;
 }
 
+/** Lets go of a picture's buffer unless libVLC is still writing it. */
+static void drop(JvlPicture *p) {
+    if (p->locked || !p->buffer) return;
+    CVPixelBufferRelease(p->buffer);
+    p->buffer = NULL;
+}
+
 void jvl_cleanup(void *opaque) {
     JVL *v = opaque;
+    // The output is closed, so libVLC writes no more pictures: nothing of them is kept.
+    for (int i = 0; i < SLOTS; i++) {
+        JvlPicture *p = &v->slots[i];
+        if (p->locked) { CVPixelBufferUnlockBaseAddress(p->buffer, 0); p->locked = 0; }
+        drop(p);
+    }
+    if (v->pool) { CVPixelBufferPoolRelease(v->pool); v->pool = NULL; }
     v->width = 0;
     v->height = 0;
     onMain(^{ [v->layer flushAndRemoveImage]; });
@@ -269,21 +285,22 @@ void jvl_display(void *opaque, void *picture) {
     if (!p->buffer || !v->layer) return;
     if (p->locked) { CVPixelBufferUnlockBaseAddress(p->buffer, 0); p->locked = 0; }
     uint64_t now = mach_absolute_time();
-    if (v->lastShown && now - v->lastShown < v->minInterval) { v->skipped++; return; }
+    if (v->lastShown && now - v->lastShown < v->minInterval) { v->skipped++; drop(p); return; }
     v->lastShown = now;
     tag(v, p->buffer);
     if (!v->desc || !CMVideoFormatDescriptionMatchesImageBuffer(v->desc, p->buffer)) {
         if (v->desc) CFRelease(v->desc);
         v->desc = NULL;
-        if (CMVideoFormatDescriptionCreateForImageBuffer(NULL, p->buffer, &v->desc) != noErr) return;
+        if (CMVideoFormatDescriptionCreateForImageBuffer(NULL, p->buffer, &v->desc) != noErr) { drop(p); return; }
     }
     CMSampleTimingInfo timing = { kCMTimeInvalid, CMClockGetTime(CMClockGetHostTimeClock()), kCMTimeInvalid };
     CMSampleBufferRef sample = NULL;
-    if (CMSampleBufferCreateReadyWithImageBuffer(NULL, p->buffer, v->desc, &timing, &sample) != noErr) return;
+    if (CMSampleBufferCreateReadyWithImageBuffer(NULL, p->buffer, v->desc, &timing, &sample) != noErr) { drop(p); return; }
     CFArrayRef att = CMSampleBufferGetSampleAttachmentsArray(sample, true);
     CFDictionarySetValue((CFMutableDictionaryRef)CFArrayGetValueAtIndex(att, 0), kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
     if (v->layer.status == AVQueuedSampleBufferRenderingStatusFailed) [v->layer flush];
     [v->layer enqueueSampleBuffer:sample];
     CFRelease(sample);
+    drop(p); // The sample holds the buffer until the layer has shown it.
     v->shown++;
 }
