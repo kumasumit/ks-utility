@@ -33,10 +33,12 @@ class VideoColourReadTest {
     @Test
     fun mp4Hdr10WithLightLevels() {
         val colr = box("colr", "nclx".toByteArray(), u16(9), u16(16), u16(9), byteArrayOf(0))
-        val mdcv = box("mdcv", ByteArray(16), u32(10_000_000L), u32(50))
+        val mastering = ByteArray(16) { (it + 1).toByte() } + u32(10_000_000L) + u32(50)
+        val mdcv = box("mdcv", mastering)
         val clli = box("clli", u16(800), u16(400))
         val c = VideoColour.read(file(mp4(colr, mdcv, clli), "mp4"))
-        assertEquals(VideoColour(primaries = 9, transfer = 16, matrix = 9, fullRange = false, peakNits = 800f), c)
+        val hdr = HdrMetadata(mastering, u16(800) + u16(400))
+        assertEquals(VideoColour(primaries = 9, transfer = 16, matrix = 9, fullRange = false, peakNits = 800f, hdr = hdr), c)
         assertTrue(c.isHdr)
         assertEquals(8f, c.toneMapPeak)
     }
@@ -44,9 +46,9 @@ class VideoColourReadTest {
     @Test
     fun mp4MasteringPeakWhenNoContentLightLevel() {
         val colr = box("colr", "nclx".toByteArray(), u16(9), u16(18), u16(9), byteArrayOf(0x80.toByte()))
-        val mdcv = box("mdcv", ByteArray(16), u32(10_000_000L), u32(50))
-        val c = VideoColour.read(file(mp4(colr, mdcv), "mp4"))
-        assertEquals(VideoColour(9, 18, 9, fullRange = true, peakNits = 1000f), c)
+        val mastering = ByteArray(16) + u32(10_000_000L) + u32(50)
+        val c = VideoColour.read(file(mp4(colr, box("mdcv", mastering)), "mp4"))
+        assertEquals(VideoColour(9, 18, 9, fullRange = true, peakNits = 1000f, hdr = HdrMetadata(mastering, null)), c)
     }
 
     @Test
@@ -94,7 +96,21 @@ class VideoColourReadTest {
     @Test
     fun matroskaUnknownSizeSegmentAndMaxCll() {
         val colour = el(0x55B0, uint(0x55BA, 18), uint(0x55BB, 9), uint(0x55B9, 2), uint(0x55BC, 600), el(0x55D0, float(0x55D9, 1000f)))
-        assertEquals(VideoColour(9, 18, 0, fullRange = true, peakNits = 600f), VideoColour.read(file(mkv(colour, unknownSegment = true), "mkv")))
+        val hdr = HdrMetadata(null, u16(600) + u16(0))
+        assertEquals(VideoColour(9, 18, 0, fullRange = true, peakNits = 600f, hdr = hdr), VideoColour.read(file(mkv(colour, unknownSegment = true), "mkv")))
+    }
+
+    /** Matroska's mastering values (floats) become the SEI layout macOS takes: green, blue, red, white, max, min. */
+    @Test
+    fun matroskaMasteringBecomesSeiBytes() {
+        val chroma = listOf(0.708f, 0.292f, 0.170f, 0.797f, 0.131f, 0.046f, 0.3127f, 0.3290f)
+        val mastering = el(0x55D0, *chroma.mapIndexed { i, v -> float(0x55D1L + i, v) }.toTypedArray(), float(0x55D9, 1000f), float(0x55DA, 0.0001f))
+        val colour = el(0x55B0, uint(0x55BA, 16), uint(0x55BB, 9), uint(0x55BC, 1000), uint(0x55BD, 400), mastering)
+        val c = VideoColour.read(file(mkv(colour), "mkv"))
+        val expected = u16(8500) + u16(39850) + u16(6550) + u16(2300) + u16(35400) + u16(14600) + u16(15635) + u16(16450) +
+            u32(10_000_000L) + u32(1)
+        assertEquals(HdrMetadata(expected, u16(1000) + u16(400)), c.hdr)
+        assertEquals(1000f, c.peakNits)
     }
 
     @Test

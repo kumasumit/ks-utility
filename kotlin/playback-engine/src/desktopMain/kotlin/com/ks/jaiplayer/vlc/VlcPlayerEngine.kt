@@ -41,6 +41,8 @@ class VlcPlayerEngine private constructor(
      * subtitles, since libVLC cannot draw subtitles onto those frames; null for none.
      */
     private val hardwareOption: String?,
+    /** The platform's own video output (macOS's layer), tried before the app draws frames itself. */
+    private val videoOutput: NativeVideoOutput?,
 ) : PlayerEngine {
 
     private val _state = MutableStateFlow(
@@ -49,6 +51,13 @@ class VlcPlayerEngine private constructor(
     override val state: StateFlow<PlaybackState> = _state
 
     internal val frames = VideoFrames()
+
+    /**
+     * The platform's video output in use (macOS's layer), or null when the app draws frames
+     * itself. Compose state, so the video surface switches once libVLC has taken it.
+     */
+    private val nativeOutputState = androidx.compose.runtime.mutableStateOf<NativeVideoOutput?>(null)
+    internal val nativeOutput: NativeVideoOutput? get() = nativeOutputState.value
 
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "libvlc").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
@@ -79,20 +88,23 @@ class VlcPlayerEngine private constructor(
     init {
         if (lib != null) scope.launch {
             FrameStats.mark("libvlcNewStart")
-            val args = vlcArgs(withStats = FrameStats.enabled || STATS_ARG in extraArgs) + extraArgs.filter { it != STATS_ARG } + NativeVideoLayer.vlcArgs
+            val args = vlcArgs(withStats = FrameStats.enabled || STATS_ARG in extraArgs) + extraArgs.filter { it != STATS_ARG }
             val inst = lib.libvlc_new(args.size, args)
             val mp = inst?.let(lib::libvlc_media_player_new)
             if (inst == null || mp == null) {
                 _state.value = PlaybackState(error = PlayerError.EngineMissing)
                 return@launch
             }
-            if (NativeVideoLayer.enabled) {
-                NativeVideoLayer.install(vlc!!.location, mp) // Trial only (specs/plan-macos-playback.md).
-                NativeVideoLayer.runSteps(this@VlcPlayerEngine)
+            // The platform's own video output when it has one (macOS), else the app draws the frames.
+            val location = vlc?.location
+            if (videoOutput != null && location != null && videoOutput.install(location.libDir, mp)) {
+                nativeOutputState.value = videoOutput
+                if (FrameStats.enabled) FrameStats.watch(videoOutput)
             } else {
                 lib.libvlc_video_set_format_callbacks(mp, frames.format, frames.cleanup)
                 lib.libvlc_video_set_callbacks(mp, frames.lockFrame, null, frames.display, null)
             }
+            TestSteps.start(this@VlcPlayerEngine)
             instance = inst
             player = mp
             applyEffects(lib, mp, audioOnly = false)
@@ -124,7 +136,7 @@ class VlcPlayerEngine private constructor(
             currentPath = path
             // HDR is tone-mapped by the surface, which needs the colours the file states.
             frames.colour = path?.let(VideoColour::read) ?: VideoColour.Unknown
-            if (NativeVideoLayer.enabled) NativeVideoLayer.setColour(frames.colour, path)
+            frames.colour.let { c -> nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel) }
             val hardware = hardwareOption != null && path != null && !hasSubtitles(l, inst, path)
             if (path == null || !start(l, inst, mp, path, hardware, startMs = 0)) {
                 _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.CannotOpen) }
@@ -136,7 +148,6 @@ class VlcPlayerEngine private constructor(
     private fun start(l: LibVlc, inst: Pointer, mp: Pointer, path: String, hardware: Boolean, startMs: Long): Boolean {
         val m = l.libvlc_media_new_path(inst, path) ?: return false
         if (hardware) hardwareOption?.let { l.libvlc_media_add_option(m, it) }
-        NativeVideoLayer.vlcArgs.forEach { l.libvlc_media_add_option(m, ":" + it.removePrefix("--")) }
         if (startMs > 0) l.libvlc_media_add_option(m, ":start-time=${startMs / 1000.0}")
         l.libvlc_media_player_set_media(mp, m)
         l.libvlc_media_release(m)
@@ -365,7 +376,7 @@ class VlcPlayerEngine private constructor(
                         status = status,
                         positionMs = time,
                         durationMs = length,
-                        hasVideo = frames.width > 0 || (NativeVideoLayer.stats()?.get(3) ?: 0L) > 0,
+                        hasVideo = frames.width > 0 || (nativeOutput?.videoWidth ?: 0) > 0,
                         error = when {
                             status != PlaybackStatus.Error -> it.error.takeIf { e -> e == PlayerError.EngineMissing }
                             everPlayed -> PlayerError.Playback
@@ -430,11 +441,16 @@ class VlcPlayerEngine private constructor(
         }
 
         /** Loads libVLC from the first working [locations]; without one, the engine reports [PlayerError.EngineMissing]. */
-        fun create(locations: List<VlcLocation>, extraArgs: List<String> = emptyList(), hardwareOption: String? = null): VlcPlayerEngine {
+        fun create(
+            locations: List<VlcLocation>,
+            extraArgs: List<String> = emptyList(),
+            hardwareOption: String? = null,
+            videoOutput: NativeVideoOutput? = null,
+        ): VlcPlayerEngine {
             FrameStats.mark("engineCreate")
             val vlc = VlcLoader.load(locations)
             FrameStats.mark("libvlcLoaded")
-            return VlcPlayerEngine(vlc, extraArgs, hardwareOption)
+            return VlcPlayerEngine(vlc, extraArgs, hardwareOption, videoOutput)
         }
 
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx", "smi", "txt")
