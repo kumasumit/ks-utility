@@ -2,7 +2,8 @@
 // The release version check: what each built file itself reports, run by
 // kotlin-app-release.yml in every build job before anything is published
 // (specs/release-workflow.md, "The built version"). Node's standard library, plus the
-// platform's own tools: aapt2 (APK), hdiutil and plutil (dmg), PowerShell (msi).
+// platform's own tools: aapt2 (APK), hdiutil and plutil (dmg, Compose Desktop or Tauri),
+// PowerShell (msi).
 //
 //   node release-version.mjs --expected <X.Y.Z> [--report] [--app-image <dir>] <file>...
 //
@@ -114,6 +115,20 @@ export function appProblems(what, dir, expected) {
   return { found, problems };
 }
 
+/**
+ * What the app inside a dmg says about its version, by what kind of app it is. A Compose Desktop
+ * (jpackage) app keeps its launcher configuration and jars in Contents/app, read as above. Any
+ * other app (a Tauri one) has neither that nor a Java runtime: its version is the Info.plist's
+ * CFBundleShortVersionString, which the caller has already checked.
+ */
+export function bundleProblems(what, contents, expected) {
+  const jpackage = join(contents, "app");
+  if (existsSync(jpackage)) return appProblems(what, jpackage, expected);
+  if (existsSync(join(contents, "runtime"))) return { found: [], problems: [`${what}: a Java app without its Contents/app folder`] };
+  if (!existsSync(join(contents, "MacOS"))) return { found: [], problems: [`${what}: the app has no program (Contents/MacOS)`] };
+  return { found: ["Info.plist only (not a Java app)"], problems: [] };
+}
+
 const run = (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 export function aapt2() {
@@ -172,7 +187,9 @@ export function checkFile(file, expected, { appImage = null } = {}) {
       if (!bundle) throw new Error(`${name} holds no .app`);
       const contents = join(mount, bundle, "Contents");
       see(`${name} CFBundleShortVersionString`, run("plutil", ["-extract", "CFBundleShortVersionString", "raw", join(contents, "Info.plist")]), installerWant);
-      app(join(contents, "app"));
+      const inside = bundleProblems(name, contents, expected);
+      lines.push(`${name} app: ${inside.found.join(", ") || "no version property"}`);
+      problems.push(...inside.problems);
     } finally {
       run("hdiutil", ["detach", mount]);
       try { rmdirSync(mount); } catch { /* the runner is thrown away */ }

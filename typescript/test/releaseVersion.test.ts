@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
 // @ts-ignore: a plain JavaScript module
-import { aabVersionName, appProblems, installerVersion, versionProblem, zipEntries } from "../tools/release-version.mjs";
+import { aabVersionName, appProblems, bundleProblems, checkFile, installerVersion, versionProblem, zipEntries } from "../tools/release-version.mjs";
 
 const tool = fileURLToPath(new URL("../tools/release-version.mjs", import.meta.url));
 const workflow = (name: string) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
@@ -103,6 +103,38 @@ test("a desktop app must report the tag's version", () => {
   assert.match(appProblems("x.dmg", temp(), "1.12.0").problems.join(), /no launcher configuration/);
 });
 
+/** A .app folder's Contents: `folders` of it, with a program in MacOS. */
+function bundle(...folders: string[]): string {
+  const contents = join(temp(), "App.app", "Contents");
+  for (const f of folders) mkdirSync(join(contents, f), { recursive: true });
+  return contents;
+}
+
+test("a Tauri app has no Contents/app: its version is the Info.plist's", () => {
+  const tauri = bundle("MacOS", "Resources");
+  writeFileSync(join(tauri, "MacOS", "app"), "binary");
+  assert.deepEqual(bundleProblems("x.dmg", tauri, "0.5.0"), { found: ["Info.plist only (not a Java app)"], problems: [] });
+  assert.match(bundleProblems("x.dmg", bundle("MacOS", "runtime"), "1.0.0").problems.join(), /without its Contents\/app/);
+  assert.match(bundleProblems("x.dmg", bundle("Resources"), "1.0.0").problems.join(), /no program/);
+  const java = bundle("MacOS", "runtime", "app");
+  writeFileSync(join(java, "app", "A.cfg"), "java-options=-Dks.version=1.0.0-dev+abc1234\n");
+  assert.match(bundleProblems("x.dmg", java, "1.0.0").problems.join(), /DEV version/);
+});
+
+// The whole check on a real disk image, where there is hdiutil (a Mac).
+test("a Tauri dmg passes with the tag's version and fails with another", { skip: process.platform !== "darwin" }, () => {
+  const dir = temp();
+  const contents = join(dir, "image", "KS App.app", "Contents");
+  mkdirSync(join(contents, "MacOS"), { recursive: true });
+  writeFileSync(join(contents, "MacOS", "ks-app"), "binary");
+  writeFileSync(join(contents, "Info.plist"), '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.5.0</string></dict></plist>');
+  const dmg = join(dir, "ks-app-v0.5.0-macos-arm64.dmg");
+  const made = spawnSync("hdiutil", ["create", "-quiet", "-srcfolder", join(dir, "image"), "-format", "UDZO", dmg], { encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  assert.deepEqual(checkFile(dmg, "0.5.0").problems, []);
+  assert.match(checkFile(dmg, "0.5.1").problems.join(), /reports 0\.5\.0, not/);
+});
+
 test("the Kotlin release passes the DEV version to DEV builds only, and checks every build", () => {
   const w = workflow("kotlin-app-release.yml");
   assert.equal(w.match(/\$\{DEV_NAME:\+"-PksDevVersion=\$DEV_NAME"\}/g)?.length, 3);
@@ -110,6 +142,22 @@ test("the Kotlin release passes the DEV version to DEV builds only, and checks e
   assert.match(w, /echo "variant=prod"; echo "prod=true"; echo "dev_name="\n/);
   assert.equal(w.match(/name: Check the built version/g)?.length, 3, "Android, macOS, Windows");
   assert.match(workflow("tauri-app-release-check.yml"), /echo "variant=prod"; echo "dev_version="\n/);
+});
+
+test("a Tauri DEV build pinned at a dev commit takes the release tools from dev", () => {
+  const w = workflow("tauri-app-release-publish.yml");
+  const script = w.slice(w.indexOf("# tools-ref script: begin"), w.indexOf("# tools-ref script: end"));
+  const run = (pin: string, rehearsal: string) => {
+    const dir = temp();
+    spawnSync("git", ["init", "-q", dir]);
+    writeFileSync(join(dir, "Cargo.toml"), `ks-utility = { git = "https://github.com/kumasumit/ks-utility", ${pin} }\n`);
+    spawnSync("git", ["-C", dir, "add", "-A"]);
+    return spawnSync("bash", ["-eo", "pipefail", "-c", `ref=""\n${script}\necho "$ref"`], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, KS_REHEARSAL: rehearsal } }).stdout.trim();
+  };
+  assert.equal(run('rev = "0c8913e"', "true"), "dev");
+  assert.equal(run('rev = "0c8913e"', "false"), "", "never in a release");
+  assert.equal(run('tag = "v0.20.0"', "true"), "");
+  assert.equal(w.match(/KS_TOOLS: \$\{\{ needs\.draft\.outputs\.tools_ref \}\}/g)?.length, w.match(/name: ks-utility's release tools/g)?.length);
 });
 
 test("a Tauri release refuses DEV and other versions' file names", () => {

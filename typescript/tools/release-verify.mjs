@@ -237,9 +237,7 @@ function fileProblems(file, kind, version, previousFile, cert) {
   // The same version check as in the build, on the draft's file. A dmg is read inside as well; an
   // msi's app image exists only in the build, so here its ProductVersion and the installed app count.
   if (kind === "apk" || kind === "aab" || kind === "dmg") {
-    const read = checkFile(file, version);
-    // A Tauri app has no launcher configuration; its version is the Info.plist's.
-    problems.push(...read.problems.filter((p) => !p.includes("no launcher configuration")));
+    problems.push(...checkFile(file, version).problems);
   }
   const now = readIdentity(file, kind);
   const before = previousFile ? readIdentity(previousFile, kind) : null;
