@@ -1,5 +1,6 @@
 # 2026-11-29
 
+* **Update**: [Usage](usage.md): `v0.20.0` tagged at `d735e0a`, with the owner's approval of that commit.
 * **Update**: fix in both release workflows ([Release workflow](release-workflow.md) "Production rehearsal"): the rehearsal's draft names no target commit; the first rehearsal stopped there with HTTP 403.
 * **Update**: the next tag is `v0.20.0` (new behaviour raises MINOR); the specs name it. [Release workflow](release-workflow.md) "Production rehearsal": it waits for the `production` approval before anything is signed, and keeps no production-signed file as an artifact (encrypted between jobs, kept only in the draft).
 * **Update**: [Release workflow](release-workflow.md) "Production rehearsal" (new, for the next tag, the owner's condition): a manual run with `production-commit` builds the production variant, drafts, verifies and deletes the draft, with no tag or publish. [App updates](app-update.md): the TypeScript and Rust updaters never give a phone the TV APK, as the spec and the Kotlin one already said.
