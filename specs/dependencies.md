@@ -12,3 +12,6 @@ tags: [dependencies, policy]
 - Tests use only what ships with the toolchain: `kotlin("test")`, `cargo test`, and Node's built-in test runner.
 - Never hand-write TLS, cryptography or other security-critical code as a utility. Apps use a maintained library for those.
 - No analytics, crash-reporting or ad SDKs, ever.
+
+## The one exception: the playback engine
+`kotlin/playback-engine` (the owner, 2026-11-29) uses what playback needs: Media3, Compose Multiplatform, kotlinx-coroutines and JNA, builds FFmpeg's AC-3 and E-AC-3 decoders from pinned source, and bundles libVLC for desktop hosts from a pinned download ([licences](playback-licences.md)). Nothing else in this repository may use them. A new dependency of the engine still needs the owner's approval.

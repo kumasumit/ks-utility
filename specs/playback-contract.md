@@ -7,7 +7,7 @@ tags: [playback, api, security, contract]
 
 # Playback contract
 
-Version 1, for the [playback module](playback-module.md) (whose API table is part of it). From the
+Version 1, for the [playback engine](playback-module.md) (whose API table is part of it). From the
 StreamFlix architecture review's hand-off to JaiPlayer (2026-11-29). A host depends only on what the
 two specs list.
 

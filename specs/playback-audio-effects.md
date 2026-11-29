@@ -1,13 +1,13 @@
 ---
 type: Specification
 title: Audio effects
-description: The audio presets, bass and dialogue controls and custom equalizer of KS JaiPlayer, how each platform applies them, their limits, and how they are tested.
+description: The playback engine's audio presets, bass and dialogue controls and custom equalizer, as KS JaiPlayer shows them, how each platform applies them, their limits, and how they are tested.
 tags: [audio, equalizer, dialogue, plugin, android, google-tv, macos, windows]
 ---
 
 # Audio effects
 
-A built-in plugin (`AudioEffectsPlugin`, [Plugins](plugins.md)) with a button in the player bar. It can be switched off in Settings › Plugins, and then the audio is never touched.
+A built-in plugin (`AudioEffectsPlugin`, [Plugins](https://github.com/kumasumit/ks-jaiplayer/blob/dev/specs/plugins.md)) with a button in the player bar. It can be switched off in Settings › Plugins, and then the audio is never touched.
 
 ## What the panel offers
 
@@ -44,11 +44,11 @@ No preset claims Dolby Atmos, DTS:X or any other licensed technology.
 
 ## Dependencies, cost and performance
 
-No new library, service or permission on any platform: Media3's audio processor interface and libVLC's equalizer were already there; the DSP is about 150 lines of Kotlin. Cost per sample on Android: up to ten second-order filters per channel plus one envelope follower; Original skips all of it. Release sizes and start-up are compared with v1.11.3 in the DEV build report ([Progress](progress.md)).
+No new library, service or permission on any platform: Media3's audio processor interface and libVLC's equalizer were already there; the DSP is about 150 lines of Kotlin. Cost per sample on Android: up to ten second-order filters per channel plus one envelope follower; Original skips all of it. Release sizes and start-up are compared with v1.11.3 in the DEV build report ([Progress](https://github.com/kumasumit/ks-jaiplayer/blob/dev/specs/progress.md)).
 
 ## Tests
 
-Automated (`./gradlew :shared:desktopTest :shared:playback:desktopTest`):
+Automated (`./gradlew desktopTest (in kotlin/playback-engine); the panel's tests are in KS JaiPlayer`):
 - `AudioEffectsTest`: presets resolve; Original and off give no processing; settings round trip; the DSP is bit-exact with no chain; a full-scale 60 Hz tone with maximum bass stays at or below -1 dBFS; Night mode narrows a 30× gap between quiet and loud by more than four times; centre gain touches only the centre channel.
 - `VlcEqualizerIntegrationTest` (bundled libVLC, sound captured with libVLC's memory output, nothing heard): libVLC's bands are `BAND_HZ`; a flat equalizer keeps the level; a +9 dB band with its headroom keeps the level; a change applies while playing; Original gives the original level back.
 

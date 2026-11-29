@@ -10,6 +10,14 @@ okf_version: "0.2"
 * [Shared release workflow](release-workflow.md) - The GitHub Actions release workflows the KS-Suite apps call, one for the Kotlin apps (Android, Google TV, macOS, Windows) and a check and a publish for the Tauri apps, with their inputs, file names, signing checks and publishing rules.
 * [ks-suite-check](suite-check.md) - The conformance check every KS-Suite app's release runs before anything is built, so the suite rules that code can check (platform folders, no hardcoded versions, no tracking SDKs, no default icons, language files, ks-utility's updater, the newest ks-utility pin) stop a release that breaks them.
 
+# Playback engine
+
+* [Playback engine](playback-module.md) - The ks-utility module kotlin/playback-engine: what it covers, its API, how an app adds it, and what the host app takes on.
+* [Playback contract](playback-contract.md) - What a host app may rely on from the playback engine: version, transport security, error codes and the capability report.
+* [Audio effects](playback-audio-effects.md) - The engine's audio presets, bass and dialogue controls and custom equalizer, their limits and tests.
+* [Playback engine licences](playback-licences.md) - The licence of every library the engine and its hosts use, and what a release must keep for FFmpeg and libVLC.
+* [Desktop engine benchmark](playback-benchmark.md) - The measured comparison of libVLC and libmpv on macOS, and the decision to stay on libVLC.
+
 # Reference
 
 * [Utilities](utilities.md) - The utilities KS Utility provides in each language, and what each one is for.

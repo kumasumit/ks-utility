@@ -1,17 +1,15 @@
 ---
 type: Specification
-title: Playback module
-description: The playback engine of KS JaiPlayer as a Gradle module that another app can include - its API, how to add it, and what the host app takes on.
+title: Playback engine
+description: The playback engine of KS-Suite, the ks-utility module kotlin/playback-engine - what it covers, its API, how an app adds it, and what the host app takes on.
 tags: [playback, api, module, android, desktop]
 ---
 
-# Playback module
+# Playback engine
 
-`:shared:playback` (`shared/playback/`) is the part of KS JaiPlayer that plays media: used by the
-app itself and by ks-streamflix. Targets: Android (phone and Google TV) and desktop (macOS,
-Windows). It has no screens, navigation, settings storage or plugins. Coordinates for a host:
-`com.ks.jaiplayer:playback`. Versions are tags `playback-vMAJOR.MINOR.PATCH`; **none yet** (the first,
-`playback-v1.0.0`, waits for the owner's approval), so a host pins a commit.
+`kotlin/playback-engine` plays media for the apps that take it (KS JaiPlayer, KS StreamFlix). It is a Gradle build of its own, apart from the helpers in `kotlin/`: an app that does not include it builds nothing of it. Targets: Android (phone and Google TV) and desktop (macOS, Windows). Coordinates: `com.ks:playback-engine`, packages `com.ks.utility.playbackengine`; the FFmpeg AC-3/E-AC-3 decoder (`ffmpeg/`) is an internal part. It ships in ks-utility's `v` tags, from the first release after both apps pass a DEV retest on it ([plan](https://github.com/kumasumit/ks-suite/blob/main/specs/plan-playback-library.md)). Its history comes from `ks-jaiplayer` (`6e51e15`); the earlier tag `playback-v1.0.0` there stays for old releases.
+
+Every engine fix is made here: time to first frame, seek, buffering, decoding, the picture, HDR, Dolby and audio output, subtitles and audio tracks, memory, stability, pinned HTTPS and the loopback proxy. Screens, controls, settings storage, picture-in-picture policy and everything only one app needs stay in the app.
 
 ## API
 
@@ -22,7 +20,7 @@ Windows). It has no screens, navigation, settings storage or plugins. Coordinate
 | Capabilities | `capabilities()`: containers, codecs, HDR output and whether pins work ([contract](playback-contract.md#capability-report)) |
 | Control | `play`, `pause`, `seekTo`, `setSpeed` (0.25–4, `playbackSpeeds`), `setVolume`, `setMuted`, `stop`, `release` |
 | Tracks | `selectAudioTrack`, `selectSubtitleTrack(id or null)`, `addSubtitle(uri)` (a file or an http(s) URL) |
-| Audio presets | `setAudioEffects(video, music)` with `AudioSettings(...).chain(MediaKind)`; what the engine can apply: `audioSupport` ([Audio effects](audio-effects.md)) |
+| Audio presets | `setAudioEffects(video, music)` with `AudioSettings(...).chain(MediaKind)`; what the engine can apply: `audioSupport` ([Audio effects](playback-audio-effects.md)) |
 | State | `state: StateFlow<PlaybackState>`: `status` (`Idle`, `Opening`, `Playing`, `Paused`, `Ended`, `Error`), `positionMs`, `durationMs`, `buffering`, `error`, `audioNotice`, `audioPassthrough`, tracks, `speed`, `volume`, `muted`, `hasVideo` |
 | Picture | `VideoSurface(engine, modifier, fill)`, a Compose composable the host places in its own screen |
 | Media session (Android) | `ExoPlayerEngine.player`, the Media3 player underneath |
@@ -41,31 +39,32 @@ Calls return at once and an engine never throws for media it cannot play: it rep
 
 ## Adding it to an app
 
-1. Add this repository as a git submodule at `ks-jaiplayer/`, pinned to a commit (its `ks-utility`
-   submodule is not needed).
-2. In `settings.gradle.kts`: `includeBuild("ks-jaiplayer")`. Included this way, the build offers only
-   `:shared:playback` and `:shared:ffmpeg`.
-3. `implementation("com.ks.jaiplayer:playback")`. Use the same Kotlin, Compose Multiplatform and
-   Android Gradle plugin versions as this repository's `gradle/libs.versions.toml`.
-4. Android: set `ndkVersion` to this catalogue's `androidNdk` (to strip the native library); the
-   build needs that NDK and CMake, and downloads FFmpeg's source. The host declares the
-   `INTERNET` permission, and `usesCleartextTraffic` if it plays plain http. Checked with a minimal
-   host app built with R8.
-5. Desktop: the app must carry libVLC 3.x with its LGPL plugins and pass its folder to
-   `VlcPlayerEngine.create` (`gradle/bundled-vlc.gradle.kts` builds that copy;
-   [Bundled libVLC](plan-bundled-vlc-and-plugins.md)). macOS options as in `desktop/mac`'s `Main.kt`
-   (`MAC_VLC_ARGS`, `MAC_HARDWARE_DECODING`). For the macOS video layer, build
-   `shared/playback/native/JaiVideoLayer.m` as `desktop/mac/build.gradle.kts` does, put the dylib in
-   the app's resources, pass `MacVideoLayer.load()` as `videoOutput`, set the system property
-   `compose.interop.blending=true` before the window opens, and keep the app's background clear
-   where the video is. Without it the surface draws the frames itself.
+1. The app already has the `ks-utility/` submodule; pin it to a commit or tag that holds the engine.
+2. In `settings.gradle.kts`: `includeBuild("ks-utility/kotlin/playback-engine")` (beside `ks-utility/kotlin`).
+3. `implementation("com.ks:playback-engine")`. Use the Kotlin, Compose Multiplatform and Android Gradle plugin versions of the engine's `gradle/libs.versions.toml`.
+4. Android: set `ndkVersion` to that catalogue's `androidNdk` (to strip the native library); the build needs that NDK and CMake, and downloads FFmpeg's source into `ks-utility/kotlin/playback-engine/build/ffmpeg-download`. The included build finds the SDK by `ANDROID_HOME` (or its own `local.properties`, which is not read from the app's). The host declares the `INTERNET` permission, and `usesCleartextTraffic` if it plays plain http.
+5. Desktop: the app must carry libVLC 3.x with its LGPL plugins and pass its folder to `VlcPlayerEngine.create`: `apply(from = rootProject.file("ks-utility/kotlin/playback-engine/bundled-vlc.gradle.kts"))` builds that copy ([Bundled libVLC](https://github.com/kumasumit/ks-jaiplayer/blob/dev/specs/plan-bundled-vlc-and-plugins.md)). macOS options as in KS JaiPlayer's `desktop/mac` `Main.kt` (`MAC_VLC_ARGS`, `MAC_HARDWARE_DECODING`). For the macOS video layer, build `native/JaiVideoLayer.m` into the app's resources, pass `MacVideoLayer.load()` as `videoOutput`, set the system property `compose.interop.blending=true` before the window opens, and keep the app's background clear where the video is. Without it the surface draws the frames itself.
+
+`sample-host/` is the smallest host of each kind and is built by CI.
+
+## Building and testing here
+
+```bash
+cd kotlin/playback-engine
+./gradlew apiCheck desktopTest assemble          # API unchanged, unit tests, both libraries
+./gradlew :sample-host:desktop:run -Pmedia=<file> # bundles libVLC and plays (macOS, Windows)
+```
+
+The libVLC tests run with `JAIPLAYER_TEST_VLC=<folder with lib/ and plugins/>` and `JAIPLAYER_TEST_MEDIA=<video with two audio tracks, 60 s or more>` (`JAIPLAYER_TEST_HLS=<folder with index.m3u8>`), and skip themselves without them. CI (`.github/workflows/playback-engine.yml`) runs only when the engine changes. `./gradlew apiCheck` compares the desktop (and common) public API with `api/`; the Android-only API is not covered by that check.
+
+Names kept from KS JaiPlayer so that nothing changes behaviour in the move, to be renamed later as changes of their own: the `JAIPLAYER_*` variables, `jaiplayer-*` log lines and the video layer's file name.
 
 ## What the host app inherits
 
-- **Licences** ([Third-party licences](licences.md)): on Android, FFmpeg's AC-3 and E-AC-3 decoders
+- **Licences** ([Third-party licences](playback-licences.md)): on Android, FFmpeg's AC-3 and E-AC-3 decoders
   (LGPL 2.1: ship the licence text and offer the source and build script; Dolby patent notes apply);
   on desktop, libVLC and its plugins (LGPL 2.1) and JNA (Apache 2.0 or LGPL). Media3, Compose and
-  kotlinx are Apache 2.0. The module's own code is MIT.
+  kotlinx are Apache 2.0. The engine's own code is MIT; `ffmpeg/` carries its LGPL notices.
 - **Added size:** Android: a minimal R8 host app is 2.53 MB (2.47 MB before HLS), of which the FFmpeg libraries are
   0.65 MB (arm64) and 0.52 MB (32-bit ARM) and the code about 0.63 MB compressed. Desktop: the
   module's jar 0.2 MB, JNA 1.9 MB, the Compose and coroutines jars if the host lacks them (about

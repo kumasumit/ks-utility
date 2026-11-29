@@ -9,6 +9,7 @@ Common, generic utility functions for the KS-Suite apps. Part of KS-Suite; the s
 - Link between specs with relative markdown links (`[Dependencies](dependencies.md)`), so they also work on GitHub.
 
 ## Layout
+- `kotlin/playback-engine/`: the playback engine (`com.ks:playback-engine`, packages `com.ks.utility.playbackengine`; `ffmpeg/` is an internal part), a Gradle build of its own with sample hosts and a public API check (`specs/playback-module.md`). Used by `ks-jaiplayer` and `ks-streamflix`; every engine fix is made here.
 - `kotlin/`: Gradle build of a plain Kotlin/JVM library (`com.ks:utility`, package `com.ks.utility`, no Android SDK). Kotlin version in `kotlin/gradle/libs.versions.toml`, kept in step with the apps.
 - `typescript/`: TypeScript source, exported from `typescript/src/index.ts` through the root `package.json`.
 - `rust/`: crate `ks-utility`, no dependencies.
@@ -17,6 +18,7 @@ Common, generic utility functions for the KS-Suite apps. Part of KS-Suite; the s
 - This is not an app: no release workflow and no signing. Releases are version tags (`vMAJOR.MINOR.PATCH`, rules in `specs/usage.md`); the `0.0.0` in `package.json` and `rust/Cargo.toml` is a placeholder.
 
 ## Rules (non-negotiable)
+- **The one exception is the playback engine** (the owner, 2026-11-29), `kotlin/playback-engine` only. It may use third-party libraries (Media3, Compose Multiplatform, coroutines, JNA, FFmpeg, libVLC; a new one needs the owner's approval) and the Android SDK, open the connections playback needs (the media its host opens, its 127.0.0.1 loopback proxy) and download pinned, hash-checked sources while building, and it needs the host to set up its build. `ffmpeg/` keeps its LGPL notices. It stays free of screens, app storage and anything only one app needs, and has no analytics, lookups or update checks. An app that does not include it must build as before. Every other rule here applies to it, and none of these exceptions applies to anything else.
 - **Generic only.** A utility belongs here when it is reused across apps and knows nothing about any one of them. Application-specific logic or helpers stay in that app's repository.
 - **Drop-in.** Each utility is self-contained: once an app has `ks-utility` as a dependency, a utility is used by importing it. No utility needs setup or configuration of its own.
 - **No third-party dependencies.** A utility uses only its language's standard library. The Kotlin part is plain Kotlin/JVM with no Android SDK, so Android, TV and desktop apps can all use it.
@@ -38,6 +40,7 @@ Common, generic utility functions for the KS-Suite apps. Part of KS-Suite; the s
 cargo test --manifest-path rust/Cargo.toml     # Rust
 npm test                                       # TypeScript (Node's built-in test runner)
 npm run check:lang                             # language files: shared catalogue and term list
+(cd kotlin/playback-engine && ./gradlew apiCheck desktopTest assemble)  # the playback engine
 ./gradlew -p ks-utility/kotlin test            # Kotlin, from a Kotlin app that has this repo as a submodule
 ```
 
