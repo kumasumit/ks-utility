@@ -53,3 +53,6 @@ for abi in "${ABIS[@]}"; do
 done
 cp COPYING.LGPLv2.1 "$OUT/COPYING.LGPLv2.1"
 echo "$VERSION" > "$OUT/VERSION"
+# Only the libraries, headers and notes stay (they go into the build cache).
+cd "$OUT"
+rm -rf "$SRC"

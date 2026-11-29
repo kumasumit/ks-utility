@@ -50,9 +50,14 @@ val buildFfmpeg = tasks.register<Exec>("buildFfmpeg") {
     val script = file("build-ffmpeg.sh")
     val out = layout.buildDirectory.dir("ffmpeg")
     val downloads = rootProject.layout.buildDirectory.dir("ffmpeg-download")
-    inputs.file(script)
+    // Everything the libraries depend on, so the build cache can hand them to the next clean build.
+    inputs.file(script).withPathSensitivity(PathSensitivity.NONE)
     inputs.property("abis", abis)
+    inputs.property("minSdk", minSdkLevel)
+    inputs.property("ndk", libs.versions.androidNdk.get())
+    inputs.property("host", System.getProperty("os.name") + " " + System.getProperty("os.arch"))
     outputs.dir(out)
+    outputs.cacheIf { true }
     executable = "bash"
     // Only values and providers here (configuration cache): no references to the script.
     val ndk = androidComponents.sdkComponents.ndkDirectory
