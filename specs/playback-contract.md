@@ -76,6 +76,17 @@ An audio failure alone is not an error: see `audioNotice`.
 Android reads the device's decoders and audio output when called, so passthrough follows what is
 connected. Desktop reports the bundled libVLC's software decoders.
 
+## Checked
+
+2026-11-29, a minimal host app with R8 on the API 36 phone emulator, against local https servers
+with self-signed keys: the right key plays MP4 (with a seek by byte range) and HLS (playlist and
+segments); another key gives `Untrusted` with **no request reaching the server**; so does plain
+http, and a redirect to a server with another key (nothing reached it); 403 gives `Unauthorized`,
+a self-signed server without pins `Untrusted`, no server `Network`, a missing file `CannotOpen`.
+Media3 asks a refused address up to four times before reporting. Desktop: unit tests of the TLS
+checks, and the bundled libVLC reporting `Untrusted` and `Network` without sending a request to an
+untrusted server. Not checked: subtitle links under pins, a real device, Windows.
+
 ## Desktop pinned streams
 
 libVLC 3's public API offers no way to check a server key chosen by the host. Recommended, not yet
