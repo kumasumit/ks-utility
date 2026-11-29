@@ -83,6 +83,11 @@ import com.ks.jaiplayer.resources.player_brightness
 import com.ks.jaiplayer.resources.audio_notice_no_audio
 import com.ks.jaiplayer.resources.audio_notice_other_track
 import com.ks.jaiplayer.resources.error_cannot_open
+import com.ks.jaiplayer.resources.error_decoder
+import com.ks.jaiplayer.resources.error_network
+import com.ks.jaiplayer.resources.error_unauthorized
+import com.ks.jaiplayer.resources.error_unsupported
+import com.ks.jaiplayer.resources.error_untrusted
 import com.ks.jaiplayer.resources.error_playback
 import com.ks.jaiplayer.resources.error_vlc_missing_title
 import com.ks.jaiplayer.resources.player_close
@@ -347,6 +352,11 @@ private fun ErrorBanner(error: PlayerError, state: PlaybackState, modifier: Modi
         PlayerError.EngineMissing -> stringResource(Res.string.error_vlc_missing_title)
         PlayerError.CannotOpen -> stringResource(Res.string.error_cannot_open, state.media?.title.orEmpty())
         PlayerError.Playback -> stringResource(Res.string.error_playback)
+        PlayerError.Network -> stringResource(Res.string.error_network)
+        PlayerError.Unauthorized -> stringResource(Res.string.error_unauthorized)
+        PlayerError.Untrusted -> stringResource(Res.string.error_untrusted)
+        PlayerError.Decoder -> stringResource(Res.string.error_decoder, state.media?.title.orEmpty())
+        PlayerError.Unsupported -> stringResource(Res.string.error_unsupported, state.media?.title.orEmpty())
     }
     Surface(modifier, color = Color(0xCC1D2025), shape = RoundedCornerShape(12.dp)) {
         Text(text, Modifier.padding(horizontal = 20.dp, vertical = 14.dp), color = MaterialTheme.colorScheme.error)
