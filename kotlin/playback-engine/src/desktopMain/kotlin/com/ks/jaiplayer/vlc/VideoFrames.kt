@@ -41,8 +41,20 @@ internal class VideoFrames {
         }
     }
 
-    /** Where the planes of a frame lie in its buffer, and the colours they hold. */
-    class Layout(val width: Int, val height: Int, val chroma: Chroma = Chroma.I420, val colour: VideoColour = VideoColour.Unknown) {
+    /**
+     * Where the planes of a frame lie in its buffer, and the colours they hold. [width] and
+     * [height] are the decoder's buffer; the picture is its top-left [visibleWidth] ×
+     * [visibleHeight] (1080 of 1088 lines, for example). The rest is never written, and zeros in
+     * YUV are green, so only the picture is drawn.
+     */
+    class Layout(
+        val width: Int,
+        val height: Int,
+        val chroma: Chroma = Chroma.I420,
+        val colour: VideoColour = VideoColour.Unknown,
+        val visibleWidth: Int = width,
+        val visibleHeight: Int = height,
+    ) {
         val chromaWidth = (width + 1) / 2
         val chromaHeight = (height + 1) / 2
         val planes = chroma.planes
@@ -61,8 +73,8 @@ internal class VideoFrames {
 
     /** One decoded frame: its memory (kept referenced while shown) and its plane layout. */
     class Frame(val memory: Memory, val layout: Layout) {
-        val width get() = layout.width
-        val height get() = layout.height
+        val width get() = layout.visibleWidth
+        val height get() = layout.visibleHeight
     }
 
     private val lock = Any()
@@ -85,7 +97,13 @@ internal class VideoFrames {
     // JNA callbacks must stay strongly referenced while libVLC can call them.
     val format = LibVlc.FormatCallback { _, chroma, w, h, pitches, lines ->
         val proposed = chroma.getByteArray(0, 4).decodeToString()
-        val l = Layout(w.getInt(0), h.getInt(0), Chroma.forProposed(proposed), colour)
+        val codedWidth = w.getInt(0)
+        val codedHeight = h.getInt(0)
+        val l = Layout(
+            codedWidth, codedHeight, Chroma.forProposed(proposed), colour,
+            visibleWidth = visibleSize(codedWidth, offset = w.getInt(2 * INT), visible = w.getInt(4 * INT)),
+            visibleHeight = visibleSize(codedHeight, offset = h.getInt(2 * INT), visible = h.getInt(4 * INT)),
+        )
         chroma.write(0, l.chroma.fourcc.encodeToByteArray(), 0, 4)
         pitches.setInt(0, l.lumaPitch)
         pitches.setInt(4, l.chromaPitch)
@@ -95,15 +113,15 @@ internal class VideoFrames {
             pitches.setInt(8, l.chromaPitch)
             lines.setInt(8, l.chromaLines)
         }
-        FrameStats.note("chroma $proposed -> ${l.chroma.fourcc} ${l.width}x${l.height} colour ${l.colour}")
+        FrameStats.note("chroma $proposed -> ${l.chroma.fourcc} ${l.width}x${l.height} visible ${l.visibleWidth}x${l.visibleHeight} colour ${l.colour}")
         synchronized(lock) {
             layout = l
             buffers = Array(BUFFERS) { Memory(l.bytes) }
             writing = -1
             latest = -1
             shownIndex = -1 // The old shown frame keeps its own memory alive until replaced.
-            width = l.width
-            height = l.height
+            width = l.visibleWidth
+            height = l.visibleHeight
         }
         1 // One picture at a time: libVLC locks, fills and displays it before the next lock.
     }
@@ -175,7 +193,21 @@ internal class VideoFrames {
         version.longValue++
     }
 
-    private companion object {
-        const val BUFFERS = 3
+    companion object {
+        private const val BUFFERS = 3
+        private const val INT = 4L
+
+        /** More than this between buffer and picture is not decoder padding. */
+        private const val MAX_PADDING = 128
+
+        /**
+         * The picture's size along one side of a [coded] buffer. libVLC 3's format callback points
+         * `width` and `height` into its `video_format_t` (width, height, x offset, y offset,
+         * visible width, visible height), so the offset and the visible size sit two and four
+         * integers further on; the bundled libVLC is pinned (3.0.24). Anything that does not look
+         * like padding at the end of the buffer leaves the whole buffer.
+         */
+        internal fun visibleSize(coded: Int, offset: Int, visible: Int): Int =
+            if (offset == 0 && visible > 0 && visible <= coded && coded - visible < MAX_PADDING) visible else coded
     }
 }

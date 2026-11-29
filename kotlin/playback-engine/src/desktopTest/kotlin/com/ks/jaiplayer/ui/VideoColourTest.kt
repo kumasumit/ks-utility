@@ -98,6 +98,59 @@ class VideoColourTest {
         assertEquals(0, steps.first())
     }
 
+    @Test
+    fun theDecodersPaddingIsNeverDrawn() {
+        // A 32×32 buffer holding a 32×24 grey picture; the rows below stay zero, which is green in YUV.
+        for (chroma in Chroma.entries) {
+            val l = VideoFrames.Layout(32, 32, chroma, visibleHeight = 24)
+            val mem = Memory(l.bytes).apply { clear() }
+            val wide = chroma == Chroma.P010
+            fun sample(offset: Long, value8: Int) {
+                if (wide) mem.setShort(offset, ((value8 * 4) shl 6).toShort()) else mem.setByte(offset, value8.toByte())
+            }
+            val bps = chroma.bytesPerSample
+            for (row in 0 until 24) for (x in 0 until 32) sample(row.toLong() * l.lumaPitch + x * bps, 126)
+            for (row in 0 until 12) for (x in 0 until 16) {
+                if (wide) {
+                    sample(l.uOffset + row.toLong() * l.chromaPitch + x * 4, 128)
+                    sample(l.uOffset + row.toLong() * l.chromaPitch + x * 4 + 2, 128)
+                } else {
+                    sample(l.uOffset + row.toLong() * l.chromaPitch + x, 128)
+                    sample(l.vOffset + row.toLong() * l.chromaPitch + x, 128)
+                }
+            }
+            val frame = VideoFrames.Frame(mem, l)
+            assertEquals(24, frame.height)
+            for (scale in listOf(1f, 1.75f)) {
+                val out = 64
+                val surface = Surface.makeRasterN32Premul(out, out)
+                drawVideoFrame(surface.canvas, frame, 0f, 0f, scale, Paint())
+                val bitmap = Bitmap()
+                bitmap.allocN32Pixels(out, out)
+                surface.readPixels(bitmap, 0, 0)
+                val last = (24 * scale).toInt() - 1
+                for (y in listOf(0, last - 1, last)) {
+                    val p = bitmap.getColor(8, y)
+                    assertTrue(abs(Color.getG(p) - Color.getR(p)) <= 3 && Color.getG(p) in 120..136, "$chroma ×$scale row $y is not the grey picture")
+                }
+                // Below the picture nothing is drawn.
+                assertEquals(0, Color.getA(bitmap.getColor(8, last + 2)), "$chroma ×$scale drew below the picture")
+            }
+        }
+    }
+
+    @Test
+    fun theVisibleSizeComesFromLibVlcsFormat() {
+        assertEquals(1080, VideoFrames.visibleSize(1088, offset = 0, visible = 1080))
+        assertEquals(818, VideoFrames.visibleSize(832, offset = 0, visible = 818))
+        assertEquals(1920, VideoFrames.visibleSize(1920, offset = 0, visible = 1920))
+        // Not padding at the end of the buffer: keep the whole buffer.
+        assertEquals(1088, VideoFrames.visibleSize(1088, offset = 8, visible = 1080))
+        assertEquals(1088, VideoFrames.visibleSize(1088, offset = 0, visible = 0))
+        assertEquals(1088, VideoFrames.visibleSize(1088, offset = 0, visible = 4000))
+        assertEquals(1088, VideoFrames.visibleSize(1088, offset = 0, visible = 200))
+    }
+
     /** Draws one 10-bit colour ([y], [u], [v] are 0–1023) in [chroma]'s layout, tagged with [colour]. */
     private fun render10(chroma: Chroma, y: Int, u: Int, v: Int, colour: VideoColour): IntArray {
         val size = 16

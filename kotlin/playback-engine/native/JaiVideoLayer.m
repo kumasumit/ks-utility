@@ -157,6 +157,10 @@ void jvl_stats(void *h, long *out) {
 
 // ---- libVLC video callbacks (libvlc_video_set_format_callbacks and libvlc_video_set_callbacks) ----
 
+static int visibleSize(int coded, int offset, int visible) {
+    return offset == 0 && visible > 0 && visible <= coded && coded - visible < 128 ? visible : coded;
+}
+
 unsigned jvl_format(void **opaque, char *chroma, unsigned *width, unsigned *height, unsigned *pitches, unsigned *lines) {
     JVL *v = *opaque;
     // VideoToolbox's 10-bit frames and 10-bit software decoding stay 10-bit; everything else is 8-bit.
@@ -166,15 +170,23 @@ unsigned jvl_format(void **opaque, char *chroma, unsigned *width, unsigned *heig
     memcpy(proposed, chroma, 4);
     memcpy(chroma, tenBit ? "P010" : "NV12", 4);
     int w = (int)*width, hgt = (int)*height;
+    // The picture inside the decoder's buffer (1080 of 1088 lines): libVLC 3 points width and height
+    // into its video_format_t, so the offset and visible size sit two and four integers further on
+    // (VideoFrames.visibleSize is the same rule). The padding is never written and zeros are green.
+    int visibleW = visibleSize(w, (int)width[2], (int)width[4]);
+    int visibleH = visibleSize(hgt, (int)height[2], (int)height[4]);
     int alignedLines = (hgt + 15) / 16 * 16;
     OSType format = tenBit
         ? (v->fullRange ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
         : (v->fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
     NSDictionary *attrs = @{
         (id)kCVPixelBufferPixelFormatTypeKey: @(format),
-        (id)kCVPixelBufferWidthKey: @(w),
-        (id)kCVPixelBufferHeightKey: @(hgt),
-        (id)kCVPixelBufferExtendedPixelsBottomKey: @(alignedLines - hgt),
+        // The buffer is the picture; libVLC's padding rows and columns are extended pixels, which
+        // macOS never shows.
+        (id)kCVPixelBufferWidthKey: @(visibleW),
+        (id)kCVPixelBufferHeightKey: @(visibleH),
+        (id)kCVPixelBufferExtendedPixelsRightKey: @(w - visibleW),
+        (id)kCVPixelBufferExtendedPixelsBottomKey: @(alignedLines - visibleH),
         (id)kCVPixelBufferBytesPerRowAlignmentKey: @64,
         (id)kCVPixelBufferIOSurfacePropertiesKey: @{},
     };
@@ -189,9 +201,9 @@ unsigned jvl_format(void **opaque, char *chroma, unsigned *width, unsigned *heig
     lines[1] = (unsigned)alignedLines / 2;
     CVPixelBufferRelease(probe);
     if (v->desc) { CFRelease(v->desc); v->desc = NULL; }
-    v->width = w;
-    v->height = hgt;
-    if (getenv("JAIPLAYER_PERF")) fprintf(stderr, "jaiplayer-video chroma %s -> %s %dx%d (video layer)\n", proposed, tenBit ? "P010" : "NV12", w, hgt);
+    v->width = visibleW;
+    v->height = visibleH;
+    if (getenv("JAIPLAYER_PERF")) fprintf(stderr, "jaiplayer-video chroma %s -> %s %dx%d visible %dx%d (video layer)\n", proposed, tenBit ? "P010" : "NV12", w, hgt, visibleW, visibleH);
     return 1;
 }
 
