@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicLong
  * For measuring smoothness: with JAIPLAYER_PERF=1 the app prints, once a second, how many frames
  * libVLC delivered, how many the window drew, and the slowest draw. Off (and free) otherwise.
  */
-internal object FrameStats {
+object FrameStats {
     val enabled = System.getenv("JAIPLAYER_PERF") == "1"
     private val decoded = AtomicInteger()
     private val drawn = AtomicInteger()

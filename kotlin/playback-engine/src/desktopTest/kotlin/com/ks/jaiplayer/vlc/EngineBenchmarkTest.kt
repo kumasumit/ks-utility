@@ -58,7 +58,7 @@ class EngineBenchmarkTest {
     // ---- libVLC, exactly as the macOS app configures it ----------------------------------------
     private suspend fun vlc(file: File): String {
         val dir = System.getenv("JAIPLAYER_TEST_VLC")?.let(::File)
-            ?: File("../desktop/mac/build/vlc-resources/common/vlc").absoluteFile
+            ?: File("../../desktop/mac/build/vlc-resources/common/vlc").absoluteFile
         val engine = VlcPlayerEngine.create(
             listOf(VlcLocation(File(dir, "lib"), File(dir, "plugins"))),
             listOf("--codec=avcodec,all", "--avcodec-hw=none", VlcPlayerEngine.STATS_ARG),

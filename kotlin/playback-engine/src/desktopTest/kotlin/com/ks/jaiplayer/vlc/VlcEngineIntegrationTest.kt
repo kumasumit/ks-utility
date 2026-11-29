@@ -1,6 +1,5 @@
 package com.ks.jaiplayer.vlc
 
-import com.ks.jaiplayer.desktop.collectMedia
 import com.ks.jaiplayer.desktop.fileUri
 import com.ks.jaiplayer.desktop.mediaRefOf
 import com.ks.jaiplayer.player.PlaybackState
@@ -23,7 +22,7 @@ import kotlin.test.assertTrue
  */
 class VlcEngineIntegrationTest {
     private val vlcDir = System.getenv("JAIPLAYER_TEST_VLC")?.let(::File)
-        ?: File("../desktop/mac/build/vlc-resources/common/vlc").absoluteFile
+        ?: File("../../desktop/mac/build/vlc-resources/common/vlc").absoluteFile
     private val media = System.getenv("JAIPLAYER_TEST_MEDIA")?.let(::File)
 
     private fun engineOrNull(): VlcPlayerEngine? {
@@ -127,19 +126,5 @@ class VlcEngineIntegrationTest {
         assertEquals(PlayerError.EngineMissing, engine.state.value.error)
         engine.open(mediaRefOf(File("/nonexistent.mp4"))) // no crash, nothing happens
         engine.release()
-    }
-
-    @Test fun foldersExpandInEpisodeOrder() {
-        val dir = createTempDirTree()
-        val names = collectMedia(listOf(dir)).map { it.relativeTo(dir).invariantSeparatorsPath }
-        assertEquals(listOf("Season 1/E2.mkv", "Season 1/E10.mkv", "Season 2/E1.mp4"), names)
-        dir.deleteRecursively()
-    }
-
-    private fun createTempDirTree(): File {
-        val dir = kotlin.io.path.createTempDirectory("series").toFile()
-        listOf("Season 2/E1.mp4", "Season 1/E10.mkv", "Season 1/E2.mkv", "Season 1/notes.txt", ".hidden/E0.mkv", "Season 1/._E3.mkv")
-            .forEach { File(dir, it).apply { parentFile.mkdirs(); writeText("x") } }
-        return dir
     }
 }

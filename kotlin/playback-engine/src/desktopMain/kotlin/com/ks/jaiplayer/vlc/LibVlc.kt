@@ -18,6 +18,7 @@ internal interface LibVlc : Library {
     fun libvlc_errmsg(): String?
 
     fun libvlc_media_new_path(instance: Pointer, path: String): Pointer?
+    fun libvlc_media_new_location(instance: Pointer, mrl: String): Pointer?
     fun libvlc_media_release(media: Pointer)
     /** Fills a libvlc_media_stats_t (15 four-byte fields); returns 1 when the stats are valid. */
     fun libvlc_media_get_stats(media: Pointer, stats: Pointer): Int
@@ -27,6 +28,12 @@ internal interface LibVlc : Library {
     fun libvlc_media_parse(media: Pointer)
     fun libvlc_media_tracks_get(media: Pointer, tracks: com.sun.jna.ptr.PointerByReference): Int
     fun libvlc_media_tracks_release(tracks: Pointer, count: Int)
+
+    fun libvlc_media_player_event_manager(player: Pointer): Pointer?
+    fun libvlc_event_attach(manager: Pointer, type: Int, callback: EventCallback, data: Pointer?): Int
+
+    /** `void (*libvlc_callback_t)(const libvlc_event_t *event, void *data)`. */
+    fun interface EventCallback : com.sun.jna.Callback { fun invoke(event: Pointer, data: Pointer?) }
 
     fun libvlc_media_player_new(instance: Pointer): Pointer?
     fun libvlc_media_player_release(player: Pointer)
@@ -90,6 +97,9 @@ internal interface LibVlc : Library {
 
     companion object {
         // libvlc_state_t
+        /** libvlc_MediaPlayerBuffering. */
+        const val EVENT_BUFFERING = 259
+
         const val STATE_NOTHING = 0
         const val STATE_OPENING = 1
         const val STATE_BUFFERING = 2

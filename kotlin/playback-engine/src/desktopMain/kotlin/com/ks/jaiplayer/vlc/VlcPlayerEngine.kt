@@ -82,6 +82,12 @@ class VlcPlayerEngine private constructor(
     private var slaveAfterSwitch: String? = null
     private var spuAfterSwitch: Int? = null
 
+    /** How full libVLC's buffer is, in percent, from its buffering events. */
+    @Volatile private var bufferedPercent = 100f
+
+    // libvlc_event_t: int type, void *p_obj, then the event's data (here float new_cache) at byte 16.
+    private val onBuffering = LibVlc.EventCallback { event, _ -> bufferedPercent = event.getFloat(16) }
+
     /** The libVLC version in use, or null when it could not be loaded. */
     val vlcVersion: String? = vlc?.version
 
@@ -104,6 +110,7 @@ class VlcPlayerEngine private constructor(
                 lib.libvlc_video_set_format_callbacks(mp, frames.format, frames.cleanup)
                 lib.libvlc_video_set_callbacks(mp, frames.lockFrame, null, frames.display, null)
             }
+            lib.libvlc_media_player_event_manager(mp)?.let { lib.libvlc_event_attach(it, LibVlc.EVENT_BUFFERING, onBuffering, null) }
             TestSteps.start(this@VlcPlayerEngine)
             instance = inst
             player = mp
@@ -118,10 +125,10 @@ class VlcPlayerEngine private constructor(
         scope.launch { player?.let { l.block(it) } }
     }
 
-    override fun open(media: MediaRef) {
+    override fun open(media: MediaRef, startPositionMs: Long) {
         val l = lib ?: return
         _state.update {
-            it.copy(status = PlaybackStatus.Opening, media = media, positionMs = 0, durationMs = 0, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
+            it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
                 hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(),
                 audioTrackId = null, subtitleTrackId = null)
         }
@@ -133,13 +140,18 @@ class VlcPlayerEngine private constructor(
             l.libvlc_media_player_stop(mp)
             frames.clear()
             applyEffects(l, mp, audioOnly = false)
-            val path = runCatching { File(URI(media.uri)).path }.getOrNull()
+            // A stream goes to libVLC as its URL; a file as its path.
+            val path = if (media.isStream) media.uri else runCatching { File(URI(media.uri)).path }.getOrNull()
             currentPath = path
+            bufferedPercent = 100f
             // HDR is tone-mapped by the surface, which needs the colours the file states.
-            frames.colour = path?.let(VideoColour::read) ?: VideoColour.Unknown
+            // Streams are not read for colours: the surface guesses them from the picture's size.
+            frames.colour = path?.takeUnless { media.isStream }?.let(VideoColour::read) ?: VideoColour.Unknown
             frames.colour.let { c -> nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel) }
-            val hardware = hardwareOption != null && path != null && !hasSubtitles(l, inst, path)
-            if (path == null || !start(l, inst, mp, path, hardware, startMs = 0)) {
+            // A stream's subtitle tracks are not known in advance, so it decodes in software,
+            // which can always draw them.
+            val hardware = hardwareOption != null && path != null && !media.isStream && !hasSubtitles(l, inst, path)
+            if (path == null || !start(l, inst, mp, path, hardware, startMs = startPositionMs.coerceAtLeast(0))) {
                 _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.CannotOpen) }
             }
             FrameStats.mark("mediaStarted")
@@ -148,7 +160,8 @@ class VlcPlayerEngine private constructor(
 
     /** Starts [path] from [startMs], decoding in hardware or software; false if libVLC refuses it. */
     private fun start(l: LibVlc, inst: Pointer, mp: Pointer, path: String, hardware: Boolean, startMs: Long): Boolean {
-        val m = l.libvlc_media_new_path(inst, path) ?: return false
+        val stream = MediaRef(path, "").isStream
+        val m = (if (stream) l.libvlc_media_new_location(inst, path) else l.libvlc_media_new_path(inst, path)) ?: return false
         if (hardware) hardwareOption?.let { l.libvlc_media_add_option(m, it) }
         if (startMs > 0) l.libvlc_media_add_option(m, ":start-time=${startMs / 1000.0}")
         l.libvlc_media_player_set_media(mp, m)
@@ -342,7 +355,9 @@ class VlcPlayerEngine private constructor(
                     LibVlc.STATE_BUFFERING -> if (everPlayed) current.status else PlaybackStatus.Opening
                     LibVlc.STATE_PLAYING -> PlaybackStatus.Playing
                     LibVlc.STATE_PAUSED -> PlaybackStatus.Paused
-                    LibVlc.STATE_ENDED -> PlaybackStatus.Ended
+                    // A stream that ends without ever playing could not be opened (a missing page, say):
+                    // libVLC 3 reports it as ended.
+                    LibVlc.STATE_ENDED -> if (current.media.isStream && !everPlayed) PlaybackStatus.Error else PlaybackStatus.Ended
                     LibVlc.STATE_ERROR -> PlaybackStatus.Error
                     else -> current.status
                 }
@@ -376,6 +391,7 @@ class VlcPlayerEngine private constructor(
                 _state.update {
                     var next = it.copy(
                         status = status,
+                        buffering = status == PlaybackStatus.Opening || (status == PlaybackStatus.Playing && bufferedPercent < 100f),
                         positionMs = time,
                         durationMs = length,
                         hasVideo = frames.width > 0 || (nativeOutput?.videoWidth ?: 0) > 0,

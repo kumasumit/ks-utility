@@ -48,7 +48,7 @@ No new library, service or permission on any platform: Media3's audio processor 
 
 ## Tests
 
-Automated (`./gradlew :shared:desktopTest`):
+Automated (`./gradlew :shared:desktopTest :shared:playback:desktopTest`):
 - `AudioEffectsTest`: presets resolve; Original and off give no processing; settings round trip; the DSP is bit-exact with no chain; a full-scale 60 Hz tone with maximum bass stays at or below -1 dBFS; Night mode narrows a 30× gap between quiet and loud by more than four times; centre gain touches only the centre channel.
 - `VlcEqualizerIntegrationTest` (bundled libVLC, sound captured with libVLC's memory output, nothing heard): libVLC's bands are `BAND_HZ`; a flat equalizer keeps the level; a +9 dB band with its headroom keeps the level; a change applies while playing; Original gives the original level back.
 
