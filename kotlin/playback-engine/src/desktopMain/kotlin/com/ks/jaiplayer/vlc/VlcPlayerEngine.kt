@@ -128,6 +128,7 @@ class VlcPlayerEngine private constructor(
         scope.launch {
             val inst = instance ?: return@launch
             val mp = player ?: return@launch
+            FrameStats.mark("mediaOpen")
             everPlayed = false
             l.libvlc_media_player_stop(mp)
             frames.clear()
@@ -141,6 +142,7 @@ class VlcPlayerEngine private constructor(
             if (path == null || !start(l, inst, mp, path, hardware, startMs = 0)) {
                 _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.CannotOpen) }
             }
+            FrameStats.mark("mediaStarted")
         }
     }
 
