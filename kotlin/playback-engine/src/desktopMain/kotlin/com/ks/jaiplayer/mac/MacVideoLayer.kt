@@ -13,7 +13,7 @@ import java.io.File
  * under the Compose window, so macOS converts the colours, shows HDR and tone-maps it, and the
  * app neither converts nor uploads frames. Its C functions are libVLC's video callbacks.
  */
-internal class MacVideoLayer private constructor(private val helper: NativeLibrary) : NativeVideoOutput {
+class MacVideoLayer private constructor(private val helper: NativeLibrary) : NativeVideoOutput {
     private val handle: Pointer = fn("jvl_create").invokePointer(emptyArray())
 
     private fun fn(name: String): Function = helper.getFunction(name)

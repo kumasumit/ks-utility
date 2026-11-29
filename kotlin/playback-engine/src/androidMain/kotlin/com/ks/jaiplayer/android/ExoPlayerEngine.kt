@@ -33,7 +33,7 @@ import com.ks.jaiplayer.ffmpeg.FfmpegLibrary
 import com.ks.jaiplayer.player.AudioFallback
 import com.ks.jaiplayer.player.AudioNotice
 import com.ks.jaiplayer.player.MediaRef
-import com.ks.jaiplayer.player.PlayerController.Companion.SEEK_STEP_MS
+import com.ks.jaiplayer.player.SEEK_STEP_MS
 import com.ks.jaiplayer.player.clampSpeed
 import com.ks.jaiplayer.player.PlaybackState
 import com.ks.jaiplayer.player.PlaybackStatus
@@ -71,7 +71,8 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
     private val brokenDecoders = BrokenDecoders(context.applicationContext)
 
-    internal val player: ExoPlayer = ExoPlayer.Builder(
+    /** The Media3 player underneath, for a host's media session (and the video surface). */
+    val player: ExoPlayer = ExoPlayer.Builder(
         context.applicationContext,
         object : DefaultRenderersFactory(context.applicationContext) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
@@ -251,6 +252,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         _state.update {
             it.copy(
                 status = status,
+                buffering = player.playbackState == Player.STATE_BUFFERING,
                 positionMs = player.currentPosition.coerceAtLeast(0),
                 durationMs = player.duration.takeIf { d -> d != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
                 speed = player.playbackParameters.speed,
@@ -279,7 +281,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     /** The video's size in pixels, (0, 0) before it is known; for picture-in-picture. */
     fun videoSize(): Pair<Int, Int> = player.videoSize.let { it.width to it.height }
 
-    override fun open(media: MediaRef) {
+    override fun open(media: MediaRef, startPositionMs: Long) {
         everPlayed = false
         subtitles = emptyList()
         // The last file's failed audio must not silence this one.
@@ -290,11 +292,12 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .build()
         _state.update {
-            PlaybackState(status = PlaybackStatus.Opening, media = media, volume = it.volume, muted = it.muted, speed = it.speed)
+            PlaybackState(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), buffering = true, volume = it.volume, muted = it.muted, speed = it.speed)
         }
         // The title shows in the media session: picture-in-picture, Bluetooth, the TV's now-playing card.
         val metadata = MediaMetadata.Builder().setTitle(media.title).setDisplayTitle(media.title).build()
-        player.setMediaItem(MediaItem.Builder().setUri(Uri.parse(media.uri)).setMediaMetadata(metadata).build())
+        val item = MediaItem.Builder().setUri(Uri.parse(media.uri)).setMediaMetadata(metadata).build()
+        player.setMediaItem(item, startPositionMs.coerceAtLeast(0))
         player.prepare()
         player.play()
     }

@@ -10,7 +10,7 @@ tags: [desktop, macos, libvlc, libmpv, performance, benchmark]
 Asked by the owner on 2026-11-25: which engine is faster and more stable, libVLC (what the desktop builds use) or libmpv (what IINA uses)?
 
 ## How it was measured
-- `shared/src/desktopTest/.../vlc/EngineBenchmarkTest.kt`, run only when `JAIPLAYER_BENCH` is set (see the file). It plays each file for 3 s, then measures 15 s: CPU time of the process, pictures handed to the app per second, pictures dropped, and time from open to the first picture.
+- `shared/playback/src/desktopTest/.../vlc/EngineBenchmarkTest.kt`, run only when `JAIPLAYER_BENCH` is set (see the file). It plays each file for 3 s, then measures 15 s: CPU time of the process, pictures handed to the app per second, pictures dropped, and time from open to the first picture.
 - Both engines hand decoded pictures to the app in memory, the way the app draws them today. libVLC: the bundled 3.0.24 with the macOS app's options (software decoding, YUV planes). libmpv: 0.41 through its software render API (`vo=libmpv`, BGRA output), once with software decoding and once with VideoToolbox (`hwdec=videotoolbox-copy`). The libmpv used was IINA's own build, loaded from IINA.app for this local test only; nothing of it is in the repo or the app.
 - Apple-silicon Mac, two rounds alternating engines, while other sessions ran an emulator and builds (load 6–13), so the numbers are indicative.
 

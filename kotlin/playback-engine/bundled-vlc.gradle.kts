@@ -1,7 +1,7 @@
 // Bundled libVLC (specs/plan-bundled-vlc-and-plugins.md), applied by desktop/mac and desktop/windows.
 // Downloads the pinned VLC build for the OS and chip this runs on, checks its SHA-256, and keeps
 // libVLC with its LGPL plugins in build/vlc-resources (the app's resources, set in each module).
-// The work is done by the build tool in shared/src/desktopMain (vlc/VlcBundle.kt).
+// The work is done by the build tool in shared/playback (desktopMain, vlc/VlcBundle.kt).
 
 val vlcVersion = "3.0.24"
 val vlcBase = "https://download.videolan.org/pub/videolan/vlc/$vlcVersion"

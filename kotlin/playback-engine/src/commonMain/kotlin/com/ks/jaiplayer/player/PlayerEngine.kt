@@ -14,8 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 interface PlayerEngine {
     val state: StateFlow<PlaybackState>
 
-    /** Opens [media] and starts playing it, replacing whatever was playing. */
-    fun open(media: MediaRef)
+    /** Opens [media] and starts playing it at [startPositionMs], replacing whatever was playing. */
+    fun open(media: MediaRef, startPositionMs: Long = 0)
 
     fun play()
     fun pause()
@@ -55,7 +55,10 @@ interface PlayerEngine {
     fun release()
 }
 
-/** A file to play. [uri] is a `file:` URI on desktop and a `file:` or `content:` URI on Android. */
+/**
+ * Something to play: a file or a stream. [uri] is a `file:` URI (also `content:` on Android) or an
+ * `http:`/`https:` URL.
+ */
 data class MediaRef(val uri: String, val title: String) {
     /** An http(s) stream link (handed over by ks-streamflix, for example), not a file on the device. */
     val isStream: Boolean get() = uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)

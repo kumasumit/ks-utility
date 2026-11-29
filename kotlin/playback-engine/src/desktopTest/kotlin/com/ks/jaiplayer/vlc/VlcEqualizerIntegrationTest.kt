@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
  */
 class VlcEqualizerIntegrationTest {
     private val vlcDir = System.getenv("JAIPLAYER_TEST_VLC")?.let(::File)
-        ?: File("../desktop/mac/build/vlc-resources/common/vlc").absoluteFile
+        ?: File("../../desktop/mac/build/vlc-resources/common/vlc").absoluteFile
 
     @Suppress("FunctionName")
     private interface Capture : Library {
