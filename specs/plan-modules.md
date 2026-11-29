@@ -15,10 +15,11 @@ Goal: each helper is its own module (or export); an app declares only what it us
 
 | Helper | Kotlin | Rust | TypeScript | Used by |
 |---|---|---|---|---|
-| Updater | inside `com.ks:utility` (`kotlin/`) | `ks_utility::app_update` | `appUpdate.ts` | every app (suite rule) |
-| Languages | inside `com.ks:utility` | `ks_utility::lang` | `lang` | every app (suite rule) |
+| Updater | `com.ks.utility.appupdate`, inside `com.ks:utility` (`kotlin/`) | `app_update` | `appUpdate.ts` | every app (suite rule) |
+| Languages | `com.ks.utility.lang`, inside `com.ks:utility`; uses the updater's `internal` JSON reader (`com.ks.utility.appupdate.Json`) | — (`message` sends codes the interface translates) | `lang` | every app (suite rule) |
 | Formatting | — | — | `format.ts` | some |
-| Playback engine | its own build, `kotlin/playback-engine` | — | — | JaiPlayer, Streamflix |
+| Download and file helpers | — | `atomic`, `backoff`, `content_disposition`, `content_range`, `file_name`, `http_date`, `media_type`, `message`, `ranges`, `sha256`, `token_bucket` | — | the Tauri apps (Download Manager, Forge) |
+| Playback engine | `com.ks:playback-engine`, its own build, `kotlin/playback-engine` | — | — | JaiPlayer, Streamflix |
 
 [Dependencies](dependencies.md): every helper uses only the standard library, except the playback engine.
 
@@ -31,24 +32,26 @@ Goal: each helper is its own module (or export); an app declares only what it us
 
 | # | Decision |
 |---|---|
-| M1 | **Kotlin, standard-library helpers:** `kotlin/` becomes a multi-module build with one module per helper: `app-update` (`com.ks.utility:app-update`) and `lang` (`com.ks.utility:lang`). Future helpers get their own module. |
-| M2 | **Wrapper kept:** `com.ks:utility` stays, as an empty module that exposes `app-update` and `lang` (`api(...)`). Every app keeps building unchanged: same `includeBuild("ks-utility/kotlin")`, same dependency line. |
-| M3 | **Heavy helpers are separate builds,** like `kotlin/playback-engine`: their own `settings.gradle.kts`, included by an app only when it uses them (`includeBuild("ks-utility/kotlin/playback-engine")`). An app that doesn't include it never configures Android, Compose or native build plugins, so its build stays fast and its plugin versions are not constrained. |
-| M4 | **TypeScript:** subpath exports per helper (`ks-utility/app-update`, `ks-utility/lang`, `ks-utility/format`), `"sideEffects": false`, and the root `.` export kept. |
-| M5 | **Rust: no change.** Modules (`ks_utility::app_update`, `ks_utility::lang`) already split it, the crate has no dependencies, and unused code is not compiled in. Cargo features are added only if a helper ever needs a dependency (which [Dependencies](dependencies.md) currently forbids). |
-| M6 | **No module depends on an app,** and a helper module depends on another only when it must (for example, `app-update` using `lang` for its messages), declared in its build file. |
+| M1 | **Kotlin, standard-library helpers:** `kotlin/` becomes a multi-module build with one module per helper, all in group `com.ks` with a `utility-` prefix so they can't clash with an app's own module names: `utility-app-update` (`com.ks:utility-app-update`) and `utility-lang` (`com.ks:utility-lang`). Future helpers get their own module the same way. |
+| M2 | **Shared internals module:** the JSON reader that `lang` uses from the updater moves to `utility-json` (`com.ks:utility-json`, package `com.ks.utility.json`). Both helpers depend on it. Its API is marked with an opt-in annotation (`@KsUtilityInternal`), so apps don't use it by accident. Neither helper depends on the other. |
+| M3 | **Wrapper kept:** `com.ks:utility` stays, as an empty module that exposes `utility-app-update` and `utility-lang` (`api(...)`). Every app keeps building unchanged: same `includeBuild("ks-utility/kotlin")`, same dependency line. |
+| M4 | **Heavy helpers are separate builds,** like `kotlin/playback-engine`: their own `settings.gradle.kts`, included by an app only when it uses them (`includeBuild("ks-utility/kotlin/playback-engine")`). An app that doesn't include it never configures Android, Compose or native build plugins, so its build stays fast and its plugin versions are not constrained. The engine keeps its coordinates, `com.ks:playback-engine`: no rename. |
+| M5 | **TypeScript:** subpath exports per helper (`ks-utility/app-update`, `ks-utility/lang`, `ks-utility/format`), `"sideEffects": false`, and the root `.` export kept. |
+| M6 | **Rust: no change.** Its 12 modules already split it, the crate has no dependencies, and code an app doesn't call isn't compiled in. Cargo features are added only if a helper ever needs a dependency (which [Dependencies](dependencies.md) currently forbids). |
+| M7 | **No module depends on an app,** and a helper module depends on another only through declared build dependencies (today only `utility-json`). |
 
 ## Layout after the change
 
 ```text
 ks-utility/
   kotlin/
-    settings.gradle.kts      includes :app-update, :lang, :utility
-    app-update/              com.ks.utility:app-update
-    lang/                    com.ks.utility:lang
-    utility/                 com.ks:utility (wrapper: api app-update, lang)
-    playback-engine/         separate build: com.ks.utility:playback-engine (+ internal ffmpeg, sample-host)
-  rust/                      unchanged
+    settings.gradle.kts      includes :utility-json, :utility-app-update, :utility-lang, :utility
+    utility-json/            com.ks:utility-json (internal, opt-in)
+    utility-app-update/      com.ks:utility-app-update
+    utility-lang/            com.ks:utility-lang
+    utility/                 com.ks:utility (wrapper: api utility-app-update, utility-lang)
+    playback-engine/         separate build: com.ks:playback-engine (+ internal ffmpeg, sample-host)
+  rust/                      unchanged (12 modules)
   typescript/src/            one folder or file per helper, exported by subpath
   lang/                      the shared en/hi catalogue, unchanged
   package.json               subpath exports added
@@ -68,7 +71,7 @@ One ks-utility tag for all modules, as today. This change is a **MINOR** (new mo
 
 ## Migration
 
-1. Inside ks-utility on `dev`: move `appupdate` and `lang` sources into their modules with `git mv` (history kept), add the wrapper, the subpath exports, the API checks and the path filters. Package names stay `com.ks.utility.appupdate` and `com.ks.utility.lang`, so app code changes nothing.
+1. Inside ks-utility on `dev`: move `appupdate` and `lang` sources into their modules with `git mv` (history kept). Move the JSON reader to `utility-json` and make it public behind `@KsUtilityInternal`, in a commit of its own. Then add the wrapper, the subpath exports, the API checks and the path filters. Package names stay `com.ks.utility.appupdate` and `com.ks.utility.lang`, so app code changes nothing.
 2. Try it: one app in the active group pins the `dev` commit in a DEV build, unchanged, to prove the wrapper works.
 3. After the owner approves ks-utility's release pull request: tag, and the bump moves every app as usual.
 4. Apps switch from the wrapper to named modules only when they are next worked on; nothing forces it. The wrapper is removed only by a later decision, once no app uses it.
@@ -90,4 +93,9 @@ After the playback-engine switch and Streamflix phase 1's release, in a later ks
 
 ## For the owner to approve
 
-The decisions M1 to M6, the rules, and the timing.
+The decisions M1 to M7, the rules, and the timing.
+
+## Version history
+
+- 2026-11-29, Claude Opus 5.5 · medium: first draft.
+- 2026-11-29, Claude Opus 5.5 · medium: corrected from ks-utility's check: Rust's real modules, the `lang` → updater JSON dependency (now `utility-json`), `com.ks` coordinates with a `utility-` prefix, and the engine keeping `com.ks:playback-engine`.
