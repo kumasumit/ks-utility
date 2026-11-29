@@ -30,6 +30,13 @@ export const TRACKING_SDKS = [
   "rollbar", "honeybadger", "@sentry/", "react-ga", "ga4", "plausible", "matomo", "logrocket", "fullstory", "hotjar",
 ];
 
+/** How a workflow or script builds for, or asks for, an Intel Mac. */
+export const INTEL_MAC = [
+  [/macos-\d+-intel|macos-1[345]-large|macos-13\b/, "is an Intel macOS runner"],
+  [/x86_64-apple-darwin|universal-apple-darwin/, "is an Intel or universal macOS target"],
+  [/macos-(x64|x86_64|intel|universal)\b[^\s"']*/, "is an Intel or universal macOS file"],
+];
+
 /** SHA-256 of Tauri's own template icons (tauri-cli's app template and create-tauri-app). */
 export const TAURI_DEFAULT_ICONS = new Set([
   "aaa96d0c53b756b77c7f46aeb72290f42256c786c69be68f6bcdeb9c7492a48e", "d151f11e325f7502de0c739a2e51697aa569fd4701ae6e11fae1a3b4c7d5f157",
@@ -117,6 +124,19 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     try { c = JSON.parse(read(f)); } catch { continue; }
     if (typeof c.identifier === "string" && idProblem(c.identifier)) problems.push(`${rel(f)}: identifier "${c.identifier}" ${idProblem(c.identifier)}`);
     if (typeof c.productName === "string" && /\b(DEV|debug)\b/i.test(c.productName)) problems.push(`${rel(f)}: productName "${c.productName}" is a DEV name; it belongs in the DEV config`);
+  }
+
+  // macOS builds are Apple silicon only: no workflow or package script builds or asks for an
+  // Intel or universal macOS file. Source code may still name x64 (an updater on an Intel Mac).
+  for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)) || basename(f) === "package.json")) {
+    const t = read(f).replace(/^\s*#.*$/gm, "");
+    for (const m of t.matchAll(/^\s*mac-intel\s*:\s*(.*?)\s*(?:#.*)?$/gm)) {
+      if (!/^["']?false["']?$/.test(m[1])) problems.push(`${rel(f)}: mac-intel: ${m[1]}; macOS builds are Apple silicon (arm64) only, remove it`);
+    }
+    for (const [re, what] of INTEL_MAC) {
+      const m = re.exec(t);
+      if (m) problems.push(`${rel(f)}: "${m[0]}" ${what}; macOS builds are Apple silicon (arm64) only`);
+    }
   }
 
   // 3. No analytics, crash-reporting or ad SDK.

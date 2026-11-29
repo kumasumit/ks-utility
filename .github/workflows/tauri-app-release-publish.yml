@@ -109,6 +109,10 @@ jobs:
         run: |
           # A release's file names carry the tag's version and nothing of a DEV build.
           # release-names script: begin
+          # KS-Suite macOS builds are Apple silicon only, DEV builds too.
+          for f in $KS_FILES; do
+            case "$f" in *x64*.dmg|*x86_64*.dmg|*intel*.dmg|*universal*.dmg|*macos-universal*) echo "::error::$f: macOS builds are Apple silicon (arm64) only; remove the Intel or universal macOS build."; exit 1 ;; esac
+          done
           if [ "$KS_REHEARSAL" != true ]; then
             for f in $KS_FILES; do
               case "$f" in *-dev*) echo "::error::$f: a DEV file name in a release"; exit 1 ;; esac
@@ -277,8 +281,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x64]
-    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
+        arch: [arm64]
+    runs-on: macos-15
     timeout-minutes: 20
     permissions:
       contents: read
@@ -311,8 +315,7 @@ jobs:
       - name: Any file for this Mac
         id: has
         run: |
-          pattern='*arm64*.dmg'; [ "$KS_ONLY" = macos-arm64 ] || pattern='*x64*.dmg'
-          if compgen -G "release/files/$pattern" > /dev/null; then echo "yes=true" >> "$GITHUB_OUTPUT"; fi
+          if compgen -G "release/files/*arm64*.dmg" > /dev/null; then echo "yes=true" >> "$GITHUB_OUTPUT"; fi
       - name: The previous release's files
         if: ${{ !cancelled() && steps.has.outputs.yes == 'true' }}
         env:

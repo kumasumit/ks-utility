@@ -383,6 +383,7 @@ export async function command(name, o) {
       problems.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8")));
     }
     if (all().length === 0) problems.push("no installable file in the release");
+    for (const { f, target } of all()) if (target.platform === "macos-x64" || /\.dmg$/i.test(f) && /universal/i.test(f)) problems.push(`${f}: macOS builds are Apple silicon (arm64) only`);
   } else if (name === "updater") {
     const updater = await updaterModule();
     const release = existsSync(meta("release.json")) ? json(meta("release.json")) : pretendRelease(o.dir, o.repo, o.tag);

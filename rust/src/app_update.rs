@@ -267,8 +267,13 @@ pub fn parse_releases(json: &str, repo: &Repo, platform: Platform) -> Option<Tag
         }
         let Some(tag) = v.get("tag_name").and_then(Json::as_str).map(str::trim) else { continue };
         let Some(version) = tag_version(tag, platform) else { continue };
+        let assets = assets_of(v, repo);
+        // macOS releases are Apple silicon only: one without a file for an Intel Mac does not exist for it.
+        if platform == Platform::MacosX64 && pick_asset(&assets, platform, repo).is_none() {
+            continue;
+        }
         if best.as_ref().is_none_or(|b| is_newer(&version, &b.release.version)) {
-            best = Some(TaggedRelease { release: Release { version, assets: assets_of(v, repo) }, tag: tag.to_owned() });
+            best = Some(TaggedRelease { release: Release { version, assets }, tag: tag.to_owned() });
         }
     }
     best
@@ -276,7 +281,10 @@ pub fn parse_releases(json: &str, repo: &Repo, platform: Platform) -> Option<Tag
 
 /// Reads a [`Repo::releases_api_url`] response and decides. `None` when it cannot be read or has no release for `platform`.
 pub fn evaluate_releases(json: &str, repo: &Repo, current: &str, platform: Platform) -> Option<Outcome> {
-    let release = parse_releases(json, repo, platform)?.release;
+    let Some(release) = parse_releases(json, repo, platform).map(|t| t.release) else {
+        let listed = Json::parse(json).is_some_and(|v| v.as_array().is_some());
+        return (platform == Platform::MacosX64 && listed).then(|| up_to_date(current));
+    };
     Some(decide(&release, current, pick_asset(&release.assets, platform, repo)))
 }
 
@@ -378,13 +386,22 @@ pub enum Outcome {
 /// Reads the response and decides. `None` when the response cannot be read.
 pub fn evaluate(json: &str, repo: &Repo, current: &str, platform: Platform) -> Option<Outcome> {
     let release = parse_release(json, repo)?;
-    Some(decide(&release, current, pick_asset(&release.assets, platform, repo)))
+    let asset = pick_asset(&release.assets, platform, repo);
+    // An Intel Mac sees no newer version in a release without a file for it (macOS is Apple silicon only).
+    if platform == Platform::MacosX64 && asset.is_none() {
+        return Some(up_to_date(current));
+    }
+    Some(decide(&release, current, asset))
+}
+
+fn up_to_date(current: &str) -> Outcome {
+    Outcome::UpToDate { version: current.trim_start_matches('v').to_owned() }
 }
 
 /// The same as [`evaluate`] with the app's own choice of file.
 pub fn decide(release: &Release, current: &str, asset: Option<&Asset>) -> Outcome {
     if !is_newer(&release.version, current) {
-        return Outcome::UpToDate { version: current.trim_start_matches('v').to_owned() };
+        return up_to_date(current);
     }
     match asset {
         Some(a) => Outcome::Available { version: release.version.clone(), asset: a.clone() },
@@ -438,6 +455,13 @@ mod tests {
         assert_eq!(name(&both, Platform::GoogleTv).as_deref(), Some("ks-app-v1.2.0-google-tv.apk"));
         assert_eq!(name(&one, Platform::GoogleTv).as_deref(), Some("ks-app-v1.2.0.apk"), "no TV build: the plain APK");
         assert_eq!(name(&one, Platform::Chrome), None, "an extension has no installer");
+        let arm = release("v1.3.0", &[asset("ks-app-v1.3.0-macos-arm64.dmg", 9, &sha)]);
+        let up_to = Some(Outcome::UpToDate { version: "1.2.0".to_owned() });
+        assert_eq!(evaluate(&arm, &r, "1.2.0", Platform::MacosX64), up_to, "an Intel Mac sees no newer version");
+        assert_eq!(evaluate_releases(&format!("[{arm}]"), &r, "v1.2.0", Platform::MacosX64), up_to);
+        assert!(parse_releases(&format!("[{arm}]"), &r, Platform::MacosX64).is_none());
+        assert!(matches!(evaluate_releases(&format!("[{arm}]"), &r, "1.2.0", Platform::MacosArm64), Some(Outcome::Available { .. })));
+        assert_eq!(evaluate_releases("nonsense", &r, "1.2.0", Platform::MacosX64), None);
         let big_tv = parse_release(&release("v1.2.0", &[asset("ks-app-v1.2.0.apk", 5, &sha), asset("ks-app-v1.2.0-google-tv.apk", 9, &sha)]), &r).unwrap();
         assert_eq!(name(&big_tv, Platform::Android).as_deref(), Some("ks-app-v1.2.0.apk"), "a phone never takes the TV build, however large");
         assert!(is_tv_build("ks-app_tv.apk") && is_tv_build("ks-app-androidtv.apk") && !is_tv_build("ks-tvlauncher.apk"));

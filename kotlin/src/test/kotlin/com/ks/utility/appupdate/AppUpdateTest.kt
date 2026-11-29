@@ -20,6 +20,19 @@ class AppUpdateTest {
         """{"tag_name":"$tag","body":"notes \"quoted\" \u00e9","draft":false,"assets":[${assets.joinToString(",")}]}"""
 
     @Test
+    fun `an Intel Mac is never offered an Apple silicon file`() {
+        val repo = GitHubRepo.parse("someone/ks-app")!!
+        val name = "ks-app-v1.3.0-macos-arm64.dmg"
+        val arm = """{"tag_name":"v1.3.0","assets":[{"name":"$name","size":9,"digest":"sha256:${"a".repeat(64)}","browser_download_url":"https://github.com/someone/ks-app/releases/download/v1.3.0/$name"}]}"""
+        val upTo = UpdateOutcome.UpToDate("1.2.0")
+        assertEquals(upTo, AppUpdate.evaluate(arm, repo, "1.2.0", UpdatePlatform.MACOS_X64))
+        assertEquals(upTo, AppUpdate.evaluateReleases("[$arm]", repo, "v1.2.0", UpdatePlatform.MACOS_X64))
+        assertTrue(AppUpdate.parseReleases("[$arm]", repo, UpdatePlatform.MACOS_X64) == null)
+        assertTrue(AppUpdate.evaluateReleases("[$arm]", repo, "1.2.0", UpdatePlatform.MACOS_ARM64) is UpdateOutcome.Available)
+        assertTrue(AppUpdate.evaluateReleases("nonsense", repo, "1.2.0", UpdatePlatform.MACOS_X64) == null)
+    }
+
+    @Test
     fun versions() {
         assertEquals(listOf(1L, 2L, 3L), AppUpdate.parseVersion("v1.2.3"))
         for (bad in listOf("1.2.3.4.5", "1..2", "../evil", "1.2.3-beta", "")) assertNull(AppUpdate.parseVersion(bad), bad)

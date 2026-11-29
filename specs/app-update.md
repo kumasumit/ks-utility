@@ -42,10 +42,12 @@ Assets are matched by file name, case-insensitive, following the same rules as t
 | Platform | Made for it (preferred) | Universal (fallback) |
 |---|---|---|
 | macOS Apple silicon | `.dmg` containing `aarch64`, `arm64` or `apple-silicon` | `.dmg` with no architecture in its name |
-| macOS Intel | `.dmg` containing `x64`, `x86_64`, `amd64` or `intel` | the same |
+| macOS Intel (no new builds) | `.dmg` containing `x64`, `x86_64`, `amd64` or `intel` | the same |
 | Windows x64 | `.msi`, or `.exe` with `setup` or `install` in its name or starting with the repository name, containing `x64`, `x86_64`, `amd64` or `intel`; never one naming `arm64`/`aarch64` | the same without an architecture |
 | Android | an `.apk` whose name is not a TV build (`.aab` ignored) | — |
 | Google TV | the TV build, an `.apk` named `…-google-tv.apk` (also `googletv`, `android-tv`, `-tv.`) | any other `.apk` (an app with one APK for phone and TV, or a TV-only app) |
+
+KS-Suite macOS releases are Apple silicon only (from `v0.21.0`). An Intel Mac is never offered an Apple silicon file: `parse_releases` leaves out releases without a file for it, and `evaluate` and `evaluate_releases` answer "up to date". An app that calls `parse_release` and picks the file itself gets no file, and shows no installer. A copy built on an older ks-utility shows "newer version, no installer" for such a release.
 
 Of two matches of the same kind, the larger wins (a universal APK over a split one). An app with other names uses `Release.find(predicate)` instead of `pickAsset` and passes the result to `decide`.
 

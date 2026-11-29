@@ -67,6 +67,27 @@ test("each rule fails on its own", () => {
   }
 });
 
+test("macOS is Apple silicon only: no Intel or universal build, in workflows and package scripts", () => {
+  const w = ".github/workflows/release.yml";
+  const bad: [string, string, RegExp][] = [
+    [w, "    with:\n      mac-intel: true\n", /mac-intel: true/],
+    [w, "      mac-intel: ${{ inputs.intel }}\n", /mac-intel/],
+    [w, "    runs-on: macos-15-intel\n", /Intel macOS runner/],
+    [w, "          - triple: x86_64-apple-darwin\n", /Intel or universal macOS target/],
+    [w, '          f="$P-macos-arm64.dmg $P-macos-x64.dmg"\n', /Intel or universal macOS file/],
+    ["package.json", '{"scripts": {"mac": "tauri build --target universal-apple-darwin"}}', /universal/],
+  ];
+  for (const [path, text, why] of bad) {
+    const root = goodApp();
+    write(root, path, text);
+    assert.ok(check(root).some((p) => why.test(p)), text);
+  }
+  const root = goodApp();
+  write(root, w, "      mac-intel: false\n    runs-on: macos-15\n# was macos-15-intel\n          - triple: aarch64-apple-darwin\n");
+  write(root, "shared/src/Platforms.kt", 'val intel = "macos-x64"\n');
+  assert.deepEqual(check(root), []);
+});
+
 test("a Tauri pin that is not the newest tag fails; the newest passes", () => {
   const root = goodApp();
   write(root, "shared/package.json", '{"dependencies": {"ks-utility": "git+https://github.com/kumasumit/ks-utility.git#v0.13.2"}}');

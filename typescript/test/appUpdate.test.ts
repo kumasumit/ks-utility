@@ -184,6 +184,20 @@ test("platform tags and the release list", () => {
   assert.equal(parseReleases("{}", repo, "android"), null);
 });
 
+test("an Intel Mac is never offered an Apple silicon file: it sees no newer version", () => {
+  const arm = release("v1.3.0", [asset("ks-app-v1.3.0-macos-arm64.dmg", 9)]);
+  const intel = release("v1.2.0", [asset("ks-app-v1.2.0-macos-x64.dmg", 9), asset("ks-app-v1.2.0-macos-arm64.dmg", 9)]);
+  const upTo = { result: "upToDate", version: "1.2.0" };
+  assert.deepEqual(evaluateRelease(arm, repo, "1.2.0", "macos-x64"), upTo);
+  assert.equal(evaluateRelease(arm, repo, "1.2.0", "macos-arm64")?.result, "available");
+  assert.deepEqual(evaluateReleases(`[${arm},${intel}]`, repo, "1.2.0", "macos-x64"), upTo);
+  assert.deepEqual(evaluateReleases(`[${arm}]`, repo, "v1.2.0", "macos-x64"), upTo);
+  assert.equal(parseReleases(`[${arm}]`, repo, "macos-x64"), null);
+  assert.equal(parseReleases(`[${arm},${intel}]`, repo, "macos-arm64")?.version, "1.3.0");
+  assert.equal(evaluateReleases("nonsense", repo, "1.2.0", "macos-x64"), null);
+  assert.equal(evaluateReleases(`[${arm}]`, repo, "1.2.0", "windows-x64")?.result, "noInstaller");
+});
+
 test("Google TV and Chrome tags", () => {
   assert.equal(tagVersion("google-tv-v1.3.0", "google-tv"), "1.3.0");
   assert.equal(tagVersion("google-tv-v1.3.0", "android"), null);

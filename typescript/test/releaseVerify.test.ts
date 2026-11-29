@@ -115,7 +115,7 @@ test("after publishing: published, no pre-release, and latest only for a plain t
 });
 
 test("the files and updater commands on a release folder", async () => {
-  const contents = Object.fromEntries(files("1.2.0").map((n) => [n, n]));
+  const contents = Object.fromEntries(files("1.2.0").filter((n) => !n.includes("macos-x64")).map((n) => [n, n]));
   const dir = folder(contents);
   const o = { dir, repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0" };
   writeFileSync(join(dir, "meta", "releases.json"), JSON.stringify([release("v1.1.0", files("1.1.0"))]));
@@ -125,6 +125,8 @@ test("the files and updater commands on a release folder", async () => {
   draft.assets.push({ name: "SHA256SUMS", digest: `sha256:${hex(readFileSync(join(dir, "meta", "SHA256SUMS"), "utf8"))}` } as any);
   writeFileSync(join(dir, "meta", "release.json"), JSON.stringify(draft));
   assert.deepEqual(await command("files", o), []);
+  const intel = folder({ "ks-app-v1.2.0-macos-x64.dmg": "x" });
+  assert.match((await command("files", { ...o, dir: intel })).join(), /Apple silicon \(arm64\) only/);
   writeFileSync(join(dir, "meta", "release.json"), JSON.stringify({ ...draft, draft: false, prerelease: true }));
   assert.match((await command("files", o)).join(), /not a draft.*pre-release/);
 });

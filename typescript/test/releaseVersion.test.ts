@@ -118,6 +118,8 @@ test("a Tauri release refuses DEV and other versions' file names", () => {
   const run = (files: string, rehearsal = "false") =>
     spawnSync("bash", ["-eo", "pipefail", "-c", script], { env: { PATH: process.env.PATH, KS_FILES: files, KS_VERSION: "1.2.0", KS_REHEARSAL: rehearsal } }).status;
   assert.equal(run("a-v1.2.0-macos-arm64.dmg a-extension-v1.2.0.zip ffmpeg-7.1.tar.xz"), 0);
+  assert.equal(run("a-v1.2.0-macos-arm64.dmg a-v1.2.0-macos-x64.dmg"), 1, "no Intel dmg");
+  assert.equal(run("a-dev-v1.2.0-macos-x64.dmg", "true"), 1, "not in a DEV build either");
   assert.equal(run("a-dev-v1.2.0-macos-arm64.dmg"), 1);
   assert.equal(run("a-v1.1.0-windows-x64-setup.exe"), 1);
   assert.equal(run("a-dev-v1.2.0-macos-arm64.dmg", "true"), 0);

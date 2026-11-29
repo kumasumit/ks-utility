@@ -221,7 +221,10 @@ object AppUpdate {
             if (v["draft"] == true || v["prerelease"] == true) continue
             val tag = (v["tag_name"] as? String)?.trim() ?: continue
             val version = tagVersion(tag, platform) ?: continue
-            if (best == null || isNewer(version, best.version)) best = Release(version, assetsOf(v, repo), tag)
+            val assets = assetsOf(v, repo)
+            // macOS releases are Apple silicon only: one without a file for an Intel Mac does not exist for it.
+            if (platform == UpdatePlatform.MACOS_X64 && pickAsset(assets, platform, repo) == null) continue
+            if (best == null || isNewer(version, best.version)) best = Release(version, assets, tag)
         }
         return best
     }
@@ -278,15 +281,21 @@ object AppUpdate {
         else -> UpdateOutcome.NoInstaller(release.version)
     }
 
-    /** Reads the response and decides; null when the response cannot be read. */
+    private fun upToDate(current: String): UpdateOutcome = UpdateOutcome.UpToDate(current.trim().removePrefix("v"))
+
+    /** Reads the response and decides; null when the response cannot be read. An Intel Mac sees no
+     *  newer version in a release without a file for it (macOS releases are Apple silicon only). */
     fun evaluate(json: String, repo: GitHubRepo, current: String, platform: UpdatePlatform): UpdateOutcome? {
         val release = parseRelease(json, repo) ?: return null
-        return decide(release, current, pickAsset(release.assets, platform, repo))
+        val asset = pickAsset(release.assets, platform, repo)
+        if (platform == UpdatePlatform.MACOS_X64 && asset == null) return upToDate(current)
+        return decide(release, current, asset)
     }
 
     /** Reads a [GitHubRepo.releasesApiUrl] response and decides; null when it cannot be read or has no release for [platform]. */
     fun evaluateReleases(json: String, repo: GitHubRepo, current: String, platform: UpdatePlatform): UpdateOutcome? {
-        val release = parseReleases(json, repo, platform) ?: return null
+        val release = parseReleases(json, repo, platform)
+            ?: return if (platform == UpdatePlatform.MACOS_X64 && safeJson(json) is List<*>) upToDate(current) else null
         return decide(release, current, pickAsset(release.assets, platform, repo))
     }
 }

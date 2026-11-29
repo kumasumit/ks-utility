@@ -202,7 +202,10 @@ export function parseReleases(response: unknown, repo: Repo, platform: Platform)
     if (typeof tag !== "string") continue;
     const version = tagVersion(tag, platform);
     if (version === null) continue;
-    if (best === null || isNewerVersion(version, best.version)) best = { version, assets: assetsOf(v, repo), tag: tag.trim() };
+    const assets = assetsOf(v, repo);
+    // macOS releases are Apple silicon only: one without a file for an Intel Mac does not exist for it.
+    if (platform === "macos-x64" && pickAsset(assets, platform, repo) === null) continue;
+    if (best === null || isNewerVersion(version, best.version)) best = { version, assets, tag: tag.trim() };
   }
   return best;
 }
@@ -210,6 +213,7 @@ export function parseReleases(response: unknown, repo: Repo, platform: Platform)
 /** Reads a `releasesApiUrl` response and decides; null when it cannot be read or has no release for `platform`. */
 export function evaluateReleases(response: unknown, repo: Repo, current: string, platform: Platform): Outcome | null {
   const release = parseReleases(response, repo, platform);
+  if (release === null && platform === "macos-x64" && Array.isArray(parsed(response))) return upToDate(current);
   return release && decide(release, current, pickAsset(release.assets, platform, repo));
 }
 
@@ -282,6 +286,8 @@ export type Outcome =
   | { result: "available"; version: string; asset: Asset }
   | { result: "noInstaller"; version: string };
 
+const upToDate = (current: string): Outcome => ({ result: "upToDate", version: current.trim().replace(/^v/, "") });
+
 /** Decides from a parsed release and the app's choice of file. */
 export function decide(release: Release, current: string, asset: Asset | null): Outcome {
   if (!isNewerVersion(release.version, current)) return { result: "upToDate", version: current.trim().replace(/^v/, "") };
@@ -291,7 +297,10 @@ export function decide(release: Release, current: string, asset: Asset | null): 
 /** Reads the response and decides; null when the response cannot be read. */
 export function evaluateRelease(response: unknown, repo: Repo, current: string, platform: Platform): Outcome | null {
   const release = parseRelease(response, repo);
-  return release && decide(release, current, pickAsset(release.assets, platform, repo));
+  if (release === null) return null;
+  const asset = pickAsset(release.assets, platform, repo);
+  if (platform === "macos-x64" && asset === null) return upToDate(current);
+  return decide(release, current, asset);
 }
 
 /** The SHA-256 of `data` as 64 lowercase hex digits (Web Crypto, built into browsers and Node). */

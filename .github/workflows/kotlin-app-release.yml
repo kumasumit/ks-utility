@@ -10,8 +10,8 @@ name: Kotlin app release (shared)
 #                           also sets `tv-module`: a separate TV APK (+ AAB), <app>-v<version>-google-tv.apk.
 #   Google Play             with `play-build-type`, each AAB comes from that build type (no
 #                           in-app updater), so it can be uploaded to Play as it is.
-#   macOS                   a .dmg from `mac-module` (Compose Desktop / jpackage), Apple silicon;
-#                           with `mac-intel` also an Intel one (-macos-x64.dmg).
+#   macOS                   a .dmg from `mac-module` (Compose Desktop / jpackage). Apple silicon
+#                           only, in every app (specs/release-workflow.md, "macOS: Apple silicon only").
 #   Windows                 an .msi from `windows-module`, x64.
 #
 # Platforms with their own versions: a tag `<platform>-vMAJOR.MINOR.PATCH` (android, google-tv,
@@ -79,7 +79,7 @@ on:
         type: string
         default: ""
       mac-intel:
-        description: "Also build an Intel (x64) dmg, <app>-v<version>-macos-x64.dmg, on GitHub's Intel macOS runner."
+        description: "Retired: macOS builds are Apple silicon only, and true fails the run. Kept so that a caller passing false still works; do not pass it."
         type: boolean
         default: false
       windows-module:
@@ -199,6 +199,7 @@ jobs:
         id: ver
         env:
           REQUIRE_MAIN: ${{ inputs.require-main }}
+          MAC_INTEL: ${{ inputs.mac-intel }}
           REHEARSE: ${{ inputs.version }}
           REHEARSE_PLATFORM: ${{ inputs.platform }}
           ANDROID_MODULE: ${{ inputs.android-module }}
@@ -206,6 +207,10 @@ jobs:
           MAC_MODULE: ${{ inputs.mac-module }}
           WINDOWS_MODULE: ${{ inputs.windows-module }}
         run: |
+          if [ "$MAC_INTEL" = "true" ]; then
+            echo "::error::mac-intel is retired: KS-Suite macOS builds are Apple silicon (arm64) only. Remove mac-intel from this app's release.yml."
+            exit 1
+          fi
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             # vX.Y.Z (every platform) or <platform>-vX.Y.Z (that platform only).
             if [[ "$GITHUB_REF_NAME" =~ ^(android|google-tv|mac|windows)-v(.+)$ ]]; then
@@ -825,9 +830,9 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        arch: ${{ fromJSON(inputs.mac-intel && '["arm64","x64"]' || '["arm64"]') }}
-    # Each dmg is built on its own architecture: jpackage packages the JDK it runs on.
-    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
+        arch: [arm64]
+    # Apple silicon only: jpackage packages the JDK it runs on.
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1104,14 +1109,12 @@ jobs:
           PHONE: ${{ needs.version.outputs.phone }}
           TV: ${{ needs.version.outputs.tv }}
           MAC: ${{ needs.version.outputs.mac }}
-          MAC_INTEL: ${{ inputs.mac-intel }}
           WINDOWS: ${{ needs.version.outputs.windows }}
         run: |
           expected=()
           [ "$PHONE" != true ] || expected+=("$APK_BASE.apk" "$APK_BASE.aab")
           [ "$TV" != true ] || expected+=("$APK_BASE-google-tv.apk" "$APK_BASE-google-tv.aab")
           [ "$MAC" != true ] || expected+=("$BASE-macos-arm64.dmg")
-          [ "$MAC" != true ] || [ "$MAC_INTEL" != true ] || expected+=("$BASE-macos-x64.dmg")
           [ "$WINDOWS" != true ] || expected+=("$BASE-windows-x64.msi")
           got="$(cd dist && ls -1 | sort)"
           want="$(printf '%s\n' "${expected[@]}" | sort)"
@@ -1315,8 +1318,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(inputs.mac-intel && '["arm64","x64"]' || '["arm64"]') }}
-    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
+        arch: [arm64]
+    runs-on: macos-15
     timeout-minutes: 20
     permissions:
       contents: read

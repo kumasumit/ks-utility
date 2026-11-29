@@ -54,7 +54,7 @@ jobs:
 | `app-name` | Repository name, the prefix of every file name | required |
 | `display-name` | The app's name, used for the release title | required |
 | `android-module` | Gradle path of the phone app module; a TV-only app (`ks-tv-launcher`) builds its TV app here | none |
-| `mac-intel` | Also an Intel dmg, built on GitHub's Intel macOS runner (`macos-15-intel`) | false |
+| `mac-intel` | Retired in `v0.21.0` ([Apple silicon only](#macos-apple-silicon-only)): `true` fails the run. Declared only so a caller passing `false` still works, until no app passes it | false |
 | `play-build-type` | Build type the AABs come from, for Google Play: no in-app updater and no `REQUEST_INSTALL_PACKAGES`, which Play forbids. The APKs stay the release build, with the updater, for GitHub | none (the AAB is the release build) |
 | `tv-module` | Gradle path of a separate Google TV app module, for an app with a real TV version (a `tv/google-tv` application module); signed with the same keystore | none |
 | `android-file-name` | APK/AAB name without extension, for an app whose installed copies look for a fixed name (`ks-tv-launcher`: `app-release`) | `<app>-v<version>` |
@@ -83,7 +83,7 @@ Every action is pinned to a full commit SHA with its version in a comment, runne
 |---|---|
 | Android | `<app>-v<version>.apk`, `<app>-v<version>.aab` (`ks-tv-launcher`, TV-only, keeps `app-release.apk`, which its installed copies look for) |
 | Google TV (`tv-module`) | `<app>-v<version>-google-tv.apk`, `<app>-v<version>-google-tv.aab` |
-| macOS | `<app>-v<version>-macos-arm64.dmg`; with `mac-intel` also `<app>-v<version>-macos-x64.dmg` |
+| macOS | `<app>-v<version>-macos-arm64.dmg` |
 | Windows | `<app>-v<version>-windows-x64.msi` |
 
 These match the asset rules of [App updates](app-update.md), so an app finds its own update file, and GitHub lists a SHA-256 digest for each.
@@ -201,7 +201,7 @@ From `v0.20.0` (the owner's decision, 2026-11-29: a release must never need a pr
 |---|---|---|
 | builds | The files, from the tagged commit | no |
 | `draft` | Exactly the expected files, `SHA256SUMS`, build-provenance attestations, a **draft** release (a draft of an earlier run is replaced; a published release stops the run). The files are then downloaded back from the draft: those are what is verified | the release |
-| `verify-release`, `verify-mac` (each architecture), `verify-windows` | The checks below, by `typescript/tools/release-verify.mjs` | no |
+| `verify-release`, `verify-mac`, `verify-windows` | The checks below, by `typescript/tools/release-verify.mjs` | no |
 | `publish` | Environment `production` (the owner's approval). The draft must still hold exactly the verified files; it is published (a plain tag as the latest release, a platform tag not); then the releases API must show it published, not a draft or pre-release, and the latest if the tag is plain | the release |
 | `discard` | A failed or cancelled draft or verification deletes the draft. The tag stays | the release |
 
@@ -287,6 +287,13 @@ What an app does:
 
 The Tauri apps build in their own jobs: the same `concurrency` and their own caches apply; the shared Tauri workflows hold nothing to speed up.
 
+## macOS: Apple silicon only
+From `v0.21.0`, the owner's rule for every KS-Suite app, DEV builds and releases (2026-11-29: Intel is removed from both).
+
+- Both workflows build and verify macOS on `macos-15` (arm64) only. `mac-intel: true` fails the Kotlin run before anything is built; the Tauri publish step refuses an Intel or universal dmg, and the release verification refuses one in a draft.
+- [ks-suite-check](suite-check.md) fails an app whose workflows or package scripts still build or ask for an Intel or universal macOS file.
+- An Intel Mac is never offered an Apple silicon file: it sees no newer version ([App updates](app-update.md)). Earlier releases keep their Intel files.
+
 ## Which version an app calls
 From `v0.18.0`, an app calls every shared workflow at `@main` (`kumasumit/ks-utility/.github/workflows/<name>.yml@main`), not at a tag, and [ks-suite-check](suite-check.md) fails a release that calls one at anything else:
 
@@ -335,4 +342,3 @@ When ks-utility pushes a tag, `notify-apps.yml` sends `ks-utility-released` to e
 
 ## Later
 - Developer ID signing and notarisation for macOS, Authenticode for Windows, once the owner has the certificates.
-- An Intel macOS build, if wanted.
