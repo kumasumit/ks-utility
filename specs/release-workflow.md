@@ -30,7 +30,7 @@ permissions:
 jobs:
   release:
     uses: kumasumit/ks-utility/.github/workflows/kotlin-app-release.yml@main
-    permissions:           # only the publish job uses the write permissions
+    permissions:           # only the draft, publish and discard jobs use the write permissions
       contents: write
       id-token: write
       attestations: write
@@ -69,11 +69,11 @@ Secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` ([v
 
 ## What it does
 
-1. **Version.** A tag `vMAJOR.MINOR.PATCH` (no suffix) on `main`, or from `v0.10.0` a platform tag `<platform>-vMAJOR.MINOR.PATCH` (`android`, `google-tv`, `mac`, `windows`; [platform tags](app-update.md)), gives `versionName` and `versionCode = MAJOR×10000 + MINOR×100 + PATCH` (MINOR and PATCH below 100); both are passed to every Gradle build as `-PversionName` and `-PversionCode`. A manual run is the **rehearsal** of the [release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md): it builds the version given as input exactly as a tag would, and never attests or publishes.
+1. **Version.** A tag `vMAJOR.MINOR.PATCH` (no suffix) on `main`, or from `v0.10.0` a platform tag `<platform>-vMAJOR.MINOR.PATCH` (`android`, `google-tv`, `mac`, `windows`; [platform tags](app-update.md)), gives `versionName` and `versionCode = MAJOR×10000 + MINOR×100 + PATCH` (MINOR and PATCH below 100); both are passed to every Gradle build as `-PversionName` and `-PversionCode`. A manual run is the **rehearsal** of the [release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md): it builds the version given as input exactly as a tag would, and never attests, drafts or publishes.
 2. **Android and Google TV** (Ubuntu). A tag release stops at once if a signing secret is missing. The keystore is decoded into the runner's temporary folder and opened once to check the password and alias. Tests, then `assembleRelease` and `bundleRelease` for the phone module and, if set, the TV module. The signing check embedded in the workflow proves each APK and AAB is signed by the keystore's certificate, or, for a manual run without secrets, that they carry no signature and are named `-UNSIGNED`. The keystore is deleted when the job ends.
 3. **macOS** (`macos-15`, Apple silicon): `packageReleaseDmg`. Not yet signed with a Developer ID or notarised: the first open needs System Settings › Privacy & Security › Open Anyway.
 4. **Windows** (`windows-2025`, x64): `packageReleaseMsi`. Not yet Authenticode-signed: SmartScreen asks once (More info › Run anyway).
-5. **Attest and publish** (Ubuntu, the only job with write access). Only for a tag, only when every platform the app names built, and only with a verified signed APK. It checks it received exactly the expected files, gives each a build-provenance attestation (`gh attestation verify <file> -R kumasumit/<app> --signer-workflow kumasumit/ks-utility/.github/workflows/kotlin-app-release.yml`; the signer is this shared workflow, not the app's own `release.yml`), and publishes them with the preinstalled `gh` CLI as a full release with generated notes. A plain tag's release is marked latest and titled "<display name> X.Y.Z"; a platform tag builds and expects only that platform's files (the phone or the TV APK and AAB, the dmgs, or the msi), is titled "<display name> for macOS X.Y.Z" (Android, Google TV, Windows) and is not marked latest. `gh release create` with files keeps the release hidden until every file is up, so a failure publishes nothing.
+5. **Draft, verify, publish** (from `v0.19.1`, [details](#draft-verify-publish)). Only when every platform the app names built, and for a tag only with a verified signed APK. The draft job receives exactly the expected files, gives each a build-provenance attestation (`gh attestation verify <file> -R kumasumit/<app> --signer-workflow kumasumit/ks-utility/.github/workflows/kotlin-app-release.yml`; the signer is this shared workflow, not the app's own `release.yml`) and creates a draft release with generated notes, titled "<display name> X.Y.Z" (a platform tag builds and expects only that platform's files and is titled "<display name> for macOS X.Y.Z", Android, Google TV, Windows). After the verification and the owner's approval it is published; a plain tag's release is marked latest, a platform tag's is not.
 
 Every action is pinned to a full commit SHA with its version in a comment, runner images are named versions, and only GitHub's own actions are used, as the release cycle requires.
 
@@ -163,7 +163,7 @@ A tag is `vX.Y.Z` (every platform) or `<platform>-vX.Y.Z`; it must be higher tha
 | `ks-utility` | From `v0.19.0`: the check's `ks-utility` output, the ks-utility version the app is built on, recorded in the notes |
 | `signing` | From `v0.19.0`: one line per platform on how it is signed, added to the notes (default: macOS and Windows not code-signed) |
 
-It attests every file (not in a rehearsal), checks they arrived unchanged and are attested, writes the notes and publishes: a plain tag's release is marked latest, a platform tag's is not. A published release is never changed: the run fails, and the next version gets a new tag. A rehearsal attests and publishes nothing and keeps the notes as an artifact. Verify a file with `gh attestation verify <file> -R kumasumit/<app> --signer-workflow kumasumit/ks-utility/.github/workflows/tauri-app-release-publish.yml`. The caller grants the publish job `contents: write`, `id-token: write` and `attestations: write`; it needs no secrets.
+From `v0.19.1` it releases in the steps of [Draft, verify, publish](#draft-verify-publish). The notes command runs before the draft is created, and the checkout it runs in gets no other change. A rehearsal attests, drafts and publishes nothing and keeps the files and notes as artifacts. Verify a file with `gh attestation verify <file> -R kumasumit/<app> --signer-workflow kumasumit/ks-utility/.github/workflows/tauri-app-release-publish.yml`. The caller grants the publish job `contents: write`, `id-token: write` and `attestations: write`; it needs no secrets.
 
 ## DEV builds, approval and production
 From `v0.19.0`, following the suite's [release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md) ("DEV, test, approval, production"):
@@ -175,7 +175,7 @@ From `v0.19.0`, following the suite's [release cycle](https://github.com/kumasum
   - **Android signing:** with a separate DEV key from the secrets `DEV_KEYSTORE_BASE64`, `DEV_KEYSTORE_PASSWORD`, `DEV_KEY_ALIAS` and `DEV_KEY_PASSWORD` (passed by the caller like the production ones), never the production `ks-release` key; without them the DEV build fails and says which are missing. A release never falls back to the DEV key. The signature is verified as for a release.
   - **Trying ks-utility's `dev` first:** every app can pin ks-utility at a commit on its `dev` (ahead of the newest tag): a Kotlin app its submodule, a Tauri app `ks-utility.git#<commit>` in `package.json` and `rev = "<commit>"` in `Cargo.toml`, and run its DEV build with its callers at `@dev`, so unreleased ks-utility work is tested in the app before ks-utility is tagged. [ks-suite-check](suite-check.md) accepts that pin in a DEV build only; before the app's next release it moves to the new tag.
   - **Updates:** a DEV build never offers production files: its version is not a release version, so the automatic check never runs and a check by hand never offers an update ([app updates](app-update.md)); `isDevBuild` names the rule for an app that hides its update section.
-- **The owner's approval gates production.** The Kotlin workflow's publish job, and the Tauri publish workflow's attest job, run in the environment `production`. Once the owner sets it up in an app's repository (Settings, Environments, `production`, with the owner as required reviewer), every release tag waits there for that click, before anything is attested or published. Until then GitHub creates the environment unprotected and nothing waits. A Tauri rehearsal's attest job runs in `dev`, which needs no approval. No workflow changes a repository's settings.
+- **The owner's approval gates production.** The `publish` job of both workflows runs in the environment `production`. Once the owner sets it up in an app's repository (Settings, Environments, `production`, with the owner as required reviewer), every verified release waits there for that click, before it is published. Until then GitHub creates the environment unprotected and nothing waits. From `v0.19.1` the files are attested and the draft is created before the approval, so that they can be verified first; an attestation is a permanent public record. No workflow changes a repository's settings.
 - **Every production release** attaches `SHA256SUMS` (the SHA-256 of every release file) and its notes say: "Built on ks-utility vX.Y.Z (commit)", taken from the submodule's commit or the Tauri app's git tag; each platform's signing (Android: signed with the suite's key and verified, which blocks a release that fails; macOS and Windows: not signed unless the app says otherwise); and that every file has a build-provenance attestation.
 - Kept as before: the Android signature check, attestations, "the tag is on main", and [ks-suite-check](suite-check.md). No paid signing.
 
@@ -192,7 +192,40 @@ From `v0.19.1`, what is published must report the tag's version.
   | `.msi` | `ProductVersion`, then the app image it is packed from (`build/compose/binaries/main-release/app`) |
 
   In a desktop app, every `-D…version=` property in the launcher configuration (`*.cfg`) must be the tag's version, and `X.Y.Z-dev+` may be written nowhere in its jars or configuration files (a version compiled in). The installers' own numbers of a `0.x` app are `1.0.0`, which jpackage needs. A DEV build prints what its files report and does not fail.
-- **Tauri:** the publish workflow fails a release with a file name containing `-dev` or a `-vX.Y.Z` other than the tag's. It does not read inside the files.
+- **Tauri:** the publish workflow fails a release with a file name containing `-dev` or a `-vX.Y.Z` other than the tag's; the files are read inside by the verification below.
+
+## Draft, verify, publish
+From `v0.19.1` (the owner's decision, 2026-11-29: a release must never need a pre-release mark again). Every production release goes through these jobs; none rebuilds a file.
+
+| Job | Does | May write |
+|---|---|---|
+| builds | The files, from the tagged commit | no |
+| `draft` | Exactly the expected files, `SHA256SUMS`, build-provenance attestations, a **draft** release (a draft of an earlier run is replaced; a published release stops the run). The files are then downloaded back from the draft: those are what is verified | the release |
+| `verify-release`, `verify-mac` (each architecture), `verify-windows` | The checks below, by `typescript/tools/release-verify.mjs` | no |
+| `publish` | Environment `production` (the owner's approval). The draft must still hold exactly the verified files; it is published (a plain tag as the latest release, a platform tag not); then the releases API must show it published, not a draft or pre-release, and the latest if the tag is plain | the release |
+| `discard` | A failed or cancelled draft or verification deletes the draft. The tag stays | the release |
+
+The checks, each against the previous release (the newest published, non-pre-release one below this version with a file of the same kind and platform):
+
+| Check | Fails when |
+|---|---|
+| Files | A file does not match `SHA256SUMS`, or the draft does not hold exactly these files |
+| Attestation | A file has no attestation by this workflow for the tag's commit |
+| Updater | This ks-utility's updater, or the one of the ks-utility version the previous release records, does not offer the release to the previous version, or picks another file; or the version counts as a DEV build or would never check |
+| Version | A file's version is not the tag's ([the built version](#the-built-version); an `.exe`'s version resource, an extension's manifest) |
+| Identity | An ID that does not start with `com.ks.` or ends in `.dev` or `.debug`; a name with "DEV" or "debug"; an ID, name, signing certificate or MSI UpgradeCode other than the previous release's; an Android `versionCode` not above it |
+| Android signing | An APK or AAB not signed, or not with the release key of the build |
+| Install and start | The file does not install (an APK: over the previous release's APK, on an API 34 emulator), the system reports another version, or the app is not running 20 seconds after starting |
+
+Limits:
+- The updater is run as its TypeScript form (the Kotlin and Rust forms follow the same rules); an app's own code around it is not run. A previous release whose notes record no ks-utility version is checked with this updater only.
+- An `.exe` and a Chrome extension carry no application ID, and an extension is not installed. An AAB is not installed; its name is the APK's.
+- A desktop app's version is read from its installed files and the system, not asked from the running program. On Windows the app's own version inside the app is checked in the build, from the app image the msi is packed from.
+- An APK with no native library for the emulator is not installed (a notice).
+- The step that starts an app has no token, and no verify job may write anything.
+- A rejected approval leaves the draft. After a failed verification, re-run **all** jobs (the draft is gone), or fix and tag the next version.
+
+A rehearsal (DEV build) runs the same verify jobs on its own files; every problem is a warning, so a DEV build's expected differences (its ID, name and version) show there. Nothing is attested, drafted or published, so the draft, publish and discard steps first run on a real tag.
 
 ## Which version an app calls
 From `v0.18.0`, an app calls every shared workflow at `@main` (`kumasumit/ks-utility/.github/workflows/<name>.yml@main`), not at a tag, and [ks-suite-check](suite-check.md) fails a release that calls one at anything else:

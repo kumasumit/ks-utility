@@ -101,6 +101,24 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     }
   }
 
+  // Production identities written as they are: com.ks.<app>, never a DEV one (the release
+  // verifies the built files; this stops the same mistake before anything is built).
+  const idProblem = (id) => !id.startsWith("com.ks.") ? "does not start with com.ks." : /\.(dev|debug)$/.test(id) ? "is a DEV or debug ID" : null;
+  for (const f of named(/\.gradle\.kts$/)) {
+    const t = read(f).replace(/^\s*\/\/.*$/gm, "");
+    for (const m of t.matchAll(/\b(applicationId|bundleID)\s*=\s*"([^"$]*)"/g)) {
+      const why = idProblem(m[2]);
+      if (why) problems.push(`${rel(f)}: ${m[1]} "${m[2]}" ${why}`);
+    }
+    if (/TargetFormat\.Msi\b/.test(t) && !/upgradeUuid/.test(t)) problems.push(`${rel(f)}: an msi without upgradeUuid does not update the installed app`);
+  }
+  for (const f of named(/^tauri\.conf\.json$/)) {
+    let c;
+    try { c = JSON.parse(read(f)); } catch { continue; }
+    if (typeof c.identifier === "string" && idProblem(c.identifier)) problems.push(`${rel(f)}: identifier "${c.identifier}" ${idProblem(c.identifier)}`);
+    if (typeof c.productName === "string" && /\b(DEV|debug)\b/i.test(c.productName)) problems.push(`${rel(f)}: productName "${c.productName}" is a DEV name; it belongs in the DEV config`);
+  }
+
   // 3. No analytics, crash-reporting or ad SDK.
   const deps = all.filter((f) => /(\.gradle\.kts|libs\.versions\.toml|^package\.json|^Cargo\.toml)$/.test(basename(f)));
   for (const f of deps) {

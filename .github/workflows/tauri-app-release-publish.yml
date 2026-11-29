@@ -1,18 +1,23 @@
 name: Tauri app release, publish (shared)
 
 # The last half of the KS-Suite Tauri apps' release (ks-download-manager, ks-forge), after the
-# app's own build jobs: exactly the release files, by name, are attested and published as one
-# GitHub release, or nothing is. Called with the outputs of tauri-app-release-check.yml.
+# app's own build jobs: exactly the release files, by name, become a draft release, are verified,
+# and only then published, or nothing is. Called with the outputs of tauri-app-release-check.yml.
+# The same steps as the Kotlin apps' (specs/release-workflow.md, "Draft, verify, publish").
 #
-#   attest    Downloads every artifact of the run, takes exactly one file of each name in
-#             `files` (no more, no fewer), records their SHA-256 and attests each one (not in
-#             a rehearsal: an attestation is a permanent public record).
-#   release   Checks the files arrived unchanged and are attested by this workflow, writes the
-#             notes with the app's `notes` command, and publishes. gh uploads to a hidden draft
-#             and publishes it when every upload is done, so a failure publishes nothing. A
-#             published release is never changed: the run fails and the next version gets a
-#             new tag. A plain tag's release is marked latest; a platform tag's is not.
-#   Rehearsal Everything but attesting and publishing; the notes stay as an artifact.
+#   draft     Downloads every artifact of the run, takes exactly one file of each name in
+#             `files` (no more, no fewer), records their SHA-256, attests each one, writes the
+#             notes with the app's `notes` command and creates a draft release. What is verified
+#             is what the draft holds, downloaded from it. A published release is never changed.
+#   verify    With a read-only token, on Linux, macOS and Windows: SHA256SUMS, attestations, the
+#             updater, each file's version, name and identity (against the previous release), and
+#             an install and start of each installer.
+#   publish   In the environment "production" (the owner's approval): the draft, still holding the
+#             verified files, is published; a plain tag's release is marked latest, a platform
+#             tag's is not. Then the releases API is checked.
+#   discard   A release that failed its verification leaves no draft.
+#   Rehearsal Everything but attesting, drafting and publishing; the checks only report, and the
+#             files and notes stay as artifacts.
 #
 # The caller grants `contents: write`, `id-token: write` and `attestations: write`.
 # Verify a file: gh attestation verify <file> -R <owner>/<app>
@@ -70,19 +75,24 @@ defaults:
     shell: bash
 
 jobs:
-  attest:
-    name: Attest
+  draft:
+    name: Draft release
     runs-on: ubuntu-24.04
-    # The owner's approval: with the environment "production" set up in the app's repository
-    # (the owner as required reviewer), a release waits here, before anything is attested or
-    # published. A rehearsal (the DEV build) runs in "dev", which needs no approval.
-    environment: ${{ inputs.rehearsal == 'true' && 'dev' || 'production' }}
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write
       id-token: write
       attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KS_TAG: ${{ inputs.tag }}
+      KS_VERSION: ${{ inputs.version }}
+      KS_PLATFORM: ${{ inputs.platform }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
@@ -103,72 +113,27 @@ jobs:
             done
           fi
           # release-names script: end
-          mkdir -p files meta
+          mkdir -p release/files release/meta
           n=0
           for f in $KS_FILES; do
             case "$f" in */*|.*|"") echo "::error::not a file name: $f"; exit 1 ;; esac
             found=$(find artifacts -type f -name "$f")
             [ "$(printf '%s\n' "$found" | grep -c .)" = 1 ] || { echo "::error::expected exactly one $f in the artifacts, found: ${found:-none}"; exit 1; }
-            [ ! -e "files/$f" ] || { echo "::error::$f is listed twice"; exit 1; }
-            cp "$found" files/
+            [ ! -e "release/files/$f" ] || { echo "::error::$f is listed twice"; exit 1; }
+            cp "$found" release/files/
             n=$((n + 1))
           done
           [ "$n" -gt 0 ] || { echo "::error::no release files given"; exit 1; }
-          echo "$n" > meta/COUNT
-          (cd files && sha256sum $(ls | LC_ALL=C sort)) > meta/SHA256SUMS
-          cat meta/SHA256SUMS
+          (cd release/files && sha256sum $(ls | LC_ALL=C sort)) > release/meta/SHA256SUMS
+          cat release/meta/SHA256SUMS
       - name: Build provenance for every file
         if: inputs.rehearsal != 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: files/*
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
-          path: |
-            files/
-            meta/
-          if-no-files-found: error
-          retention-days: ${{ inputs.rehearsal == 'true' && 14 || 30 }}
-
-  release:
-    name: Release
-    needs: attest
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      KS_TAG: ${{ inputs.tag }}
-      KS_VERSION: ${{ inputs.version }}
-      KS_PLATFORM: ${{ inputs.platform }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
-          path: .
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: artifacts
+          subject-path: release/files/*
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
-      - name: Check every file arrived unchanged, and nothing else is attached
-        run: |
-          (cd files && sha256sum -c ../meta/SHA256SUMS)
-          [ "$(ls files | wc -l)" -eq "$(cat meta/COUNT)" ] || { echo "::error::expected $(cat meta/COUNT) release files"; ls files; exit 1; }
-      - name: Check the attestation of every file
-        if: inputs.rehearsal != 'true'
-        run: |
-          for f in files/*; do
-            gh attestation verify "$f" -R "$GH_REPO" --signer-workflow kumasumit/ks-utility/.github/workflows/tauri-app-release-publish.yml > /dev/null
-            echo "attested: $(basename "$f")"
-          done
       - name: Release notes
         env:
           KS_NOTES: ${{ inputs.notes }}
@@ -194,7 +159,7 @@ jobs:
           path: notes.md
           if-no-files-found: error
           retention-days: 14
-      - name: Publish the release
+      - name: Create the draft release
         if: inputs.rehearsal != 'true'
         env:
           KS_TITLE: ${{ inputs.title }}
@@ -207,9 +172,284 @@ jobs:
               exit 1
             fi
           fi
+          cp release/meta/SHA256SUMS release/files/SHA256SUMS
+          gh release create "$KS_TAG" --draft --verify-tag --title "$KS_TITLE" --notes-file notes.md release/files/*
+          # What is verified from here on is what the draft holds, downloaded from it.
+          rm -rf release/files && mkdir release/files
+          gh release download "$KS_TAG" --dir release/files
+          rm release/files/SHA256SUMS
+          id="$(gh release view "$KS_TAG" --json databaseId --jq .databaseId)"
+          gh api "repos/$GH_REPO/releases/$id" > release/meta/release.json
+          gh api "repos/$GH_REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > release/meta/releases.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          path: release/
+          if-no-files-found: error
+          retention-days: ${{ inputs.rehearsal == 'true' && 14 || 30 }}
+
+  verify-release:
+    name: Verify release
+    needs: draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      KS_REPO: ${{ github.repository }}
+      KS_TAG: ${{ inputs.tag }}
+      KS_VERSION: ${{ inputs.version }}
+      KS_REHEARSAL: ${{ inputs.rehearsal }}
+      KS_MODE: ${{ inputs.rehearsal == 'true' && '--report' || '' }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          path: release
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: ks-utility's release tools
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          git clone -q --depth 1 --branch "$newest" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $newest has no release verification."; exit 1; }
+      - name: Files and SHA256SUMS
+        if: ${{ !cancelled() }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify files
+      - name: Attestation of every file
+        if: ${{ !cancelled() && inputs.rehearsal != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in release/files/*; do
+            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow kumasumit/ks-utility/.github/workflows/tauri-app-release-publish.yml \
+              --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" > /dev/null
+            echo "attested: $(basename "$f")"
+          done
+      - name: The updater, now and in the previous release
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify updater
+      - name: The Chrome extension
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          if ls release/files/*extension*.zip > /dev/null 2>&1; then
+            verify previous --previous previous --only extension
+            verify identity --previous previous --only extension
+          fi
+
+  verify-mac:
+    name: Verify macOS ${{ matrix.arch }}
+    needs: draft
+    if: inputs.platform == 'all' || inputs.platform == 'mac'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      KS_REPO: ${{ github.repository }}
+      KS_TAG: ${{ inputs.tag }}
+      KS_VERSION: ${{ inputs.version }}
+      KS_REHEARSAL: ${{ inputs.rehearsal }}
+      KS_MODE: ${{ inputs.rehearsal == 'true' && '--report' || '' }}
+      KS_ONLY: macos-${{ matrix.arch }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          path: release
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: ks-utility's release tools
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          git clone -q --depth 1 --branch "$newest" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $newest has no release verification."; exit 1; }
+      - name: Any file for this Mac
+        id: has
+        run: |
+          pattern='*arm64*.dmg'; [ "$KS_ONLY" = macos-arm64 ] || pattern='*x64*.dmg'
+          if compgen -G "release/files/$pattern" > /dev/null; then echo "yes=true" >> "$GITHUB_OUTPUT"; fi
+      - name: The previous release's files
+        if: ${{ !cancelled() && steps.has.outputs.yes == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify previous --previous previous --only "$KS_ONLY"
+      - name: Version and identity
+        if: ${{ !cancelled() && steps.has.outputs.yes == 'true' }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify identity --previous previous --only "$KS_ONLY"
+      - name: Install and start
+        if: ${{ !cancelled() && steps.has.outputs.yes == 'true' }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify start --only "$KS_ONLY"
+
+  verify-windows:
+    name: Verify Windows
+    needs: draft
+    if: inputs.platform == 'all' || inputs.platform == 'windows'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      KS_REPO: ${{ github.repository }}
+      KS_TAG: ${{ inputs.tag }}
+      KS_VERSION: ${{ inputs.version }}
+      KS_REHEARSAL: ${{ inputs.rehearsal }}
+      KS_MODE: ${{ inputs.rehearsal == 'true' && '--report' || '' }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          path: release
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: ks-utility's release tools
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          git clone -q --depth 1 --branch "$newest" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $newest has no release verification."; exit 1; }
+      - name: The previous release's files
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify previous --previous previous --only windows-x64
+      - name: Version and identity
+        if: ${{ !cancelled() }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify identity --previous previous --only windows-x64
+      - name: Install and start
+        if: ${{ !cancelled() }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify start --only windows-x64
+
+  publish:
+    name: Publish
+    needs: [draft, verify-release, verify-mac, verify-windows]
+    if: >-
+      !cancelled() &&
+      inputs.rehearsal != 'true' &&
+      needs.draft.result == 'success' &&
+      needs.verify-release.result == 'success' &&
+      (needs.verify-mac.result == 'success' || (needs.verify-mac.result == 'skipped' && inputs.platform != 'all' && inputs.platform != 'mac')) &&
+      (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && inputs.platform != 'all' && inputs.platform != 'windows'))
+    runs-on: ubuntu-24.04
+    # The owner's approval: with the environment "production" set up in the app's repository
+    # (the owner as required reviewer), a verified release waits here for that click.
+    environment: production
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      KS_REPO: ${{ github.repository }}
+      KS_TAG: ${{ inputs.tag }}
+      KS_VERSION: ${{ inputs.version }}
+      KS_REHEARSAL: ${{ inputs.rehearsal }}
+      KS_MODE: ${{ inputs.rehearsal == 'true' && '--report' || '' }}
+      KS_PLATFORM: ${{ inputs.platform }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && 'dev-release-files' || 'release-files' }}
+          path: release
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: ks-utility's release tools
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          git clone -q --depth 1 --branch "$newest" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $newest has no release verification."; exit 1; }
+      - name: The draft still holds the verified files
+        if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify unchanged
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
           # A plain tag is the latest release; a platform release is not (updaters read the list).
           if [ "$KS_PLATFORM" = all ]; then latest=--latest; else latest=--latest=false; fi
-          cp meta/SHA256SUMS files/SHA256SUMS
-          gh release create "$KS_TAG" --verify-tag "$latest" --title "$KS_TITLE" --notes-file notes.md files/*
-          gh release view "$KS_TAG" --json isDraft,isPrerelease,assets --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease) files=\(.assets|length)"'
-          [ "$(gh release view "$KS_TAG" --json isDraft --jq .isDraft)" = false ] || { echo "::error::the release was not published"; exit 1; }
+          gh release edit "$KS_TAG" --draft=false --prerelease=false "$latest"
+      - name: The releases API shows it published
+        if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify published
+
+  discard:
+    name: Delete the failed draft
+    needs: [draft, verify-release, verify-mac, verify-windows]
+    if: >-
+      always() && inputs.rehearsal != 'true' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KS_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$(gh release view "$KS_TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$KS_TAG" --yes
+            echo "::error::$KS_TAG failed its verification; the draft release was deleted."
+          fi

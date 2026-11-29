@@ -1,0 +1,478 @@
+#!/usr/bin/env node
+// The release verification: run by the shared release workflows on the exact files of the draft
+// release, before the owner approves publishing, and once more after it
+// (specs/release-workflow.md, "Draft, verify, publish"). Node's standard library, plus git, gh
+// and the platform's own tools (aapt2, apksigner, keytool, adb; hdiutil, plutil; PowerShell).
+//
+//   node release-verify.mjs <command> --dir <release files> --repo <owner/name> --tag <tag>
+//       --version <X.Y.Z> [--report] [--only <kinds>] [--previous <dir>] [--cert <sha256>]
+//
+//   files      SHA256SUMS matches the files, and the draft holds exactly them.
+//   updater    The release is a normal one to this updater and to the previous release's.
+//   previous   Downloads the previous release's files of the same kinds into --previous.
+//   identity   Version, name, application or bundle ID and signing inside each file.
+//   start      Installs and starts each file this runner can run (Android: a booted emulator).
+//   unchanged  The draft still holds exactly the verified files (just before publishing).
+//   published  The releases API shows the release as published, and as the latest if it is one.
+//
+// `--dir` holds files/ and meta/ (SHA256SUMS; release.json and releases.json for a release).
+// `--report` (a DEV build) prints every problem as a warning and never fails.
+
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { aabAttribute, aapt2, checkFile, installerWant, msiProperty, powershell, zipEntries } from "./release-version.mjs";
+
+const TV = /google-?tv|android-?tv|[-_.]tv[-_.]/i;
+const KS_UTILITY = "https://github.com/kumasumit/ks-utility.git";
+
+/** What a release file is: its kind and the updater's platform for it; null for other files. */
+export function classify(name) {
+  const n = name.toLowerCase();
+  const tv = TV.test(n);
+  if (n.endsWith(".apk")) return { kind: "apk", platform: tv ? "google-tv" : "android" };
+  if (n.endsWith(".aab")) return { kind: "aab", platform: tv ? "google-tv" : "android" };
+  if (n.endsWith(".dmg")) {
+    const platform = /x64|x86_64|amd64|intel/.test(n) ? "macos-x64" : "macos-arm64";
+    return { kind: "dmg", platform };
+  }
+  if (n.endsWith(".msi")) return { kind: "msi", platform: "windows-x64" };
+  if (n.endsWith(".exe")) return { kind: "exe", platform: "windows-x64" };
+  if (n.endsWith(".zip") && n.includes("extension")) return { kind: "extension", platform: "chrome" };
+  return null;
+}
+
+/** Two files are the same product's when kind and platform agree. */
+const sameTarget = (a, b) => a && b && a.kind === b.kind && a.platform === b.platform;
+
+export const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
+/** `<hex>  <name>` lines as name → hex. */
+export function parseSums(text) {
+  const sums = new Map();
+  for (const line of text.split("\n")) {
+    const m = /^([0-9a-f]{64}) [ *](.+?)\r?$/.exec(line);
+    if (m) sums.set(m[2], m[1]);
+  }
+  return sums;
+}
+
+/** The files in `dir/files` against `dir/meta/SHA256SUMS` (the SHA256SUMS file itself aside). */
+export function sumProblems(dir) {
+  const sums = parseSums(readFileSync(join(dir, "meta", "SHA256SUMS"), "utf8"));
+  const files = readdirSync(join(dir, "files")).filter((f) => f !== "SHA256SUMS");
+  const problems = [];
+  if (sums.size === 0) problems.push("SHA256SUMS lists no file");
+  for (const f of files) {
+    if (!sums.has(f)) problems.push(`${f} is not in SHA256SUMS`);
+    else if (sha256(join(dir, "files", f)) !== sums.get(f)) problems.push(`${f} does not match SHA256SUMS`);
+  }
+  for (const f of sums.keys()) if (!files.includes(f)) problems.push(`SHA256SUMS lists ${f}, which is not in the release`);
+  return problems;
+}
+
+/** A release's assets (GitHub's JSON) against the verified SHA256SUMS: nothing added, removed or changed. */
+export function assetProblems(release, sumsText) {
+  const want = parseSums(sumsText);
+  want.set("SHA256SUMS", createHash("sha256").update(sumsText).digest("hex"));
+  const problems = [];
+  const seen = new Set();
+  for (const a of release.assets ?? []) {
+    seen.add(a.name);
+    if (!want.has(a.name)) problems.push(`the release has an unverified file: ${a.name}`);
+    else if (a.digest !== `sha256:${want.get(a.name)}`) problems.push(`${a.name} in the release is not the verified file (${a.digest ?? "no digest"})`);
+  }
+  for (const name of want.keys()) if (!seen.has(name)) problems.push(`the release lacks ${name}`);
+  return problems;
+}
+
+/**
+ * The newest published release (no draft, no pre-release) below `version` that has a file of the
+ * same kind and platform as `target`, with that file's name; null for a first release.
+ * `tagVersion` and `isNewer` are the updater's.
+ */
+export function previousRelease(releases, version, target, { tagVersion, isNewerVersion }) {
+  let best = null;
+  for (const r of releases) {
+    if (r.draft || r.prerelease) continue;
+    const v = tagVersion(r.tag_name, target.platform);
+    if (v === null || !isNewerVersion(version, v)) continue;
+    const asset = (r.assets ?? []).find((a) => sameTarget(classify(a.name), target));
+    if (asset && (best === null || isNewerVersion(v, best.version))) best = { version: v, release: r, asset: asset.name };
+  }
+  return best;
+}
+
+/** Why `updater` (ks-utility's appUpdate module) would not take `release` from `from` for `target`. */
+export function updaterProblems(updater, release, releases, repo, target, file, version, from, who) {
+  const problems = [];
+  const published = { ...release, draft: false };
+  if (published.prerelease) problems.push("the release is marked as a pre-release");
+  const list = [published, ...releases.filter((r) => r.tag_name !== published.tag_name)];
+  const found = updater.parseReleases
+    ? updater.parseReleases(list, repo, target.platform)
+    : updater.parseRelease(published, repo);
+  if (!found || found.version !== version) {
+    problems.push(`${who}: for ${target.platform} it finds ${found ? found.version : "no release"}, not ${version}`);
+    return problems;
+  }
+  if (target.platform === "chrome") {
+    if (from && !updater.isNewerVersion(found.version, from)) problems.push(`${who}: ${version} is not newer than ${from}`);
+    return problems;
+  }
+  // A phone never takes the TV build (Kotlin's updater leaves it out; say the same here).
+  const assets = target.platform === "android" ? found.assets.filter((a) => !TV.test(a.name)) : found.assets;
+  const asset = updater.pickAsset(assets, target.platform, repo);
+  if (from) {
+    const outcome = updater.decide(found, from, asset);
+    if (outcome.result !== "available") problems.push(`${who}: from ${from} the ${target.platform} outcome is ${outcome.result}, not an update`);
+  }
+  if (asset?.name !== file) problems.push(`${who}: for ${target.platform} it picks ${asset?.name ?? "no file"}, not ${file}`);
+  return problems;
+}
+
+/** The built version is a release to the updater: it checks by itself and is up to date with itself. */
+export function builtVersionProblems(updater, version) {
+  const problems = [];
+  if (updater.isDevBuild?.(version)) problems.push(`the updater takes ${version} for a DEV build`);
+  if (!updater.isCheckDue(true, version, null, Date.now())) problems.push(`an app of version ${version} would never check for updates`);
+  if (updater.isNewerVersion(version, version)) problems.push(`${version} counts as newer than itself`);
+  return problems;
+}
+
+/** Why an identity read from a production file is wrong, also against the previous release's file. */
+export function identityProblems(file, now, before = null) {
+  const problems = [];
+  if (now.id !== undefined) {
+    if (!now.id || !now.id.startsWith("com.ks.")) problems.push(`${file}: the ID ${now.id || "(none)"} does not start with com.ks.`);
+    else if (/\.(dev|debug)$/.test(now.id)) problems.push(`${file}: a DEV or debug ID, ${now.id}`);
+  }
+  if (!now.name) problems.push(`${file}: no product name`);
+  else if (/\b(DEV|debug)\b/i.test(now.name)) problems.push(`${file}: a DEV name, "${now.name}"`);
+  if (now.cert !== undefined && !now.cert) problems.push(`${file}: not signed, or the certificate cannot be read`);
+  if (before) {
+    for (const [k, what] of [["id", "ID"], ["name", "name"], ["cert", "signing certificate"], ["upgradeCode", "MSI UpgradeCode"]]) {
+      if (before[k] && now[k] !== before[k]) problems.push(`${file}: the ${what} is ${now[k] || "(none)"}; the previous release has ${before[k]} (production identities never change)`);
+    }
+    if (before.code && !(Number(now.code) > Number(before.code))) problems.push(`${file}: versionCode ${now.code} is not above the previous release's ${before.code}`);
+  }
+  return problems;
+}
+
+const run = (command, args, options = {}) => execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20, ...options }).trim();
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const colonless = (hex) => (hex ?? "").replaceAll(":", "").toLowerCase();
+
+function withDmg(file, use) {
+  const mount = mkdtempSync(join(tmpdir(), "ks-dmg-"));
+  run("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mount, file]);
+  try {
+    const bundle = readdirSync(mount).find((f) => f.endsWith(".app"));
+    if (!bundle) throw new Error(`${basename(file)} holds no .app`);
+    return use(join(mount, bundle), bundle);
+  } finally {
+    try { run("hdiutil", ["detach", mount, "-force"]); } catch { /* the runner is thrown away */ }
+  }
+}
+
+const plist = (app, key) => run("plutil", ["-extract", key, "raw", join(app, "Contents", "Info.plist")]);
+
+/** What a file says it is: id, name, cert, code, upgradeCode, version (those its kind has). */
+export function readIdentity(file, kind) {
+  if (kind === "apk") {
+    const badging = run(aapt2(), ["dump", "badging", file]);
+    const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
+    const tools = join(sdk, "build-tools");
+    const newest = readdirSync(tools).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
+    const signer = run(join(tools, newest, "apksigner"), ["verify", "--print-certs", file]);
+    return {
+      id: /^package: name='([^']*)'/m.exec(badging)?.[1],
+      code: /versionCode='(\d+)'/.exec(badging)?.[1],
+      name: /^application-label:'([^']*)'/m.exec(badging)?.[1],
+      cert: colonless(/certificate SHA-256 digest: ([0-9a-f]+)/i.exec(signer)?.[1]),
+    };
+  }
+  if (kind === "aab") {
+    const aab = readFileSync(file);
+    const verified = run("jarsigner", ["-verify", file]);
+    const printed = run("keytool", ["-J-Duser.language=en", "-printcert", "-jarfile", file]);
+    return {
+      id: aabAttribute(aab, "package"),
+      // The label is a resource reference in a bundle; the APK of the same build carries the name.
+      name: "(the APK's)",
+      cert: /jar verified/.test(verified) ? colonless(/SHA256:\s*([0-9A-Fa-f:]+)/.exec(printed)?.[1]) : "",
+    };
+  }
+  if (kind === "dmg") return withDmg(file, (app) => ({ id: plist(app, "CFBundleIdentifier"), name: plist(app, "CFBundleName"), version: plist(app, "CFBundleShortVersionString") }));
+  if (kind === "msi") return { name: msiProperty(file, "ProductName"), upgradeCode: msiProperty(file, "UpgradeCode"), version: msiProperty(file, "ProductVersion") };
+  if (kind === "exe") {
+    const out = powershell("$v = (Get-Item -LiteralPath $env:KS_FILE).VersionInfo; \"$($v.ProductName)`n$($v.ProductVersion)\"", { KS_FILE: resolve(file) }).split(/\r?\n/);
+    return { name: out[0]?.trim(), version: out[1]?.trim() };
+  }
+  if (kind === "extension") {
+    const entries = zipEntries(readFileSync(file));
+    const json = (n) => { const e = entries.find((x) => x.name === n); return e ? JSON.parse(e.data().toString("utf8")) : null; };
+    const manifest = json("manifest.json");
+    if (!manifest) throw new Error(`${basename(file)} has no manifest.json`);
+    let name = manifest.name;
+    const key = /^__MSG_(\w+)__$/.exec(name ?? "")?.[1];
+    if (key) name = json(`_locales/${manifest.default_locale}/messages.json`)?.[key]?.message;
+    return { name, version: manifest.version };
+  }
+  throw new Error(`${basename(file)}: a file type that cannot be read`);
+}
+
+/** The version and identity problems of one release file. `cert`: the production key's, for Android. */
+function fileProblems(file, kind, version, previousFile, cert) {
+  const name = basename(file);
+  const problems = [];
+  if (name.includes("-dev")) problems.push(`${name}: a DEV file name`);
+  // The same version check as in the build, on the draft's file. A dmg is read inside as well; an
+  // msi's app image exists only in the build, so here its ProductVersion and the installed app count.
+  if (kind === "apk" || kind === "aab" || kind === "dmg") {
+    const read = checkFile(file, version);
+    // A Tauri app has no launcher configuration; its version is the Info.plist's.
+    problems.push(...read.problems.filter((p) => !p.includes("no launcher configuration")));
+  }
+  const now = readIdentity(file, kind);
+  const before = previousFile ? readIdentity(previousFile, kind) : null;
+  console.log(`${name}: ${JSON.stringify(now)}`);
+  console.log(before ? `previous ${basename(previousFile)}: ${JSON.stringify(before)}` : `${name}: no previous release to compare with`);
+  problems.push(...identityProblems(name, now, before));
+  if (cert && (kind === "apk" || kind === "aab") && now.cert !== colonless(cert)) problems.push(`${name}: signed with ${now.cert || "nothing"}, not the release key ${colonless(cert)}`);
+  if (now.version !== undefined) {
+    // Windows writes an .exe's version with a fourth number.
+    const got = kind === "exe" ? now.version.replace(/^(\d+\.\d+\.\d+)\.0$/, "$1") : now.version;
+    const want = kind === "dmg" || kind === "msi" ? installerWant(version, got) : version;
+    if (got !== want) problems.push(`${name} reports version ${now.version}, not ${want}`);
+  }
+  return problems;
+}
+
+// ----- install and start -----
+
+const ALIVE_MS = 20_000;
+
+/** Starts `command` and requires it to be running after a while. */
+async function staysUp(what, command, args) {
+  const log = join(mkdtempSync(join(tmpdir(), "ks-start-")), "app.log");
+  const out = openSync(log, "w");
+  const child = spawn(command, args, { stdio: ["ignore", out, out] });
+  let exit = null;
+  child.on("exit", (code, signal) => { exit = signal ?? code; });
+  child.on("error", (e) => { exit = e.message; });
+  await sleep(ALIVE_MS);
+  closeSync(out);
+  const text = readFileSync(log, "utf8").slice(-4000);
+  if (exit !== null) return [`${what} ended within ${ALIVE_MS / 1000} s (${exit})\n${text}`];
+  child.kill("SIGKILL");
+  console.log(`${what}: still running after ${ALIVE_MS / 1000} s`);
+  return /Exception in thread "main"|NoClassDefFoundError|UnsatisfiedLinkError/.test(text) ? [`${what} reports an error while starting\n${text}`] : [];
+}
+
+async function startDmg(file, version) {
+  const apps = mkdtempSync(join(tmpdir(), "ks-apps-"));
+  const app = withDmg(file, (source, bundle) => { run("ditto", [source, join(apps, bundle)]); return join(apps, bundle); });
+  const installed = plist(app, "CFBundleShortVersionString");
+  console.log(`${basename(file)}: installed, reports ${installed}`);
+  const problems = installed === installerWant(version, installed) ? [] : [`${basename(file)}: the installed app reports ${installed}`];
+  return [...problems, ...(await staysUp(basename(file), join(app, "Contents", "MacOS", plist(app, "CFBundleExecutable")), []))];
+}
+
+const UNINSTALL = "@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')";
+
+async function startWindows(file, kind, version) {
+  const name = readIdentity(file, kind).name;
+  if (kind === "msi") powershell("$p = Start-Process msiexec -ArgumentList '/i',('\"' + $env:KS_FILE + '\"'),'/qn','/norestart' -Wait -PassThru; if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit 1 }", { KS_FILE: resolve(file) });
+  else powershell("$p = Start-Process -FilePath $env:KS_FILE -ArgumentList '/S' -Wait -PassThru; if ($p.ExitCode -ne 0) { exit 1 }", { KS_FILE: resolve(file) });
+  const entry = JSON.parse(powershell(`$e = Get-ItemProperty ${UNINSTALL} -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $env:KS_NAME } | Select-Object -First 1 DisplayVersion, InstallLocation; if ($null -eq $e) { 'null' } else { $e | ConvertTo-Json -Compress }`, { KS_NAME: name }));
+  if (!entry) return [`${basename(file)}: installed, but Windows lists no program "${name}"`];
+  console.log(`${basename(file)}: installed, Windows reports ${entry.DisplayVersion}`);
+  const problems = entry.DisplayVersion === installerWant(version, entry.DisplayVersion) ? [] : [`${basename(file)}: Windows reports the installed version ${entry.DisplayVersion}`];
+  // The program's own exe: the one in its folder that carries the product's name.
+  const exe = powershell(
+    "$dirs = @(\"$env:KS_DIR\".Trim([char]34), "+
+    "(Join-Path $env:ProgramFiles $env:KS_NAME), (Join-Path $env:LOCALAPPDATA $env:KS_NAME)) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }; " +
+    "$all = $dirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter *.exe } | Where-Object { $_.Name -notmatch '^unins' }; " +
+    "$best = @($all | Where-Object { $_.BaseName -eq $env:KS_NAME }) + @($all | Where-Object { $_.VersionInfo.ProductName -eq $env:KS_NAME }) + @($all); if ($best.Count) { $best[0].FullName }",
+    { KS_NAME: name, KS_DIR: entry.InstallLocation ?? "" });
+  if (!exe) return [...problems, `${basename(file)}: no program file found after installing`];
+  return [...problems, ...(await staysUp(basename(file), exe, []))];
+}
+
+async function startApk(file, previousFile, version) {
+  const adb = (...args) => run("adb", args, { timeout: 180_000 });
+  const { id } = readIdentity(file, "apk");
+  const problems = [];
+  try { adb("uninstall", id); } catch { /* not installed */ }
+  try {
+    // Over the previous release first: Android takes the update only with the same key and a higher code.
+    if (previousFile) adb("install", resolve(previousFile));
+    adb("install", "-r", resolve(file));
+  } catch (e) {
+    const text = `${e.stdout ?? ""}${e.stderr ?? ""}` || e.message;
+    if (text.includes("INSTALL_FAILED_NO_MATCHING_ABIS")) { console.log(`::notice::${basename(file)}: no native library for this emulator, not installed`); return []; }
+    return [`${basename(file)} does not install${previousFile ? ` over ${basename(previousFile)}` : ""}: ${text.trim()}`];
+  }
+  const installed = /versionName=(\S+)/.exec(adb("shell", "dumpsys", "package", id))?.[1];
+  console.log(`${basename(file)}: installed${previousFile ? ` over ${basename(previousFile)}` : ""}, Android reports ${installed}`);
+  if (installed !== version) problems.push(`${basename(file)}: Android reports the installed version ${installed}, not ${version}`);
+  const category = classify(basename(file)).platform === "google-tv" ? "LEANBACK_LAUNCHER" : "LAUNCHER";
+  adb("logcat", "-c");
+  try { adb("shell", "monkey", "-p", id, "-c", `android.intent.category.${category}`, "1"); } catch { problems.push(`${basename(file)}: no activity to start (${category})`); }
+  await sleep(ALIVE_MS);
+  let pid = "";
+  try { pid = adb("shell", "pidof", id); } catch { /* not running */ }
+  const crash = adb("logcat", "-d", "-b", "crash");
+  if (!pid || crash.includes(id)) problems.push(`${basename(file)} does not stay running${crash ? `\n${crash.slice(-4000)}` : ""}`);
+  else console.log(`${basename(file)}: running after ${ALIVE_MS / 1000} s`);
+  adb("uninstall", id);
+  return problems;
+}
+
+// ----- the commands -----
+
+async function updaterModule(ref) {
+  if (!ref) return import(new URL("../src/appUpdate.ts", import.meta.url).href);
+  const dir = mkdtempSync(join(tmpdir(), "ks-previous-utility-"));
+  run("git", ["clone", "-q", "--depth", "1", "--branch", ref, "-c", "advice.detachedHead=false", KS_UTILITY, dir]);
+  return import(pathToFileURL(join(dir, "typescript", "src", "appUpdate.ts")).href);
+}
+
+const json = (file) => JSON.parse(readFileSync(file, "utf8"));
+
+/** A DEV build has no release yet: the one its files would make, for the updater to read. */
+export function pretendRelease(dir, repo, tag) {
+  return {
+    tag_name: tag, draft: true, prerelease: false,
+    assets: readdirSync(join(dir, "files")).map((name) => ({
+      name, size: statSync(join(dir, "files", name)).size, digest: `sha256:${sha256(join(dir, "files", name))}`,
+      browser_download_url: `https://github.com/${repo}/releases/download/${tag}/${name}`,
+    })),
+  };
+}
+
+export async function command(name, o) {
+  const [owner, repoName] = o.repo.split("/");
+  const repo = { owner, name: repoName };
+  const filesDir = o.dir ? join(o.dir, "files") : null;
+  const meta = (f) => join(o.dir, "meta", f);
+  const all = () => readdirSync(filesDir).filter((f) => f !== "SHA256SUMS").map((f) => ({ f, target: classify(f) })).filter((x) => x.target);
+  const wanted = () => all().filter((x) => !o.only || o.only.includes(x.target.kind) || o.only.includes(x.target.platform));
+  const api = (path) => JSON.parse(run("gh", ["api", path]));
+  const releases = () => (existsSync(meta("releases.json")) ? json(meta("releases.json")) : api(`repos/${o.repo}/releases?per_page=100`));
+  const previousFile = (f) => (o.previous && existsSync(join(o.previous, f)) ? join(o.previous, f, readdirSync(join(o.previous, f))[0] ?? "") : null);
+  const problems = [];
+  const attempt = async (what, step) => {
+    try { problems.push(...(await step())); } catch (e) { problems.push(`${what} could not be checked: ${`${e.stderr ?? ""}`.trim() || e.message}`); }
+  };
+
+  if (name === "files") {
+    problems.push(...sumProblems(o.dir));
+    if (existsSync(meta("release.json"))) {
+      const release = json(meta("release.json"));
+      if (!release.draft) problems.push("the release is not a draft");
+      if (release.prerelease) problems.push("the release is marked as a pre-release");
+      problems.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8")));
+    }
+    if (all().length === 0) problems.push("no installable file in the release");
+  } else if (name === "updater") {
+    const updater = await updaterModule();
+    const release = existsSync(meta("release.json")) ? json(meta("release.json")) : pretendRelease(o.dir, o.repo, o.tag);
+    const list = releases();
+    problems.push(...builtVersionProblems(updater, o.version));
+    const modules = new Map();
+    for (const { f, target } of all().filter((x) => x.target.kind !== "aab")) {
+      await attempt(`${f}: the updater`, async () => {
+        const previous = previousRelease(list, o.version, target, updater);
+        const found = updaterProblems(updater, release, list, repo, target, f, o.version, previous?.version ?? null, "this updater");
+        const ref = /Built on ks-utility (v\d+\.\d+\.\d+)/.exec(previous?.release.body ?? "")?.[1];
+        if (!previous) console.log(`${f}: first release for ${target.platform}`);
+        else if (!ref) console.log(`::notice::${previous.release.tag_name} does not record its ks-utility version: only this updater was asked`);
+        else {
+          if (!modules.has(ref)) modules.set(ref, await updaterModule(ref));
+          found.push(...updaterProblems(modules.get(ref), release, list, repo, target, f, o.version, previous.version, `the updater of ${previous.release.tag_name} (ks-utility ${ref})`));
+        }
+        if (found.length === 0) console.log(`${f}: offered${previous ? ` to ${previous.version}` : ""}`);
+        return found;
+      });
+    }
+  } else if (name === "previous") {
+    const updater = await updaterModule();
+    const list = releases();
+    for (const { f, target } of wanted()) {
+      await attempt(`${f}: the previous release`, async () => {
+        const previous = previousRelease(list, o.version, target, updater);
+        if (!previous) { console.log(`${f}: no previous release`); return []; }
+        const dir = join(o.previous, f);
+        mkdirSync(dir, { recursive: true });
+        run("gh", ["release", "download", previous.release.tag_name, "--repo", o.repo, "--pattern", previous.asset, "--dir", dir, "--clobber"]);
+        console.log(`${f}: previous is ${previous.release.tag_name} / ${previous.asset}`);
+        return [];
+      });
+    }
+  } else if (name === "identity") {
+    if (wanted().length === 0) problems.push("no file of this runner's kinds in the release");
+    for (const { f, target } of wanted()) {
+      await attempt(f, async () => fileProblems(join(filesDir, f), target.kind, o.version, previousFile(f), o.cert));
+    }
+  } else if (name === "start") {
+    for (const { f, target } of wanted()) {
+      const file = join(filesDir, f);
+      if (target.kind === "apk") await attempt(f, () => startApk(file, previousFile(f), o.version));
+      else if (target.kind === "dmg") await attempt(f, () => startDmg(file, o.version));
+      else if (target.kind === "msi" || target.kind === "exe") await attempt(f, () => startWindows(file, target.kind, o.version));
+    }
+  } else if (name === "unchanged") {
+    const id = json(meta("release.json")).id;
+    const release = api(`repos/${o.repo}/releases/${id}`);
+    if (!release.draft) problems.push("the release is no longer a draft");
+    if (release.tag_name !== o.tag) problems.push(`the draft is for ${release.tag_name}, not ${o.tag}`);
+    problems.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8")));
+  } else if (name === "published") {
+    // GitHub's lists can lag a few seconds behind the change.
+    for (let tries = 0; ; tries++) {
+      const found = publishedProblems(api(`repos/${o.repo}/releases/tags/${o.tag}`), api(`repos/${o.repo}/releases/latest`), o.tag);
+      if (found.length === 0 || tries >= 5) { problems.push(...found); break; }
+      await sleep(10_000);
+    }
+  } else throw new Error(`unknown command ${name}`);
+  return problems;
+}
+
+/** After publishing: not a draft or pre-release; a plain tag is the latest, a platform tag is not. */
+export function publishedProblems(release, latest, tag) {
+  const problems = [];
+  if (release.draft) problems.push(`${tag} is still a draft`);
+  if (release.prerelease) problems.push(`${tag} is marked as a pre-release`);
+  const plain = /^v\d/.test(tag);
+  if (plain && latest.tag_name !== tag) problems.push(`the latest release is ${latest.tag_name}, not ${tag}`);
+  if (!plain && latest.tag_name === tag) problems.push(`${tag} is one platform's release, but is marked latest`);
+  return problems;
+}
+
+async function main(argv) {
+  const [name, ...rest] = argv;
+  const o = {};
+  for (let i = 0; i < rest.length; i++) {
+    const key = rest[i].replace(/^--/, "");
+    if (key === "report") o.report = true;
+    else o[key] = rest[++i];
+  }
+  o.only = o.only?.split(",");
+  if (!name || !o.repo || !o.tag || !/^\d+\.\d+\.\d+$/.test(o.version ?? "")) {
+    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--report]");
+    return 2;
+  }
+  let problems;
+  try { problems = await command(name, o); } catch (e) { problems = [`${name} could not run: ${e.message}`]; }
+  const level = o.report ? "warning" : "error";
+  for (const p of problems) console.log(`::${level}::release-verify ${name}: ${p.replaceAll("%", "%25").replaceAll("\r", "").replaceAll("\n", "%0A")}`);
+  console.log(`release-verify ${name}: ${problems.length ? `${problems.length} problem(s)${o.report ? " (DEV build: reported only)" : ""}` : "OK"}.`);
+  return problems.length && !o.report ? 1 : 0;
+}
+
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) process.exit(await main(process.argv.slice(2)));

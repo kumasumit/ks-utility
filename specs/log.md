@@ -1,5 +1,6 @@
 # 2026-11-29
 
+* **Update**: [Release workflow](release-workflow.md) "Draft, verify, publish" (new, for the next tag, the owner's decision): both release workflows create a draft release, verify those exact files (version, identity, signing, `SHA256SUMS`, attestations, the updater now and in the previous release, install and start), publish only after the verification and the owner's approval, check the releases API afterwards, and delete a draft that fails. [ks-suite-check](suite-check.md): production IDs and names, and an msi's `upgradeUuid`.
 * **Update**: [Release workflow](release-workflow.md) "DEV builds, approval and production" and "The built version" (new, for the next tag): a release no longer gets `ksDevVersion` (Kotlin) or `dev-version` (Tauri), and fails before publishing when a built file reports a DEV version or not the tag's (`typescript/tools/release-version.mjs`; Tauri: file names). [ks-suite-check](suite-check.md): a build file that reads `ksDevVersion` must read `ksVariant`. Found in KS JaiPlayer 1.12.0.
 
 # 2026-11-28

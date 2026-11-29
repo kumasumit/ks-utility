@@ -1,0 +1,146 @@
+// The release verification (typescript/tools/release-verify.mjs), and the order the release
+// workflows keep: draft, verify with a read-only token, approval, publish.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as updater from "../src/appUpdate.ts";
+// @ts-ignore: a plain JavaScript module
+import { assetProblems, builtVersionProblems, classify, command, identityProblems, parseSums, pretendRelease, previousRelease, publishedProblems, sumProblems, updaterProblems } from "../tools/release-verify.mjs";
+
+const repo = { owner: "kumasumit", name: "ks-app" };
+const hex = (s: string) => createHash("sha256").update(s).digest("hex");
+
+function release(tag: string, names: string[], extra: Record<string, unknown> = {}) {
+  return {
+    tag_name: tag, draft: false, prerelease: false, ...extra,
+    assets: names.map((name) => ({ name, size: name.length, digest: `sha256:${hex(name)}`, browser_download_url: `https://github.com/kumasumit/ks-app/releases/download/${tag}/${name}` })),
+  };
+}
+const files = (v: string) => [`ks-app-v${v}.apk`, `ks-app-v${v}-google-tv.apk`, `ks-app-v${v}-macos-arm64.dmg`, `ks-app-v${v}-macos-x64.dmg`, `ks-app-v${v}-windows-x64.msi`];
+
+test("each release file has a kind and a platform", () => {
+  assert.deepEqual(files("1.0.0").map((f) => `${classify(f).kind} ${classify(f).platform}`), ["apk android", "apk google-tv", "dmg macos-arm64", "dmg macos-x64", "msi windows-x64"]);
+  assert.deepEqual(classify("ks-app-extension-v1.0.0.zip"), { kind: "extension", platform: "chrome" });
+  assert.equal(classify("ffmpeg-7.1.tar.xz"), null);
+});
+
+function folder(contents: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "ks-verify-"));
+  mkdirSync(join(dir, "files"));
+  mkdirSync(join(dir, "meta"));
+  for (const [name, text] of Object.entries(contents)) writeFileSync(join(dir, "files", name), text);
+  writeFileSync(join(dir, "meta", "SHA256SUMS"), Object.entries(contents).map(([n, t]) => `${hex(t)}  ${n}\n`).join(""));
+  return dir;
+}
+
+test("SHA256SUMS must match the files, and the release must hold exactly them", () => {
+  const dir = folder({ "a.apk": "one", "b.dmg": "two" });
+  assert.deepEqual(sumProblems(dir), []);
+  writeFileSync(join(dir, "files", "a.apk"), "changed");
+  writeFileSync(join(dir, "files", "c.msi"), "new");
+  assert.match(sumProblems(dir).join(), /a\.apk does not match.*c\.msi is not in|c\.msi is not in.*a\.apk does not match/);
+
+  const sums = `${hex("one")}  a.apk\n`;
+  assert.equal(parseSums(sums).get("a.apk"), hex("one"));
+  const good = { assets: [{ name: "a.apk", digest: `sha256:${hex("one")}` }, { name: "SHA256SUMS", digest: `sha256:${hex(sums)}` }] };
+  assert.deepEqual(assetProblems(good, sums), []);
+  assert.match(assetProblems({ assets: [good.assets[0]] }, sums).join(), /lacks SHA256SUMS/);
+  assert.match(assetProblems({ assets: [...good.assets, { name: "x.exe" }] }, sums).join(), /unverified file: x\.exe/);
+  assert.match(assetProblems({ assets: [{ name: "a.apk", digest: "sha256:00" }, good.assets[1]] }, sums).join(), /not the verified file/);
+});
+
+test("the previous release is the newest published one below this version with such a file", () => {
+  const list = [
+    release("v1.3.0", files("1.3.0")),
+    release("v1.2.0", files("1.2.0"), { prerelease: true }),
+    release("windows-v1.1.5", ["ks-app-v1.1.5-windows-x64.msi"]),
+    release("v1.1.0", files("1.1.0")),
+    release("v1.0.9", files("1.0.9"), { draft: true }),
+  ];
+  const find = (name: string) => previousRelease(list, "1.3.0", classify(name), updater);
+  assert.equal(find("x.apk").version, "1.1.0", "not itself, a pre-release or a draft");
+  assert.equal(find("x.apk").asset, "ks-app-v1.1.0.apk");
+  assert.equal(find("x-windows-x64.msi").version, "1.1.5");
+  assert.equal(previousRelease(list, "1.0.0", classify("x.apk"), updater), null, "a first release");
+});
+
+test("this updater and the previous one must take the release", () => {
+  const draft = release("v1.2.0", files("1.2.0"), { draft: true });
+  const list = [release("v1.1.0", files("1.1.0"))];
+  for (const name of files("1.2.0")) {
+    assert.deepEqual(updaterProblems(updater, draft, list, repo, classify(name), name, "1.2.0", "1.1.0", "u"), [], name);
+  }
+  const apk = classify("x.apk");
+  const marked = updaterProblems(updater, { ...draft, prerelease: true }, list, repo, apk, "ks-app-v1.2.0.apk", "1.2.0", "1.1.0", "u");
+  assert.match(marked.join(), /pre-release/);
+  assert.match(marked.join(), /finds 1\.1\.0, not 1\.2\.0/);
+  const noDigest = { ...draft, assets: draft.assets.map((a) => ({ ...a, digest: null })) };
+  assert.match(updaterProblems(updater, noDigest, list, repo, apk, "ks-app-v1.2.0.apk", "1.2.0", "1.1.0", "u").join(), /noInstaller|picks no file/);
+  assert.deepEqual(builtVersionProblems(updater, "1.12.0"), []);
+  assert.match(builtVersionProblems(updater, "1.12.0-dev+9d9a815").join(), /DEV build/);
+});
+
+test("production identities: com.ks, no DEV name, signed, and the same as before", () => {
+  const good = { id: "com.ks.app", name: "KS App", cert: "aa", code: "10200" };
+  assert.deepEqual(identityProblems("f", good, { ...good, code: "10100" }), []);
+  assert.deepEqual(identityProblems("f", { name: "KS App", upgradeCode: "{1}" }, null), []);
+  assert.match(identityProblems("f", { ...good, id: "com.ks.app.dev" }).join(), /DEV or debug ID/);
+  assert.match(identityProblems("f", { ...good, name: "KS App DEV" }).join(), /DEV name/);
+  assert.match(identityProblems("f", { ...good, cert: "" }).join(), /not signed/);
+  assert.match(identityProblems("f", good, { ...good, cert: "bb", code: "10100" }).join(), /signing certificate is aa/);
+  assert.match(identityProblems("f", good, good).join(), /versionCode 10200 is not above/);
+  assert.match(identityProblems("f", { name: "KS App", upgradeCode: "{2}" }, { name: "KS App", upgradeCode: "{1}" }).join(), /UpgradeCode/);
+});
+
+test("after publishing: published, no pre-release, and latest only for a plain tag", () => {
+  const ok = { draft: false, prerelease: false };
+  assert.deepEqual(publishedProblems(ok, { tag_name: "v1.2.0" }, "v1.2.0"), []);
+  assert.deepEqual(publishedProblems(ok, { tag_name: "v1.2.0" }, "mac-v1.3.0"), []);
+  assert.match(publishedProblems({ draft: true, prerelease: true }, { tag_name: "v1.1.0" }, "v1.2.0").join(), /still a draft.*pre-release.*latest release is v1\.1\.0/);
+  assert.match(publishedProblems(ok, { tag_name: "mac-v1.3.0" }, "mac-v1.3.0").join(), /marked latest/);
+});
+
+test("the files and updater commands on a release folder", async () => {
+  const contents = Object.fromEntries(files("1.2.0").map((n) => [n, n]));
+  const dir = folder(contents);
+  const o = { dir, repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0" };
+  writeFileSync(join(dir, "meta", "releases.json"), JSON.stringify([release("v1.1.0", files("1.1.0"))]));
+  assert.deepEqual(await command("files", o), []);
+  assert.deepEqual(await command("updater", o), []);
+  const draft = pretendRelease(dir, o.repo, o.tag);
+  draft.assets.push({ name: "SHA256SUMS", digest: `sha256:${hex(readFileSync(join(dir, "meta", "SHA256SUMS"), "utf8"))}` } as any);
+  writeFileSync(join(dir, "meta", "release.json"), JSON.stringify(draft));
+  assert.deepEqual(await command("files", o), []);
+  writeFileSync(join(dir, "meta", "release.json"), JSON.stringify({ ...draft, draft: false, prerelease: true }));
+  assert.match((await command("files", o)).join(), /not a draft.*pre-release/);
+});
+
+/** The jobs of a workflow: name and text. */
+function jobs(name: string): Map<string, string> {
+  const text = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+  const parts = text.slice(text.indexOf("\njobs:\n")).split(/\n  (?=[\w-]+:\n)/).slice(1);
+  return new Map(parts.map((p) => [p.slice(0, p.indexOf(":")), p]));
+}
+
+test("both release workflows: draft, verify read-only, approve, publish", () => {
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
+    const all = jobs(name);
+    assert.match(all.get("draft")!, /gh release create .*--draft /, name);
+    for (const [job, text] of all) {
+      assert.equal(/gh release create/.test(text), job === "draft", `${name} ${job}: only the draft job creates a release`);
+      assert.equal(/\n    environment: production/.test(text), job === "publish", `${name} ${job}: approval at publish only`);
+      if (job.startsWith("verify-")) {
+        assert.doesNotMatch(text, /: write\b/, `${name} ${job} is read-only`);
+        assert.match(all.get("publish")!, new RegExp(`needs\\.${job}\\.result == 'success'`), `${name}: publish waits for ${job}`);
+        // The step that runs the app has no token.
+        for (const step of text.split("\n      - ")) if (/verify start/.test(step)) assert.doesNotMatch(step, /GH_TOKEN|github\.token/, `${name} ${job}`);
+      }
+    }
+    assert.doesNotMatch(all.get("publish")!, /upload-artifact|gradlew|gh release (create|upload)/, `${name}: nothing is rebuilt or replaced`);
+    assert.match(all.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published/);
+    assert.match(all.get("discard")!, /gh release delete/);
+  }
+});

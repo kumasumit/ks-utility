@@ -11,7 +11,7 @@
 // folder the msi was packed from, whose launcher configuration and jars are read.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +26,9 @@ export function versionProblem(what, expected, found) {
 
 /** jpackage needs MAJOR >= 1, so the installers of a 0.x app are numbered 1.0.0. */
 export const installerVersion = (expected) => (expected.startsWith("0.") ? "1.0.0" : expected);
+
+/** The number an installer should show: X.Y.Z (Tauri), or jpackage's 1.0.0 for a 0.x app. */
+export const installerWant = (expected, found) => (found === expected ? expected : installerVersion(expected));
 
 /** The entries of a zip (an AAB or a jar): name and a function giving the content. */
 export function zipEntries(zip) {
@@ -56,18 +59,20 @@ export function zipEntries(zip) {
 }
 
 /**
- * versionName in an AAB's manifest, which is a protocol buffer: in the attribute the name
- * (field 2) is followed by the value (field 3, tag 0x1a, one length byte, the text).
+ * An attribute of an AAB's manifest, which is a protocol buffer: the attribute's name (field 2)
+ * is followed by its value (field 3, tag 0x1a, one length byte, the text).
  */
-export function aabVersionName(aab) {
+export function aabAttribute(aab, attribute) {
   const manifest = zipEntries(aab).find((e) => e.name === "base/manifest/AndroidManifest.xml")?.data();
   if (!manifest) return null;
-  for (let at = manifest.indexOf("versionName"); at >= 0; at = manifest.indexOf("versionName", at + 1)) {
-    const v = at + "versionName".length;
+  for (let at = manifest.indexOf(attribute); at >= 0; at = manifest.indexOf(attribute, at + 1)) {
+    const v = at + attribute.length;
     if (manifest[v] === 0x1a && manifest[v + 1] < 0x80) return manifest.toString("utf8", v + 2, v + 2 + manifest[v + 1]);
   }
   return null;
 }
+
+export const aabVersionName = (aab) => aabAttribute(aab, "versionName");
 
 function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -111,7 +116,7 @@ export function appProblems(what, dir, expected) {
 
 const run = (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-function aapt2() {
+export function aapt2() {
   const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
   if (!sdk) throw new Error("ANDROID_HOME is not set");
   const tools = join(sdk, "build-tools");
@@ -119,18 +124,24 @@ function aapt2() {
   return join(tools, newest, process.platform === "win32" ? "aapt2.exe" : "aapt2");
 }
 
-function msiProductVersion(file) {
+/** Runs a PowerShell script (passed encoded, so no quoting changes it) and returns its output. */
+export function powershell(script, env = {}) {
+  const encoded = Buffer.from(`$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; ${script}`, "utf16le").toString("base64");
+  return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } }).trim();
+}
+
+/** A property of an msi (ProductVersion, ProductName, UpgradeCode). */
+export function msiProperty(file, property) {
+  if (!/^\w+$/.test(property)) throw new Error(`not an msi property: ${property}`);
   const script = [
     "$i = New-Object -ComObject WindowsInstaller.Installer",
     "$db = $i.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $i, @($env:KS_MSI, 0))",
-    "$v = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @(\"SELECT Value FROM Property WHERE Property='ProductVersion'\"))",
+    `$v = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT Value FROM Property WHERE Property='${property}'"))`,
     "$v.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $v, $null) | Out-Null",
     "$r = $v.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $v, $null)",
     "$r.GetType().InvokeMember('StringData', 'GetProperty', $null, $r, 1)",
   ].join("; ");
-  return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
-    encoding: "utf8", env: { ...process.env, KS_MSI: resolve(file) },
-  }).trim();
+  return powershell(script, { KS_MSI: resolve(file) });
 }
 
 /** Reads one built file: lines of what it reports, and the problems a release has with it. */
@@ -138,9 +149,9 @@ export function checkFile(file, expected, { appImage = null } = {}) {
   const name = basename(file);
   const lines = [];
   const problems = [];
-  const see = (what, found, want = expected) => {
+  const see = (what, found, want = () => expected) => {
     lines.push(`${what}: ${found || "none"}`);
-    const p = versionProblem(what, want, found);
+    const p = versionProblem(what, want(expected, found), found);
     if (p) problems.push(p);
   };
   const app = (dir) => {
@@ -160,14 +171,14 @@ export function checkFile(file, expected, { appImage = null } = {}) {
       const bundle = readdirSync(mount).find((f) => f.endsWith(".app"));
       if (!bundle) throw new Error(`${name} holds no .app`);
       const contents = join(mount, bundle, "Contents");
-      see(`${name} CFBundleShortVersionString`, run("plutil", ["-extract", "CFBundleShortVersionString", "raw", join(contents, "Info.plist")]), installerVersion(expected));
+      see(`${name} CFBundleShortVersionString`, run("plutil", ["-extract", "CFBundleShortVersionString", "raw", join(contents, "Info.plist")]), installerWant);
       app(join(contents, "app"));
     } finally {
       run("hdiutil", ["detach", mount]);
       try { rmdirSync(mount); } catch { /* the runner is thrown away */ }
     }
   } else if (file.endsWith(".msi")) {
-    see(`${name} ProductVersion`, msiProductVersion(file), installerVersion(expected));
+    see(`${name} ProductVersion`, msiProperty(file, "ProductVersion"), installerWant);
     if (appImage && existsSync(appImage)) app(appImage);
     else problems.push(`${name}: no app image to read the app's own version from (--app-image)`);
   } else {
@@ -206,4 +217,4 @@ function main(argv) {
   return bad ? 1 : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exit(main(process.argv.slice(2)));
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) process.exit(main(process.argv.slice(2)));
