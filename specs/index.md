@@ -24,6 +24,10 @@ okf_version: "0.2"
 * [Utilities](utilities.md) - The utilities KS Utility provides in each language, and what each one is for.
 * [How apps depend on KS Utility](usage.md) - The dependency mechanism for each kind of app, and the steps to move an app to a newer commit.
 
+# Plans
+
+* [One module per helper](plan-modules.md) - Draft, awaiting the owner's approval: each helper its own module, feature or export, so an app depends only on what it uses, with no app changed.
+
 # Policies
 
 * [Rules](rules.md) - What may go into KS Utility and the rules every utility must keep.
