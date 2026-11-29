@@ -1,5 +1,6 @@
 # 2026-11-29
 
+* **Update**: [Release workflow](release-workflow.md) "Faster DEV builds": `native-cache-env` names a variable the app's build reads for a cache folder kept between DEV builds (never set in a release).
 * **Update**: [Release workflow](release-workflow.md) "Faster DEV builds" (new, for the next tag): DEV builds write and read Gradle's cache and an optional native cache, and may leave out tests the app's CI passed for the commit; releases and production rehearsals use no cache and always test.
 * **Update**: [Usage](usage.md): `v0.20.0` tagged at `d735e0a`, with the owner's approval of that commit.
 * **Update**: fix in both release workflows ([Release workflow](release-workflow.md) "Production rehearsal"): the rehearsal's draft names no target commit; the first rehearsal stopped there with HTTP 403.

@@ -11,7 +11,8 @@ test("production builds use no cache; only dev writes Gradle's", () => {
   assert.equal(count(/uses: gradle\/actions\/setup-gradle@/g), 3);
   assert.equal(count(/cache-disabled: \$\{\{ needs\.version\.outputs\.prod == 'true' \}\}/g), 3);
   assert.equal(count(/cache-read-only: \$\{\{ github\.ref != 'refs\/heads\/dev' \}\}/g), 3);
-  assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && inputs\.native-cache-paths != ''/g), 3);
+  assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && \(inputs\.native-cache-paths != '' \|\| inputs\.native-cache-env != ''\)/g), 3);
+  assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && inputs\.native-cache-env != ''/g), 3, "the variable too is for DEV builds only");
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && github\.ref == 'refs\/heads\/dev' && steps\.native\.outcome == 'success'/g), 3);
 });
 

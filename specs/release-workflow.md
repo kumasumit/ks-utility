@@ -258,7 +258,7 @@ From `v0.21.0`. A DEV build is made to be quick; a release and a production rehe
 | What | DEV build | Release, production rehearsal |
 |---|---|---|
 | Gradle's cache (dependencies, wrapper, build cache), by `setup-gradle` | Written by runs on `dev`, read by every DEV build | No cache at all |
-| `native-cache-paths` | Restored; saved by runs on `dev`, keyed on the system, chip and `native-cache-files` | Not used |
+| `native-cache-paths`, `native-cache-env` | Restored; saved by runs on `dev`, keyed on the system, chip and `native-cache-files` | Not used |
 | Tests the app's CI passed for the same commit | Left out, for the builds in `ci-tested` | Always run |
 | Build and release-file artifacts | Not compressed again | The same |
 
@@ -269,7 +269,8 @@ Inputs of `kotlin-app-release.yml`:
 | `ci-workflow` | The app's CI workflow file, e.g. `ci.yml`. The version job asks GitHub for a successful run of it (a push or a manual run) for the commit. No answer, or none yet: the DEV build tests |
 | `ci-tested` | `android`, `mac`, `windows`, space-separated: only a build whose test tasks that CI runs **in full on the same system** |
 | `native-cache-paths` | Folders to keep, one per line: only what the app's build checks against a pinned hash before using, such as a download folder |
-| `native-cache-files` | The files that pin those sources, one glob per line |
+| `native-cache-env` | The name of a variable (ending `_CACHE` or `_CACHE_DIR`) the app's build reads: in a DEV build it holds a folder kept between runs. For a build that keeps its own compiled output there (FFmpeg), checked or keyed by the app; a release finds the variable unset and builds from source |
+| `native-cache-files` | The files that pin those sources, one glob per line. The cache is also keyed on the system and chip, not on the runner image's toolchain |
 
 What an app does:
 

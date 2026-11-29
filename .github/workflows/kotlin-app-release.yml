@@ -106,8 +106,12 @@ on:
         description: "DEV builds only: folders to keep between runs, one per line, for what the app downloads or builds from pinned sources and checks by hash (e.g. build/ffmpeg-download)."
         type: string
         default: ""
+      native-cache-env:
+        description: "DEV builds only: the name of a variable ending in _CACHE or _CACHE_DIR that the app's build reads; it is set to a folder that is kept between runs like native-cache-paths."
+        type: string
+        default: ""
       native-cache-files:
-        description: "The files that pin those sources (globs, one per line, e.g. gradle/bundled-ffmpeg.gradle.kts); a change in them starts a new cache. Needed with native-cache-paths."
+        description: "The files that pin those sources (globs, one per line, e.g. gradle/bundled-ffmpeg.gradle.kts); a change in them starts a new cache. Needed with native-cache-paths and native-cache-env."
         type: string
         default: ""
       node:
@@ -624,12 +628,21 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: The app's native cache folder
+        if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
+        env:
+          NAME: ${{ inputs.native-cache-env }}
+        run: |
+          [[ "$NAME" =~ ^[A-Z][A-Z0-9_]*_CACHE(_DIR)?$ ]] || { echo "::error::native-cache-env must name a variable ending in _CACHE or _CACHE_DIR."; exit 1; }
+          echo "$NAME=$GITHUB_WORKSPACE/.ks-native-cache" >> "$GITHUB_ENV"
       - name: Restore the native sources and builds
         id: native
-        if: needs.version.outputs.prod != 'true' && inputs.native-cache-paths != '' && inputs.native-cache-files != ''
+        if: needs.version.outputs.prod != 'true' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ inputs.native-cache-paths }}
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ks-native-android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
 
       # The keystore goes into the runner's temp folder, readable by this user only, and is
@@ -757,7 +770,9 @@ jobs:
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ inputs.native-cache-paths }}
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
@@ -847,12 +862,21 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: The app's native cache folder
+        if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
+        env:
+          NAME: ${{ inputs.native-cache-env }}
+        run: |
+          [[ "$NAME" =~ ^[A-Z][A-Z0-9_]*_CACHE(_DIR)?$ ]] || { echo "::error::native-cache-env must name a variable ending in _CACHE or _CACHE_DIR."; exit 1; }
+          echo "$NAME=$GITHUB_WORKSPACE/.ks-native-cache" >> "$GITHUB_ENV"
       - name: Restore the native sources and builds
         id: native
-        if: needs.version.outputs.prod != 'true' && inputs.native-cache-paths != '' && inputs.native-cache-files != ''
+        if: needs.version.outputs.prod != 'true' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ inputs.native-cache-paths }}
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ks-native-mac-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
       - name: Tests
         if: inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'mac'))
@@ -877,7 +901,9 @@ jobs:
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ inputs.native-cache-paths }}
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
@@ -949,12 +975,21 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: The app's native cache folder
+        if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
+        env:
+          NAME: ${{ inputs.native-cache-env }}
+        run: |
+          [[ "$NAME" =~ ^[A-Z][A-Z0-9_]*_CACHE(_DIR)?$ ]] || { echo "::error::native-cache-env must name a variable ending in _CACHE or _CACHE_DIR."; exit 1; }
+          echo "$NAME=$GITHUB_WORKSPACE/.ks-native-cache" >> "$GITHUB_ENV"
       - name: Restore the native sources and builds
         id: native
-        if: needs.version.outputs.prod != 'true' && inputs.native-cache-paths != '' && inputs.native-cache-files != ''
+        if: needs.version.outputs.prod != 'true' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ inputs.native-cache-paths }}
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ks-native-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
       - name: Tests
         if: inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'windows'))
@@ -978,7 +1013,9 @@ jobs:
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ inputs.native-cache-paths }}
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
