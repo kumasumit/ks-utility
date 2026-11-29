@@ -1,0 +1,76 @@
+package com.ks.jaiplayer.ui
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
+import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
+import com.ks.jaiplayer.android.ExoPlayerEngine
+import com.ks.jaiplayer.player.PlayerEngine
+
+@Composable
+actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean) {
+    val player = (engine as? ExoPlayerEngine)?.player ?: return
+    var aspect by remember { mutableFloatStateOf(0f) }
+    var cues by remember { mutableStateOf(emptyList<Cue>()) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                }
+            }
+
+            override fun onCues(cueGroup: CueGroup) {
+                cues = cueGroup.cues
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+        val surface = when {
+            aspect <= 0f -> Modifier.fillMaxSize()
+            // Fill: the side that is too short is stretched to the edge, the other overflows and is cut.
+            fill -> {
+                val boxAspect = maxWidth / maxHeight
+                if (aspect > boxAspect) Modifier.requiredSize(maxHeight * aspect, maxHeight)
+                else Modifier.requiredSize(maxWidth, maxWidth / aspect)
+            }
+            else -> Modifier.aspectRatio(aspect)
+        }
+        // Where the picture is in the window: picture-in-picture animates from there.
+        Box(surface.onGloballyPositioned { VideoBounds.update(it.boundsInWindow()) }, contentAlignment = Alignment.Center) {
+            PlayerSurface(player = player, surfaceType = SURFACE_TYPE_SURFACE_VIEW, modifier = Modifier.matchParentSize())
+            Subtitles(cues)
+        }
+    }
+}
+
+/** The video's bounds in the window, for picture-in-picture's source rectangle hint (phone). */
+object VideoBounds {
+    @Volatile var rect: android.graphics.Rect? = null
+        private set
+
+    internal fun update(r: androidx.compose.ui.geometry.Rect) {
+        rect = if (r.isEmpty) null else android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+    }
+}
