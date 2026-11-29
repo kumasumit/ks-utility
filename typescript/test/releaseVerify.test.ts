@@ -141,6 +141,20 @@ test("release notes call the beta platforms Beta, and only those the release hol
   assert.equal(tauri("windows", "mac"), "");
 });
 
+test("known limits go into the notes, a platform's only with that platform", () => {
+  const w = readFileSync(new URL("../../.github/workflows/kotlin-app-release.yml", import.meta.url), "utf8");
+  const script = w.slice(w.indexOf("# release-limits script: begin"), w.indexOf("# release-limits script: end"));
+  const run = (LIMITS: string, WINDOWS: string, PLATFORM = "all") => {
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", script], { encoding: "utf8", env: { PATH: process.env.PATH, LIMITS, WINDOWS, PLATFORM, MAC: "true", ANDROID: "true" } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const limits = "Works offline only.\nwindows: Without NVIDIA or AMD, conversion may run in software; `$(echo x)` stays text.\n\n";
+  assert.equal(run(limits, "true"), "- Known limit: Works offline only.\n- Known limit (Windows): Without NVIDIA or AMD, conversion may run in software; `$(echo x)` stays text.\n");
+  assert.equal(run(limits, "false", "mac"), "- Known limit: Works offline only.\n");
+  assert.equal(run("", "true"), "");
+});
+
 test("the files and updater commands on a release folder", async () => {
   const contents = Object.fromEntries(files("1.2.0").filter((n) => !n.includes("macos-x64")).map((n) => [n, n]));
   const dir = folder(contents);

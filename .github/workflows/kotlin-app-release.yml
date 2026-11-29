@@ -118,6 +118,10 @@ on:
         description: "Platforms whose release notes call them Beta, space-separated (android google-tv mac windows). Windows is one until the owner has tested the app by hand on a real PC: pass \"\" only with that pass recorded in specs/progress.md (ks-suite-check)."
         type: string
         default: "windows"
+      known-limits:
+        description: "Known limits for the release notes, one per line. A line starting \"windows: \", \"mac: \", \"android: \" or \"google-tv: \" appears only in a release with that platform."
+        type: string
+        default: ""
       node:
         description: "Set up Node (the ks-utility language-file tools need it)."
         type: boolean
@@ -1160,6 +1164,7 @@ jobs:
           MAC: ${{ needs.version.outputs.mac }}
           WINDOWS: ${{ needs.version.outputs.windows }}
           BETA: ${{ inputs.beta-platforms }}
+          LIMITS: ${{ inputs.known-limits }}
         run: |
           # A draft left by an earlier run is replaced; a published release is never changed.
           if state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
@@ -1180,6 +1185,20 @@ jobs:
             if beta mac && [ "$MAC" = true ]; then echo "- **macOS: Beta**, $note"; fi
             if beta windows && [ "$WINDOWS" = true ]; then echo "- **Windows: Beta**, $note"; fi
             # release-beta script: end
+            # release-limits script: begin
+            while IFS= read -r line; do
+              line="${line%$'\r'}"; [ -n "${line//[[:space:]]/}" ] || continue
+              platform=""
+              if [[ "$line" =~ ^(android|google-tv|mac|windows):[[:space:]]*(.*)$ ]]; then platform="${BASH_REMATCH[1]}"; line="${BASH_REMATCH[2]}"; fi
+              case "$platform" in
+                "") echo "- Known limit: $line" ;;
+                android) [ "$ANDROID" != true ] || [[ "$PLATFORM" == google-tv ]] || echo "- Known limit (Android): $line" ;;
+                google-tv) [ "$ANDROID" != true ] || [[ "$PLATFORM" == android ]] || echo "- Known limit (Google TV): $line" ;;
+                mac) [ "$MAC" != true ] || echo "- Known limit (macOS): $line" ;;
+                windows) [ "$WINDOWS" != true ] || echo "- Known limit (Windows): $line" ;;
+              esac
+            done <<< "${LIMITS:-}"
+            # release-limits script: end
             echo "- SHA256SUMS lists the SHA-256 of every file; each file also has a build-provenance attestation."
           } > notes.md
           cat notes.md
