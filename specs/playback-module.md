@@ -29,8 +29,9 @@ Windows). It has no screens, navigation, settings storage or plugins. Coordinate
 Calls return at once and an engine never throws for media it cannot play: it reports `Error`.
 
 **Limits (open):**
-- **HLS and DASH on Android do not play yet:** they need `androidx.media3:media3-exoplayer-hls`
-  (and `-dash`), a new dependency waiting for the owner's approval. Progressive http(s) plays.
+- **HLS** plays on Android and Google TV (`media3-exoplayer-hls`, recognised by the `.m3u8` ending;
+  checked with a local server on a Pixel 11 and the phone and Google TV emulators). **DASH does not play on
+  Android** (it would need `media3-exoplayer-dash`).
 - Desktop plays http(s), HLS included (checked with a local server). A stream decodes in software,
   its colours are guessed from the picture's size (no HDR information is read), and a stream that
   never starts is reported as `Error` (`CannotOpen`).
@@ -63,7 +64,7 @@ Calls return at once and an engine never throws for media it cannot play: it rep
   (LGPL 2.1: ship the licence text and offer the source and build script; Dolby patent notes apply);
   on desktop, libVLC and its plugins (LGPL 2.1) and JNA (Apache 2.0 or LGPL). Media3, Compose and
   kotlinx are Apache 2.0. The module's own code is MIT.
-- **Added size:** Android: a minimal R8 host app is 2.47 MB, of which the FFmpeg libraries are
+- **Added size:** Android: a minimal R8 host app is 2.53 MB (2.47 MB before HLS), of which the FFmpeg libraries are
   0.65 MB (arm64) and 0.52 MB (32-bit ARM) and the code about 0.63 MB compressed. Desktop: the
   module's jar 0.2 MB, JNA 1.9 MB, the Compose and coroutines jars if the host lacks them (about
   21 MB in all for a host with none), the bundled libVLC about 50 MB on disk on macOS, and the video

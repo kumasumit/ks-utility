@@ -54,6 +54,8 @@ kotlin {
             // In the API: ExoPlayerEngine.player, for a host's media session.
             api(libs.media3.exoplayer)
             implementation(libs.compose.material3)
+            // HLS streams: ExoPlayer picks it up for .m3u8 links.
+            implementation(libs.media3.exoplayer.hls)
             implementation(libs.media3.ui.compose)
             implementation(libs.kotlinx.coroutines.android)
             // AC-3 and E-AC-3 when the device has no working decoder (specs/plan-audio-codecs.md).
