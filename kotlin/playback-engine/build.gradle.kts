@@ -10,6 +10,15 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.android.kmp.library)
     alias(libs.plugins.android.library) apply false // ffmpeg/
+    alias(libs.plugins.android.application) apply false // sample-host/
+    alias(libs.plugins.kotlin.jvm) apply false // sample-host/
+    alias(libs.plugins.binary.compatibility)
+}
+
+// The public API is written down in api/: `./gradlew apiCheck` fails on a change to it, and
+// `./gradlew apiDump` records an intended one (specs/playback-contract.md).
+apiValidation {
+    ignoredProjects += listOf("ffmpeg", "desktop", "android")
 }
 
 // The coordinates a host app's included build resolves: com.ks:playback-engine.

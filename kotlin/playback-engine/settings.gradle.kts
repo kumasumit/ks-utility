@@ -23,3 +23,6 @@ dependencyResolutionManagement {
 rootProject.name = "playback-engine"
 
 include(":ffmpeg")
+
+// Only when this build is run by itself: a host that includes it gets the engine alone.
+if (gradle.parent == null) include(":sample-host:desktop", ":sample-host:android")

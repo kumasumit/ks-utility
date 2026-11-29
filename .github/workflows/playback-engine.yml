@@ -1,0 +1,95 @@
+name: Playback engine
+
+# Builds and tests kotlin/playback-engine, only when it changes (specs/playback-module.md).
+on:
+  push:
+    branches: [dev]
+    paths: ["kotlin/playback-engine/**", ".github/workflows/playback-engine.yml"]
+  pull_request:
+    paths: ["kotlin/playback-engine/**", ".github/workflows/playback-engine.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playback-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: kotlin/playback-engine
+
+jobs:
+  android:
+    name: Android, API and desktop unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+      - name: Public API unchanged, unit tests, both libraries, and a host with R8
+        run: ./gradlew apiCheck desktopTest assemble :sample-host:android:assembleRelease
+
+  macos:
+    name: macOS playback
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+      - name: The video layer compiles
+        run: |
+          xcrun clang -fobjc-arc -O2 -Wall -dynamiclib -arch arm64 -mmacosx-version-min=11.0 \
+            -framework AppKit -framework AVFoundation -framework AVKit -framework CoreMedia \
+            -framework CoreVideo -framework QuartzCore -o "$RUNNER_TEMP/libjaivideolayer.dylib" native/JaiVideoLayer.m
+      # Test media made here, so no film is ever copied into the repository.
+      - name: Test media
+        run: |
+          which ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          ffmpeg -v error -y -f lavfi -i testsrc2=s=1280x720:r=30:d=70 -f lavfi -i sine=f=440:d=70 -f lavfi -i sine=f=880:d=70 \
+            -map 0 -map 1 -map 2 -c:v libx264 -pix_fmt yuv420p -g 30 -c:a aac "$RUNNER_TEMP/two-audio.mp4"
+          mkdir -p "$RUNNER_TEMP/hls"
+          ffmpeg -v error -y -i "$RUNNER_TEMP/two-audio.mp4" -map 0:v -map 0:a:0 -c copy -f hls -hls_time 4 -hls_playlist_type vod "$RUNNER_TEMP/hls/index.m3u8"
+      - name: The sample host bundles libVLC and plays
+        run: ./gradlew :sample-host:desktop:run "-Pmedia=$RUNNER_TEMP/two-audio.mp4"
+      - name: Tests with libVLC
+        run: |
+          export JAIPLAYER_TEST_VLC="$PWD/sample-host/desktop/build/vlc-resources/common/vlc"
+          export JAIPLAYER_TEST_MEDIA="$RUNNER_TEMP/two-audio.mp4" JAIPLAYER_TEST_HLS="$RUNNER_TEMP/hls"
+          ./gradlew desktopTest
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+      - name: Unit tests, and the sample host bundles and loads libVLC
+        run: ./gradlew desktopTest :sample-host:desktop:run
