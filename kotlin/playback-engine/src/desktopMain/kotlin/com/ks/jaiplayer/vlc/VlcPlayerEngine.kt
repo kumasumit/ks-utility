@@ -11,6 +11,7 @@ import com.ks.jaiplayer.player.PlayerError
 import com.ks.jaiplayer.player.Track
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import com.ks.jaiplayer.net.PinnedProxy
 import com.ks.jaiplayer.net.classifyStreamFailure
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -133,20 +134,21 @@ class VlcPlayerEngine private constructor(
     /** The question to a failed stream's server about why; null while nothing failed. */
     private var classifying: Deferred<PlayerError>? = null
 
+    /**
+     * The local route of pinned media: libVLC cannot check a server key the host chose, so it
+     * fetches through [PinnedProxy], which can. Null for other media; replaced with the media.
+     */
+    @Volatile private var proxy: PinnedProxy? = null
+
+    private fun closeProxy() {
+        proxy?.close()
+        proxy = null
+    }
+
     override fun capabilities() = desktopCapabilities(platformHdr = nativeOutput != null)
 
     override fun open(media: MediaRef, startPositionMs: Long) {
         val l = lib ?: return
-        // libVLC cannot check a server key the host chose, so pinned media is refused, never played unchecked.
-        if (media.serverPins.isNotEmpty() && media.isStream) {
-            scope.launch {
-                classifying = null
-                player?.let(l::libvlc_media_player_stop)
-                frames.clear()
-                _state.update { PlaybackState(status = PlaybackStatus.Error, media = media, error = PlayerError.Untrusted, volume = it.volume, muted = it.muted, speed = it.speed) }
-            }
-            return
-        }
         _state.update {
             it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
                 hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(),
@@ -159,10 +161,16 @@ class VlcPlayerEngine private constructor(
             everPlayed = false
             classifying = null
             l.libvlc_media_player_stop(mp)
+            closeProxy()
             frames.clear()
             applyEffects(l, mp, audioOnly = false)
             // A stream goes to libVLC as its URL; a file as its path.
-            val path = if (media.isStream) media.uri else runCatching { File(URI(media.uri)).path }.getOrNull()
+            val path = if (media.isStream) {
+                if (media.serverPins.isEmpty()) media.uri
+                else PinnedProxy(media.serverPins, media.headers).also { proxy = it }.address(media.uri)
+            } else {
+                runCatching { File(URI(media.uri)).path }.getOrNull()
+            }
             currentPath = path
             bufferedPercent = 100f
             // HDR is tone-mapped by the surface, which needs the colours the file states.
@@ -324,12 +332,18 @@ class VlcPlayerEngine private constructor(
     }
 
     override fun addSubtitle(uri: String) = call { mp ->
+        // A subtitle link of pinned media is checked like the media itself.
+        @Suppress("NAME_SHADOWING")
+        val uri = proxy?.takeIf { MediaRef(uri, "").isStream }?.address(uri) ?: uri
         if (hardwareNow) switchToSoftware(this, mp, slave = uri) else libvlc_media_player_add_slave(mp, LibVlc.SLAVE_SUBTITLE, uri, 1)
     }
 
     override fun stop() {
         _state.update { PlaybackState(volume = it.volume, muted = it.muted, speed = it.speed, error = it.error.takeIf { e -> e == PlayerError.EngineMissing }) }
-        call { mp -> libvlc_media_player_stop(mp) }
+        call { mp ->
+            libvlc_media_player_stop(mp)
+            closeProxy()
+        }
         frames.clear()
     }
 
@@ -337,6 +351,7 @@ class VlcPlayerEngine private constructor(
         val l = lib
         scope.launch {
             player?.let { l?.libvlc_media_player_stop(it); l?.libvlc_media_player_release(it) }
+            closeProxy()
             instance?.let { l?.libvlc_release(it) }
             player = null
             instance = null
@@ -379,15 +394,28 @@ class VlcPlayerEngine private constructor(
                     LibVlc.STATE_PAUSED -> PlaybackStatus.Paused
                     // A stream that ends without ever playing could not be opened (a missing page, say):
                     // libVLC 3 reports it as ended.
-                    LibVlc.STATE_ENDED -> if (current.media.isStream && !everPlayed) PlaybackStatus.Error else PlaybackStatus.Ended
+                    // Pinned media that stops because its server was refused or lost is an error too.
+                    LibVlc.STATE_ENDED -> if (current.media.isStream && (!everPlayed || proxy?.failure != null)) {
+                        PlaybackStatus.Error
+                    } else {
+                        PlaybackStatus.Ended
+                    }
                     LibVlc.STATE_ERROR -> PlaybackStatus.Error
                     else -> current.status
                 }
                 // libVLC does not say why a stream failed: its server is asked, and the error is
                 // reported once, with the answer.
                 if (status == PlaybackStatus.Error && current.status != PlaybackStatus.Error && current.media.isStream) {
-                    val asked = classifying ?: scope.async(Dispatchers.IO) { classifyStreamFailure(current.media.uri, everPlayed) }
-                        .also { classifying = it }
+                    val route = proxy
+                    val played = everPlayed
+                    val asked = classifying ?: scope.async(Dispatchers.IO) {
+                        // Pinned media: the local route saw why. Without a failure there, libVLC could not play it.
+                        if (route != null) {
+                            route.failure ?: if (played) PlayerError.Playback else PlayerError.Unsupported
+                        } else {
+                            classifyStreamFailure(current.media.uri, played)
+                        }
+                    }.also { classifying = it }
                     if (!asked.isCompleted) status = current.status
                 }
                 // A subtitle came into play on a hardware-decoded file: go on in software.

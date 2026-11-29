@@ -11,6 +11,7 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.security.KeyStore
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import kotlin.test.AfterTest
@@ -43,11 +44,14 @@ class TestHttpsServer : AutoCloseable {
         val tls = SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
         server = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.httpsConfigurator = HttpsConfigurator(tls)
+        // A player holds one request open while it makes the next (a seek).
+        server.executor = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
         base = "https://127.0.0.1:${server.address.port}"
         handle("/file") { exchange ->
             val body = "0123456789".toByteArray()
             val from = exchange.requestHeaders.getFirst("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt()
             val part = body.copyOfRange(from ?: 0, body.size)
+            if (from != null) exchange.responseHeaders.add("Content-Range", "bytes $from-${body.size - 1}/${body.size}")
             exchange.sendResponseHeaders(if (from == null) 200 else 206, part.size.toLong())
             exchange.responseBody.use { it.write(part) }
         }

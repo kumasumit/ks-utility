@@ -4,6 +4,7 @@ import com.ks.jaiplayer.net.TestHttpsServer
 import com.ks.jaiplayer.player.MediaRef
 import com.ks.jaiplayer.player.PlaybackStatus
 import com.ks.jaiplayer.player.PlayerError
+import com.ks.jaiplayer.player.ServerPin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -30,9 +31,14 @@ class VlcStreamErrorTest {
                 // A key no authority vouches for: libVLC refuses it before asking for anything.
                 assertEquals(PlayerError.Untrusted, errorOf(MediaRef("${server.base}/file", "self-signed")))
                 assertTrue(server.requests.isEmpty(), "an untrusted server received ${server.requests}")
-                // Pins cannot be enforced here: refused without a single request.
-                assertEquals(PlayerError.Untrusted, errorOf(MediaRef("${server.base}/file", "pinned", setOf(server.pin))))
+                // Pinned to another key: refused without a single request, however often.
+                val wrong = setOf(ServerPin("0".repeat(64)))
+                repeat(2) { assertEquals(PlayerError.Untrusted, errorOf(MediaRef("${server.base}/file", "wrong pin $it", wrong))) }
                 assertTrue(server.requests.isEmpty())
+                // The right key reaches the server; what it sends here is no film.
+                assertEquals(PlayerError.Unsupported, errorOf(MediaRef("${server.base}/file", "not a film", setOf(server.pin))))
+                assertTrue(server.requests.isNotEmpty())
+                assertEquals(PlayerError.Unauthorized, errorOf(MediaRef("${server.base}/denied", "denied", setOf(server.pin))))
             }
             val closed = ServerSocket(0).use { it.localPort }
             assertEquals(PlayerError.Network, errorOf(MediaRef("http://127.0.0.1:$closed/film.mp4", "nobody there")))

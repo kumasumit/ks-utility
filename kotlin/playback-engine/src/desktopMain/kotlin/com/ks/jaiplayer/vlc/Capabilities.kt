@@ -14,5 +14,6 @@ internal fun desktopCapabilities(platformHdr: Boolean) = PlaybackCapabilities(
     video = listOf("h264", "hevc", "vp8", "vp9", "av1", "mpeg2", "mpeg4").map { VideoCodecSupport(it, hdr = it in setOf("hevc", "vp9", "av1")) },
     audio = listOf("aac", "mp3", "ac3", "eac3", "dts", "truehd", "flac", "opus", "vorbis", "pcm").map { AudioCodecSupport(it, decode = true) },
     hdrOutput = if (platformHdr) HdrOutput.Platform else HdrOutput.ToneMapped,
-    pinnedStreams = false,
+    // Through the module's local route (PinnedProxy).
+    pinnedStreams = true,
 )

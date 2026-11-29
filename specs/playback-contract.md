@@ -16,7 +16,7 @@ two specs list.
 Tags `playback-vMAJOR.MINOR.PATCH`, on the commit of a production release; they build and publish
 nothing by themselves. MAJOR: a breaking change to anything these two specs list (a removed or
 changed call, field, error code meaning or security rule, or a new `PlayerError` value, since hosts
-match them all). MINOR: an addition that breaks no host, such as desktop pinned streams. PATCH: a
+match them all). MINOR: an addition that breaks no host. PATCH: a
 fix. `playback-v1.0.0` is made only with a stable production release and the owner's approval; until
 then a host pins a `dev` commit, in DEV builds only.
 
@@ -43,7 +43,7 @@ With pins set:
 | Engine | Pinned streams (`capabilities().pinnedStreams`) |
 |---|---|
 | Android, Google TV | Yes |
-| macOS, Windows | **No**: media with pins is refused with `Untrusted`, never played unchecked ([Desktop](#desktop-pinned-streams)) |
+| macOS, Windows | Yes, through the module's [loopback proxy](#desktop-pinned-streams) |
 
 Without pins, https is checked by the platform's own certificate rules, as before, and no custom
 headers can be set: use signed links.
@@ -65,7 +65,9 @@ headers can be set: use signed links.
 
 On desktop libVLC does not say why a stream failed, so after a failed stream the engine asks the
 server once for its first byte and reports `Network`, `Unauthorized`, `Untrusted`, `Unsupported`
-(the server answers but libVLC cannot play it) or `CannotOpen`. Desktop never reports `Decoder`.
+(the server answers but libVLC cannot play it) or `CannotOpen`. For a pinned stream the proxy knows
+why its latest request failed and that code is reported; with no failed request, `Unsupported`
+before the picture started and `Playback` after. Desktop never reports `Decoder`.
 An audio failure alone is not an error: see `audioNotice`.
 
 ## Capability report
@@ -92,22 +94,43 @@ http, and a redirect to a server with another key (nothing reached it); 403 give
 a self-signed server without pins `Untrusted`, no server `Network`, a missing file `CannotOpen`.
 With a server that demands an authorization header: HLS and MP4 play with it on every request (no
 request refused), and without it `Unauthorized`.
-Media3 asks a refused address up to four times before reporting. Desktop: unit tests of the TLS
-checks, and the bundled libVLC reporting `Untrusted` and `Network` without sending a request to an
-untrusted server. Not checked: subtitle links under pins, a real device, Windows.
+Media3 asks a refused address up to four times before reporting.
+
+Desktop, 2026-11-29, local https servers with self-signed keys: unit tests of the TLS checks and of
+the proxy (local address only, right key, wrong key with no request sent, ranges, HLS rewriting,
+redirects, the secret enforced, closing); with the bundled libVLC on the Mac, a pinned MKV that needs
+an authorization header plays and seeks forward and back, HLS plays, and another key gives
+`Untrusted` with no request reaching the server. CI runs the unit tests on macOS and Windows; the
+libVLC tests need a media file and run only on the Mac.
+
+Not checked: subtitle links under pins on Android, a real device, libVLC playback of pinned media
+on Windows.
 
 ## Desktop pinned streams
 
-Whether libVLC 3 can be told to trust one key: **no**. Its TLS options are a directory of trusted
-certificates (`gnutls-dir-trust`) and the system's trust (`gnutls-system-trust`, and Secure
-Transport on macOS); none takes a key hash, each still checks the host name, and a certificate
-accepted that way is not a pin. Then, in the hand-off's order:
+libVLC 3 cannot be told to trust one key: its TLS options are a directory of trusted certificates
+(`gnutls-dir-trust`) and the system's trust (`gnutls-system-trust`, and Secure Transport on macOS);
+none takes a key hash, each still checks the host name, and a certificate accepted that way is not a
+pin. Its media callbacks carry one stream, so they cannot fetch HLS segments. The module therefore
+runs a loopback proxy (owner's approval, 2026-11-29; `net/PinnedProxy.kt`), and the desktop engine
+gives libVLC an address on it instead of the server's:
 
-1. **libVLC's media callbacks fed by a checked host connection:** carry one stream, so they could
-   play a single file with seeking but cannot fetch HLS playlists' segments. Not enough alone.
-2. **A loopback proxy** (recommended, **not built**: a security design the owner decides): in the
-   module, on `127.0.0.1`, a random port and a secret per session in the path; fetches with the same
-   pin check, passes byte ranges through, rewrites absolute links in HLS playlists.
+- It listens on `127.0.0.1` only, on a random port.
+- Every address starts with a random 128-bit secret made for that one piece of media. A request
+  without it is answered 403 and nothing is fetched. Only `GET` and `HEAD`, and only addresses the
+  engine or a fetched playlist registered, are served: it cannot be asked for another server.
+- It connects to the server with the same pin check as everywhere else and adds the host's headers.
+  libVLC never gets the server's address or the headers.
+- Byte ranges pass through, so seeking works. HLS playlists are rewritten so that segments, keys and
+  other renditions come back through it. http(s) subtitle links go through it too.
+- It writes no log, and the engine runs libVLC quietly.
+- It ends, with its connections, when other media opens, on `stop()` and on `release()`.
+
+Limits: another program that can read this process's memory, or a diagnostic libVLC log
+(`JAIPLAYER_VLC_LOG`, which needs a replaced libVLC), would see the local address, which works only
+while that media is open. A computer set to send even `127.0.0.1` through a system HTTP proxy was
+not tried. Redirects are followed by the proxy, each to a pinned https server only. A DASH manifest
+is not rewritten.
 
 ## Size a desktop host adds
 

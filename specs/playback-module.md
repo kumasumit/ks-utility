@@ -37,7 +37,7 @@ Calls return at once and an engine never throws for media it cannot play: it rep
   its colours are guessed from the picture's size (no HDR information is read), and a stream that
   never starts is reported as `Error` (`CannotOpen`).
 - Custom request headers only with pinned servers (else signed URLs), and no playlist: the host opens the next item.
-- Desktop cannot check pinned server keys and refuses pinned media ([contract](playback-contract.md#desktop-pinned-streams)).
+- Desktop plays pinned media through the module's loopback proxy ([contract](playback-contract.md#desktop-pinned-streams)); a packaged host with its own Java runtime adds the `jdk.crypto.ec` module.
 
 ## Adding it to an app
 
