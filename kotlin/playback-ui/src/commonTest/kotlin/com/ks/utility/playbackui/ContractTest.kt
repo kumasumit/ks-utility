@@ -104,12 +104,12 @@ class ContractTest {
     @Test fun whichSavedPositionsAreAskedAbout() {
         assertFalse(isResumable(29_999, FILM))
         assertTrue(isResumable(30_000, FILM))
-        assertTrue(isResumable(FILM - 121_000, FILM))
-        // A long film: within 2 minutes of the end, but still more than 5% is never both.
-        assertFalse(isResumable(FILM - 100_000, FILM))
-        // A short one: less than 2 minutes left, yet more than 5% of it.
-        assertTrue(isResumable(120_000, 200_000))
-        assertFalse(isResumable(191_000, 200_000))
+        // Watched with less than 2 minutes left, however small a part that is...
+        assertTrue(isResumable(FILM - 120_000, FILM))
+        assertFalse(isResumable(FILM - 119_000, FILM))
+        // ...or with less than 5% left, however long that is: 6 minutes of a two-hour film.
+        assertFalse(isResumable(7_200_000 - 350_000, 7_200_000))
+        assertTrue(isResumable(7_200_000 - 360_000, 7_200_000))
         assertTrue(isResumable(45_000, 0))
     }
 
@@ -146,7 +146,7 @@ class ContractTest {
         open(754_000, FILM, ResumeChoice.StartOver)
         assertEquals("open at 0", calls.last()); assertNull(ui.resume)
         // The length turns out to put the position at the end: watched, from the beginning.
-        open(FILM - 5_000)
+        open(FILM - 60_000)
         arrive()
         assertNull(ui.resume)
         assertEquals(0, engine.state.value.positionMs)
@@ -194,6 +194,17 @@ class ContractTest {
         assertTrue(ui.sound!!.music)
         send(PlayerEvent.SelectSound(SoundMode.Vocals))
         assertEquals(SoundSettings(video = SoundMode.Original, music = SoundMode.Vocals), kept)
+    }
+
+    @Test fun theCustomEqualizerIsKeptBandByBandAndApplied() = player {
+        open(0); arrive()
+        engine.fake.state.value = engine.fake.state.value.copy(hasVideo = true)
+        send(PlayerEvent.SelectSound(SoundMode.Custom))
+        send(PlayerEvent.SetBand(0, 20)); send(PlayerEvent.SetBand(9, -5)); send(PlayerEvent.SetBand(10, 3))
+        assertEquals(listOf(12, 0, 0, 0, 0, 0, 0, 0, 0, -5), kept.equalizer)
+        assertEquals(kept.equalizer, ui.sound!!.equalizer)
+        assertEquals(12f, engine.videoChain!!.bandsDb.first())
+        assertEquals(-5f, engine.videoChain!!.bandsDb.last())
     }
 
     @Test fun theLevelsAreKeptAndComparingEndsOnLeaving() = player {

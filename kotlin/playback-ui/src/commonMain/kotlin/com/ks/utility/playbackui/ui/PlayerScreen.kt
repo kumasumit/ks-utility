@@ -157,10 +157,11 @@ internal fun ThemedPlayer(
     theme: PlayerTheme = PlayerTheme(),
     initialMenu: Menu? = null,
     initialHelp: Boolean = false,
+    initialEqualizer: Boolean = false,
 ) {
     CompositionLocalProvider(LocalFormFactor provides config.formFactor) {
         MaterialTheme(colorScheme = theme.colors, typography = theme.typography) {
-            Player(state, onEvent, config, slots, theme.logo, modifier, initialMenu, initialHelp)
+            Player(state, onEvent, config, slots, theme.logo, modifier, initialMenu, initialHelp, initialEqualizer)
         }
     }
 }
@@ -168,7 +169,7 @@ internal fun ThemedPlayer(
 @Composable
 private fun Player(
     state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config: PlayerConfig, slots: PlayerSlots,
-    logo: (@Composable () -> Unit)?, modifier: Modifier, initialMenu: Menu?, initialHelp: Boolean,
+    logo: (@Composable () -> Unit)?, modifier: Modifier, initialMenu: Menu?, initialHelp: Boolean, initialEqualizer: Boolean,
 ) {
     val playback = state.playback
     val form = config.formFactor
@@ -182,6 +183,8 @@ private fun Player(
     var menu by remember { mutableStateOf(initialMenu) }
     var appMenuOpen by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(initialHelp) }
+    // The custom equalizer, a page of the Sound panel.
+    var equalizer by remember { mutableStateOf(initialEqualizer) }
     // Phone: pinch switches between fitting and filling the screen; gestures show a hint.
     var fill by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<GestureHint?>(null) }
@@ -250,6 +253,7 @@ private fun Player(
     /** Back: what is on top goes first; a list closes before the player is left. */
     fun back() {
         when {
+            menu == Menu.Sound && equalizer -> equalizer = false
             menu != null -> {
                 if (menu == Menu.Sound) send(PlayerEvent.CompareSound(false))
                 menu = null
@@ -415,7 +419,8 @@ private fun Player(
                 state.askStillWatching -> StillWatching(current, send, offerFocus)
             }
             menu?.let {
-                MenuPanel(it, state, config, send) {
+                MenuPanel(it, state, config, send, equalizer, { show -> equalizer = show }) {
+                    equalizer = false
                     if (menu == Menu.Sound) send(PlayerEvent.CompareSound(false))
                     menu = null
                 }

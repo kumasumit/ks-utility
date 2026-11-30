@@ -63,7 +63,7 @@ class ScreenTest {
     private val sound = SoundState(SoundMode.Auto, SoundMode.Cinema, bass = 4, dialogue = 6, output = AudioOutput.TvSpeakers)
     private val state = PlayerUiState(playing, list, marks = listOf(intro), sound = sound, outsideSubtitles = listOf(ExternalSubtitle("file:///e4.hi.srt", "hi")))
 
-    private class Screen(form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false) : AutoCloseable {
+    private class Screen(form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false, equalizer: Boolean = false) : AutoCloseable {
         val events = mutableListOf<PlayerEvent>()
         private val size = when (form) {
             PlayerFormFactor.Phone -> Triple(844, 390, 1f)
@@ -80,7 +80,7 @@ class ScreenTest {
                     extras = { PlayerControlButton(PlayerIcons.Settings, "App", {}) },
                     artwork = { _, m -> Box(m.background(Color(0xFF4A5A6E))) },
                 ),
-                Modifier.fillMaxSize(), initialMenu = menu, initialHelp = help,
+                Modifier.fillMaxSize(), initialMenu = menu, initialHelp = help, initialEqualizer = equalizer,
             )
         }
 
@@ -103,8 +103,8 @@ class ScreenTest {
         override fun close() = scene.close()
     }
 
-    private fun draw(name: String, form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false) =
-        Screen(form, state, menu, help).use { screen ->
+    private fun draw(name: String, form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false, equalizer: Boolean = false) =
+        Screen(form, state, menu, help, equalizer).use { screen ->
             val image = screen.frames(60)
             val out = File("build/screens").apply { mkdirs() }
             val png = checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes
@@ -124,6 +124,7 @@ class ScreenTest {
                 draw("subtitles", form, state, Menu.Subtitles)
                 draw("speed", form, state, Menu.Speed)
                 draw("sound", form, state, Menu.Sound)
+                draw("equalizer", form, state.copy(sound = sound.copy(playing = SoundMode.Custom, equalizer = listOf(4, 5, 2, 0, -2, 0, 3, 4, 2, 0))), Menu.Sound, equalizer = true)
                 draw("still-watching", form, state.copy(askStillWatching = true))
                 draw("error", form, state.copy(playback = playing.copy(status = PlaybackStatus.Error, error = PlayerError.Network, timedOut = true)))
             }
@@ -183,6 +184,18 @@ class ScreenTest {
             s.key(Key.DirectionCenter, KeyEventType.KeyUp)
             s.frames(10)
             assertEquals(listOf<PlayerEvent>(PlayerEvent.CompareSound(true), PlayerEvent.CompareSound(false)), s.actions)
+        }
+    }
+
+    @Test fun onTvTheEqualizerMovesWithTheArrowsAndBackReturnsToTheModes() {
+        val custom = state.copy(sound = sound.copy(playing = SoundMode.Custom, equalizer = List(10) { 0 }))
+        Screen(PlayerFormFactor.Tv, custom, Menu.Sound, equalizer = true).use { s ->
+            s.frames(40)
+            s.press(Key.DirectionRight); s.press(Key.DirectionLeft)
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.SetBand(0, 1), PlayerEvent.SetBand(0, -1)), s.actions)
+            s.press(Key.Back); s.press(Key.Back)
+            // Closing the panel only ends any comparison: the player stays.
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.CompareSound(false)), s.actions.drop(2))
         }
     }
 

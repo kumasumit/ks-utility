@@ -104,5 +104,9 @@
   "sound.compare.phone": "Hold a mode to hear Original, release to hear {mode} · same loudness",
   "sound.compare.desktop": "Hold Option to hear Original, release to hear {mode} · same loudness",
   "sound.passthrough": "The sound goes to your TV or receiver as it is, so sound modes do not apply.",
-  "sound.toneOnly": "On this computer the modes change the tone only."
+  "sound.toneOnly": "On this computer the modes change the tone only.",
+  "sound.custom": "Custom equalizer",
+  "sound.custom.description": "Your own ten bands",
+  "sound.hz": "{value} Hz",
+  "sound.khz": "{value} kHz"
 }

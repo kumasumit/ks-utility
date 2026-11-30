@@ -5,15 +5,15 @@ internal const val RESUME_FROM_MS = 30_000L
 private const val END_MS = 2 * 60_000L
 
 /**
- * Whether a saved position is worth asking about (the owner's rule): at least 30 s in, and more
- * than 2 minutes or 5% of the length before the end; nearer the end the video counts as watched.
- * Without a length only the beginning is judged.
+ * Whether a saved position is worth asking about (the owner's rule): at least 30 s in, and not
+ * near the end. With less than 2 minutes or less than 5% of the length left the video counts as
+ * watched. Without a length only the beginning is judged.
  */
 internal fun isResumable(positionMs: Long, durationMs: Long): Boolean {
     if (positionMs < RESUME_FROM_MS) return false
     if (durationMs <= 0) return true
     val left = durationMs - positionMs
-    return left > END_MS || left > durationMs / 20
+    return left >= END_MS && left >= durationMs / 20
 }
 
 /** Reports the position to the app at the moments the screen promises ([ProgressListener]). */

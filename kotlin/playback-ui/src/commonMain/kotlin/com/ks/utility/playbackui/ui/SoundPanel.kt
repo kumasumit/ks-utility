@@ -56,6 +56,11 @@ import com.ks.utility.playbackui.PlayerFormFactor
 import com.ks.utility.playbackui.SoundMode
 import com.ks.utility.playbackui.SoundState
 import com.ks.utility.playbackui.resources.*
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.geometry.Offset
+import com.ks.utility.playbackengine.audio.BAND_HZ
+import com.ks.utility.playbackui.BAND_LIMIT
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,6 +84,7 @@ internal val SoundMode.title: StringResource
         SoundMode.BassBoost -> Res.string.sound_bass_boost
         SoundMode.Vocals -> Res.string.sound_vocals
         SoundMode.Original -> Res.string.sound_original
+        SoundMode.Custom -> Res.string.sound_custom
     }
 
 private val SoundMode.description: StringResource
@@ -92,6 +98,7 @@ private val SoundMode.description: StringResource
         SoundMode.BassBoost -> Res.string.sound_bass_boost_description
         SoundMode.Vocals -> Res.string.sound_vocals_description
         SoundMode.Original -> Res.string.sound_original_description
+        SoundMode.Custom -> Res.string.sound_custom_description
     }
 
 private val AudioOutput.title: StringResource
@@ -105,7 +112,7 @@ private val AudioOutput.title: StringResource
 
 /** The Sound panel: the modes in two groups, bass and dialogue, and the comparison. */
 @Composable
-internal fun BoxScope.SoundPanel(sound: SoundState, send: (PlayerEvent) -> Unit) {
+internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqualizer: (Boolean) -> Unit, send: (PlayerEvent) -> Unit) {
     val form = LocalFormFactor.current
     val phone = form == PlayerFormFactor.Phone
     val scope = rememberCoroutineScope()
@@ -114,7 +121,7 @@ internal fun BoxScope.SoundPanel(sound: SoundState, send: (PlayerEvent) -> Unit)
     var holding by remember { mutableStateOf<Job?>(null) }
     var held by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(equalizer) {
         for (attempt in 1..5) {
             withFrameNanos { }
             if (runCatching { focus.requestFocus() }.isSuccess) break
@@ -143,11 +150,22 @@ internal fun BoxScope.SoundPanel(sound: SoundState, send: (PlayerEvent) -> Unit)
         verticalArrangement = Arrangement.spacedBy(6.px),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 18.px, end = 18.px, bottom = 6.px), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(Res.string.player_sound), color = Color.White, fontSize = 24.text, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(if (equalizer) Res.string.sound_custom else Res.string.player_sound),
+                color = Color.White, fontSize = 24.text, fontWeight = FontWeight.Bold,
+            )
             Spacer(Modifier.weight(1f))
             sound.output?.let {
                 Text(stringResource(Res.string.sound_playing_on, stringResource(it.title)), color = Overlay.faint, fontSize = 14.text)
             }
+        }
+        if (equalizer) {
+            Equalizer(sound, focus, send)
+            Pill(
+                stringResource(Res.string.player_back), { showEqualizer(false) }, Modifier.padding(start = 12.px, top = 8.px),
+                height = 48.px, fontSize = 17.text,
+            )
+            return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(16.px)) {
             for ((heading, modes) in listOf(Res.string.sound_for_movies to MOVIE_MODES, Res.string.sound_for_music to MUSIC_MODES)) {
@@ -170,6 +188,13 @@ internal fun BoxScope.SoundPanel(sound: SoundState, send: (PlayerEvent) -> Unit)
             Level(stringResource(Res.string.sound_bass), sound.bass, levels, Modifier.weight(1f)) { send(PlayerEvent.SetBass(it)) }
             Level(stringResource(Res.string.sound_dialogue_level), sound.dialogue, levels, Modifier.weight(1f)) { send(PlayerEvent.SetDialogue(it)) }
         }
+        Pill(
+            (if (sound.playing == SoundMode.Custom) "✓ " else "") + stringResource(Res.string.sound_custom),
+            { send(PlayerEvent.SelectSound(SoundMode.Custom)); showEqualizer(true) },
+            // Where the shown mode has no line of its own, this one takes the focus.
+            if (sound.playing == SoundMode.Custom) Modifier.focusRequester(focus) else Modifier,
+            height = 40.px, fontSize = 16.text, padding = 14.px, background = Color.Transparent,
+        )
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), verticalAlignment = Alignment.CenterVertically) {
             val name = stringResource(sound.playing.title)
             Text(
@@ -229,16 +254,41 @@ private fun Mode(mode: SoundMode, selected: Boolean, modifier: Modifier, compare
     }
 }
 
-/** A level from 0 to 10: left and right change it on a remote or a keyboard, a tap steps it up. */
+/** The ten bands of the custom equalizer in two columns, -12 to 12 dB. */
 @Composable
-private fun Level(name: String, level: Int, enabled: Boolean, modifier: Modifier, set: (Int) -> Unit) {
+private fun Equalizer(sound: SoundState, focus: FocusRequester, send: (PlayerEvent) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), horizontalArrangement = Arrangement.spacedBy(24.px)) {
+        for (column in listOf(0 until 5, 5 until BAND_HZ.size)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.px)) {
+                for (band in column) {
+                    val hz = BAND_HZ[band]
+                    val name = if (hz >= 1000) stringResource(Res.string.sound_khz, (hz / 1000).toString()) else stringResource(Res.string.sound_hz, hz.toString())
+                    Level(
+                        name, sound.equalizer.getOrElse(band) { 0 }, enabled = true,
+                        if (band == 0) Modifier.fillMaxWidth().focusRequester(focus) else Modifier.fillMaxWidth(),
+                        range = -BAND_LIMIT..BAND_LIMIT,
+                    ) { send(PlayerEvent.SetBand(band, it)) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A level within [range] (0 to 10 unless said): left and right change it on a remote or a
+ * keyboard, a tap steps it up, a drag or a tap on the bar sets it.
+ */
+@Composable
+private fun Level(
+    name: String, level: Int, enabled: Boolean, modifier: Modifier, range: IntRange = 0..CONTROL_MAX, set: (Int) -> Unit,
+) {
     val accent = MaterialTheme.colorScheme.primary
     Pressable(
-        { if (enabled) set((level + 1) % (CONTROL_MAX + 1)) },
+        { if (enabled) set(if (level >= range.last) range.first else level + 1) },
         modifier.height(48.px).onPreviewKeyEvent {
             val step = when (it.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> 0 }
             if (step == 0 || !enabled) return@onPreviewKeyEvent false
-            if (it.type == KeyEventType.KeyDown) set((level + step).coerceIn(0, CONTROL_MAX))
+            if (it.type == KeyEventType.KeyDown) set((level + step).coerceIn(range.first, range.last))
             true
         },
         corner = 10.px, background = Color.Transparent, label = "$name: $level", arrangement = Arrangement.Start,
@@ -246,12 +296,28 @@ private fun Level(name: String, level: Int, enabled: Boolean, modifier: Modifier
         val colour = LocalContentColor.current.copy(alpha = if (enabled) 1f else 0.4f)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.px), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.px)) {
             Text(name, Modifier.width(84.px), color = colour, fontSize = 17.text, maxLines = 1)
+            val change by rememberUpdatedState(set)
+            // A taller strip than the bar, so a finger can find it.
             Box(
-                Modifier.weight(1f).height(6.px).drawBehind {
-                    val round = CornerRadius(size.height / 2)
-                    drawRoundRect(Color.Gray.copy(alpha = 0.5f), cornerRadius = round)
-                    drawRoundRect(accent, size = Size(size.width * level / CONTROL_MAX, size.height), cornerRadius = round)
-                },
+                Modifier.weight(1f).height(32.px)
+                    .pointerInput(enabled, range) {
+                        if (!enabled) return@pointerInput
+                        fun to(x: Float) = change(range.first + ((x / size.width).coerceIn(0f, 1f) * (range.last - range.first)).roundToInt())
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            to(down.position.x)
+                            down.consume()
+                            drag(down.id) { to(it.position.x); it.consume() }
+                        }
+                    }
+                    .drawBehind {
+                        val height = size.height * 6 / 32
+                        val top = Offset(0f, (size.height - height) / 2)
+                        val round = CornerRadius(height / 2)
+                        drawRoundRect(Color.Gray.copy(alpha = 0.5f), top, Size(size.width, height), round)
+                        val part = (level - range.first).toFloat() / (range.last - range.first)
+                        drawRoundRect(accent, top, Size(size.width * part, height), round)
+                    },
             )
             Text(level.toString(), Modifier.width(24.px), color = colour, fontSize = 17.text)
         }

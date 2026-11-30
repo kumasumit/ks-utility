@@ -180,6 +180,8 @@ public sealed interface PlayerEvent {
     public data class SelectSound(public val mode: SoundMode) : PlayerEvent
     public data class SetBass(public val level: Int) : PlayerEvent
     public data class SetDialogue(public val level: Int) : PlayerEvent
+    /** One band of the custom equalizer, by its place in the engine's `BAND_HZ`. */
+    public data class SetBand(public val band: Int, public val db: Int) : PlayerEvent
     /** While [held], the sound is heard as it is, to judge the difference. */
     public data class CompareSound(public val held: Boolean) : PlayerEvent
     /** The app is going to the background: it sends this so the position is reported. */

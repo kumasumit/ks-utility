@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Shared player screen](playback-ui.md): the custom equalizer in the Sound panel; "near the end" for resume is less than 2 minutes or less than 5% (the orchestrator's answer).
 * **Update**: [Shared player screen](playback-ui.md): the Sound panel (the plan's U2c and U2d), to the approved mockup.
 * **Update**: [Audio effects](playback-audio-effects.md): loudness-matched modes (not met on desktop), compare, tuning per output, Auto, measured tests and the by-ear list (the shared screen plan's U2c and U2d).
 * **Update**: [Shared player screen](playback-ui.md): built to the approved mockups; speeds, track lists, Back, resume or start over and position reports (the plan's U2a and U2b).

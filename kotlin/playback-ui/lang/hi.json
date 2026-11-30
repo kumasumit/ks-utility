@@ -104,5 +104,9 @@
   "sound.compare.phone": "ओरिजिनल सुनने के लिए किसी मोड को दबाकर रखें, {mode} के लिए छोड़ें · आवाज़ बराबर",
   "sound.compare.desktop": "ओरिजिनल सुनने के लिए Option दबाकर रखें, {mode} के लिए छोड़ें · आवाज़ बराबर",
   "sound.passthrough": "आवाज़ सीधे आपके टीवी या रिसीवर को जा रही है, इसलिए साउंड मोड लागू नहीं होते।",
-  "sound.toneOnly": "इस कंप्यूटर पर मोड सिर्फ़ टोन बदलते हैं।"
+  "sound.toneOnly": "इस कंप्यूटर पर मोड सिर्फ़ टोन बदलते हैं।",
+  "sound.custom": "अपना इक्वलाइज़र",
+  "sound.custom.description": "आपके अपने दस बैंड",
+  "sound.hz": "{value} Hz",
+  "sound.khz": "{value} kHz"
 }

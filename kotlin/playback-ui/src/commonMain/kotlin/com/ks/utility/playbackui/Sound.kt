@@ -5,12 +5,19 @@ import com.ks.utility.playbackengine.audio.AudioChain
 import com.ks.utility.playbackengine.audio.AudioOutput
 import com.ks.utility.playbackengine.audio.AudioPreset
 import com.ks.utility.playbackengine.audio.AudioSettings
+import com.ks.utility.playbackengine.audio.BAND_HZ
+import com.ks.utility.playbackengine.audio.BAND_MAX_DB
 import com.ks.utility.playbackengine.audio.CONTROL_MAX
 import com.ks.utility.playbackengine.audio.MediaKind
 import com.ks.utility.playbackengine.audio.automaticPreset
 
 /** A mode of the Sound panel. [Auto] is Cinema for videos and Music for songs. */
-public enum class SoundMode { Auto, Cinema, ClearDialogue, Night, LoudClear, Music, BassBoost, Vocals, Original }
+public enum class SoundMode {
+    Auto, Cinema, ClearDialogue, Night, LoudClear, Music, BassBoost, Vocals, Original,
+
+    /** The viewer's own equalizer, [SoundSettings.equalizer]. */
+    Custom,
+}
 
 /** The viewer's sound choices, which each app keeps: one mode for videos and one for music. */
 @Immutable
@@ -20,6 +27,8 @@ public data class SoundSettings(
     /** Extra bass and dialogue, 0 to 10, on top of any mode but Original. */
     public val bass: Int = 0,
     public val dialogue: Int = 0,
+    /** The custom equalizer: dB per band of the engine's `BAND_HZ`, -12 to 12; missing bands are 0. */
+    public val equalizer: List<Int> = emptyList(),
 )
 
 /** Where the app keeps [SoundSettings]. The screen shows its Sound button when it has this. */
@@ -45,6 +54,8 @@ public data class SoundState(
     /** The sound goes out still encoded to a TV or receiver, so no mode applies. */
     public val passthrough: Boolean = false,
     public val comparing: Boolean = false,
+    /** The custom equalizer, one level in dB per band. */
+    public val equalizer: List<Int> = emptyList(),
 )
 
 private fun SoundMode.preset(kind: MediaKind): AudioPreset = when (this) {
@@ -57,6 +68,7 @@ private fun SoundMode.preset(kind: MediaKind): AudioPreset = when (this) {
     SoundMode.BassBoost -> AudioPreset.BassBoost
     SoundMode.Vocals -> AudioPreset.Vocal
     SoundMode.Original -> AudioPreset.Original
+    SoundMode.Custom -> AudioPreset.Custom
 }
 
 /** The mode heard for [kind]. */
@@ -70,4 +82,10 @@ internal fun SoundSettings.playing(kind: MediaKind): SoundMode {
 internal fun SoundSettings.chain(kind: MediaKind): AudioChain? = AudioSettings(
     videoPreset = video.preset(MediaKind.Video), musicPreset = music.preset(MediaKind.Music),
     bass = bass.coerceIn(0, CONTROL_MAX), dialogue = dialogue.coerceIn(0, CONTROL_MAX),
+    customDb = bands().map { it.toFloat() },
 ).chain(kind)
+
+/** [SoundSettings.equalizer] with every band, within range. */
+internal fun SoundSettings.bands(): List<Int> = List(BAND_HZ.size) { (equalizer.getOrNull(it) ?: 0).coerceIn(-BAND_LIMIT, BAND_LIMIT) }
+
+internal val BAND_LIMIT: Int = BAND_MAX_DB.toInt()

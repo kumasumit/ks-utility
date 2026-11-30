@@ -173,7 +173,7 @@ public class PlayerStateHolder internal constructor(
         return SoundState(
             mode = if (music) s.music else s.video, playing = s.playing(kind), music = music, bass = s.bass, dialogue = s.dialogue,
             output = playback.audioOutput, toneOnly = engine.audioSupport == AudioSupport.Equalizer,
-            passthrough = playback.audioPassthrough, comparing = comparing,
+            passthrough = playback.audioPassthrough, comparing = comparing, equalizer = s.bands(),
         )
     }
 
@@ -243,6 +243,11 @@ public class PlayerStateHolder internal constructor(
             is PlayerEvent.SelectSound -> changeSound { if (isMusic()) it.copy(music = event.mode) else it.copy(video = event.mode) }
             is PlayerEvent.SetBass -> changeSound { it.copy(bass = event.level.coerceIn(0, CONTROL_MAX)) }
             is PlayerEvent.SetDialogue -> changeSound { it.copy(dialogue = event.level.coerceIn(0, CONTROL_MAX)) }
+            is PlayerEvent.SetBand -> changeSound { s ->
+                val bands = s.bands().toMutableList()
+                if (event.band in bands.indices) bands[event.band] = event.db.coerceIn(-BAND_LIMIT, BAND_LIMIT)
+                s.copy(equalizer = bands)
+            }
             is PlayerEvent.SelectOutsideSubtitle -> outside.firstOrNull { it.uri == event.uri }?.let { file ->
                 loading = file to engine.state.value.subtitleTracks.map { it.id }.toSet()
                 engine.addSubtitle(file.uri)
