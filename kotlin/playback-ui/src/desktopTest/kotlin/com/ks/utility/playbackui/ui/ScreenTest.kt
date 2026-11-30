@@ -22,6 +22,7 @@ import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.PlayerError
 import com.ks.utility.playbackengine.player.Track
+import com.ks.utility.playbackui.BrightnessControl
 import com.ks.utility.playbackui.EpisodeItem
 import com.ks.utility.playbackui.EpisodeList
 import com.ks.utility.playbackui.ExternalSubtitle
@@ -73,6 +74,8 @@ class ScreenTest {
     private class Screen(
         form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false, equalizer: Boolean = false,
         pause: Boolean = false,
+        /** The levels set; the app hands over a new control at every recomposition, as some do. */
+        levels: MutableList<Float>? = null,
     ) : AutoCloseable {
         /** What the screen is shown; a test changes it as the player would. */
         var shown by mutableStateOf(state)
@@ -86,7 +89,13 @@ class ScreenTest {
         private var time = 0L
         val scene = ImageComposeScene(size.first, size.second, Density(size.third)) {
             ThemedPlayer(
-                shown, { events += it }, PlayerConfig(form, reduceMotion = true, fullScreenButton = true, subtitleLanguages = listOf("hi", "en"), pauseWhilePanelOpen = pause),
+                shown, { events += it }, PlayerConfig(form, reduceMotion = true, fullScreenButton = true, subtitleLanguages = listOf("hi", "en"), pauseWhilePanelOpen = pause,
+                    brightness = levels?.let { set ->
+                        object : BrightnessControl {
+                            override fun current() = 0.5f
+                            override fun set(level: Float) { set += level }
+                        }
+                    }),
                 PlayerSlots(
                     video = { m, _ -> Box(m.background(Color(0xFF45546A))) },
                     extras = { PlayerControlButton(PlayerIcons.Settings, "App", {}) },
@@ -396,6 +405,42 @@ class ScreenTest {
             Screen(PlayerFormFactor.Tv, state, menu, pause = on).use { s ->
                 s.frames(30); s.press(Key.Back); s.frames(30)
                 assertFalse(PlayerEvent.TogglePlay in s.actions, "$menu, $on: ${s.actions}")
+            }
+        }
+    }
+
+    @Test fun aPhonesLevelBarFollowsTheFingerAndGoesFiveSecondsAfterIt() {
+        // The bar's white fill, beside the middle of the picture on one side.
+        fun Screen.white(left: Boolean): Int {
+            val picture = Bitmap.makeFromImage(frames(4))
+            val columns = if (left) 0 until 130 else picture.width - 130 until picture.width
+            return (100 until 290).sumOf { y -> columns.count { picture.getColor(it, y) == 0xFFFFFFFF.toInt() } }
+        }
+        for (left in listOf(true, false)) {
+            val levels = mutableListOf<Float>()
+            Screen(PlayerFormFactor.Phone, state, levels = levels).use { s ->
+                s.frames(800) // the controls are gone
+                val x = if (left) 250f else 600f
+                fun set() = if (left) levels.size else s.actions.count { it is PlayerEvent.SetVolume }
+                s.touch(PointerEventType.Press, Offset(x, 300f))
+                s.touch(PointerEventType.Move, Offset(x, 250f))
+                val first = set()
+                assertTrue(first > 0, "$left")
+                // Playback moves on during the drag, so the app recomposes.
+                s.shown = state.copy(playback = playing.copy(positionMs = 900_000, volume = 60))
+                s.frames(10)
+                s.touch(PointerEventType.Move, Offset(x, 180f))
+                s.touch(PointerEventType.Move, Offset(x, 150f))
+                assertTrue(set() > first, "$left: the drag was dropped by a recomposition")
+                s.frames(400) // a finger that rests keeps the bar
+                assertTrue(s.white(left) > 300, "$left: no bar while dragging, ${s.white(left)}")
+                s.touch(PointerEventType.Release, Offset(x, 150f))
+                val lifted = System.nanoTime()
+                fun until(ms: Long) { while ((System.nanoTime() - lifted) / 1_000_000 < ms) s.frames(10) }
+                until(4_000)
+                assertTrue(s.white(left) > 300, "$left: the bar went before it could be read")
+                until(6_500)
+                assertTrue(s.white(left) < 50, "$left: the bar stayed, ${s.white(left)}")
             }
         }
     }

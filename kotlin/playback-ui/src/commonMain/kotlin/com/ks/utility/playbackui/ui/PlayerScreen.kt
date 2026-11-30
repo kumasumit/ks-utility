@@ -8,15 +8,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,6 +37,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -49,7 +54,11 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ks.utility.playbackengine.player.AudioNotice
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.PlaybackStatus
@@ -66,10 +75,11 @@ import com.ks.utility.playbackui.player.PlayerAction
 import com.ks.utility.playbackui.player.PlayerController
 import com.ks.utility.playbackui.player.formatPlaybackTime
 import com.ks.utility.playbackui.resources.*
-import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.compose.resources.stringResource
+import kotlin.math.roundToInt
 
 private const val HIDE_AFTER_MS = 3_000L
 private const val SCROLL_HINT_MS = 700L
@@ -198,6 +208,15 @@ private fun Player(
     var fill by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<GestureHint?>(null) }
     var fastSpeedBefore by remember { mutableStateOf<Float?>(null) }
+    val brightness by rememberUpdatedState(config.brightness)
+    // Phone: a volume or brightness bar goes a few seconds after the finger.
+    var levelHeld by remember { mutableStateOf(false) }
+    LaunchedEffect(levelHeld, hint) {
+        if (form == PlayerFormFactor.Phone && !levelHeld && (hint is GestureHint.Volume || hint is GestureHint.Brightness)) {
+            delay(LEVEL_LINGERS_MS)
+            hint = null
+        }
+    }
     // Desktop: a hint from the trackpad or wheel fades a moment after the last scroll.
     var scrollHintAt by remember { mutableIntStateOf(0) }
     LaunchedEffect(scrollHintAt) {
@@ -395,8 +414,9 @@ private fun Player(
             }
             .then(
                 if (form == PlayerFormFactor.Phone && config.gestures && !modal) Modifier.phoneGestures(
-                    state = { latest.playback }, onEvent = { send }, brightness = config.brightness,
+                    state = { latest.playback }, onEvent = { send }, brightnessNow = { brightness },
                     fill = { fill }, onFill = { fill = it }, onHint = { hint = it }, taken = { scrubbing },
+                    onLevel = { levelHeld = it },
                 ) else Modifier,
             )
             .pointerInput(form, config.gestures, modal) {
@@ -462,7 +482,16 @@ private fun Player(
                 ).Controls()
             }
         }
-        hint?.let {
+        // A phone's volume and brightness: a bar on the side the finger works, out from under it.
+        val level = hint.takeIf { form == PlayerFormFactor.Phone }
+        val side = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 32.dp)
+        if (level is GestureHint.Brightness) {
+            LevelBar(stringResource(Res.string.player_brightness), level.level, side.align(Alignment.CenterStart))
+        }
+        if (level is GestureHint.Volume) {
+            LevelBar(stringResource(Res.string.player_volume), level.level / PlayerController.MAX_VOLUME.toFloat(), side.align(Alignment.CenterEnd))
+        }
+        hint?.takeUnless { level is GestureHint.Brightness || level is GestureHint.Volume }?.let {
             // A long press lasts, so its badge stays above the middle buttons.
             // Held upright, below the title, which has lines of its own there.
             val place = if (it == GestureHint.Fast) Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 168.dp else 64.dp)
@@ -529,6 +558,26 @@ private fun PauseWhilePanelOpen(open: Boolean, question: Boolean, playback: () -
 
 /** How long a pause may take to show in the state. */
 private const val PAUSE_REPORT_MS = 1_000L
+
+/** How long a volume or brightness bar stays after the finger lifts, to read the level (the owner). */
+private const val LEVEL_LINGERS_MS = 5_000L
+
+/** A vertical bar filled to [level] (0 to 1), with what it is and the level in numbers. */
+@Composable
+private fun LevelBar(name: String, level: Float, modifier: Modifier) {
+    val percent = (level.coerceIn(0f, 1f) * 100).roundToInt()
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).background(Overlay.panel).padding(horizontal = 12.dp, vertical = 12.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "$name $percent" },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("$percent", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Box(Modifier.size(width = 12.dp, height = 160.dp).clip(RoundedCornerShape(6.dp)).background(Overlay.track), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(level.coerceIn(0f, 1f)).background(Color.White))
+        }
+        Text(name, color = Overlay.soft, fontSize = 12.sp)
+    }
+}
 
 @Composable
 private fun GestureHintBadge(hint: GestureHint, modifier: Modifier) {

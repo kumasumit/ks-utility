@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Shared player screen](playback-ui.md): the phone's volume and brightness show as vertical bars that go 5 s after the finger; a drag is no longer cut off, leaving its number on screen (the owner's test of JaiPlayer).
 * **Update**: [Shared player screen](playback-ui.md): playback pauses while the audio, subtitle or speed panel is open and plays on afterwards, on by default; the Sound panel keeps playing (U2h).
 * **Update**: [Shared player screen](playback-ui.md): the phone's seek bar ends where it is let go (the video's sideways gesture also seeked, so it jumped back), is taller and readable on white; the dimming covers the cutout side; the 2× badge clears a long title (StreamFlix's tests).
 * **Update**: [Shared player screen](playback-ui.md): on TV and desktop, lines under each other stand 10 apart, so a focused line's ring no longer runs into the next one (the owner's TV test of StreamFlix).
