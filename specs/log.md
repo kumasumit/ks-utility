@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Release workflow](release-workflow.md): the rest of the faster DEV loop for the next tag: the `platforms` input, the Tauri DEV cache action and "The local DEV loop" (`typescript/tools/dev-loop.sh`); [ks-suite-check](suite-check.md) also checks the ref of ks-utility's actions.
 * **Update**: [One module per helper](plan-modules.md) implemented on `dev` for `v0.21.0`, the owner's decision to include it; [Usage](usage.md): the modules and TypeScript subpaths; [ks-suite-check](suite-check.md): published modules only, and no app depends on another.
 * **Update**: [Release workflow](release-workflow.md) "Gradle properties" (new, for the next tag): the `gradle-properties` input; one `release.yml` can build one desktop app by default and several on request. Asked for by `ks-streamflix`.
 * **Update**: [Release workflow](release-workflow.md) "Two desktop apps from one tag" (new, for the next tag): the `desktop-apps` input builds, drafts and verifies each app by itself; [App updates](app-update.md): `forDesktopApp` (Kotlin, TypeScript). Asked for by `ks-streamflix` (phase 2, train 2A).

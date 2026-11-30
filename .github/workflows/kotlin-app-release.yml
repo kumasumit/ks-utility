@@ -60,6 +60,10 @@ on:
         description: "Rehearsal only: which platform to build (all, android, google-tv, mac, windows), as a platform tag would. A tag run takes it from the tag."
         type: string
         default: "all"
+      platforms:
+        description: "DEV builds only: several platforms at once, space-separated (android google-tv mac windows), instead of platform. A release takes its platforms from the tag."
+        type: string
+        default: ""
       android-module:
         description: "Gradle path of the Android application module (e.g. :app). Empty: no Android build."
         type: string
@@ -234,6 +238,8 @@ jobs:
           BETA: ${{ inputs.beta-platforms }}
           REHEARSE: ${{ inputs.version }}
           REHEARSE_PLATFORM: ${{ inputs.platform }}
+          REHEARSE_PLATFORMS: ${{ inputs.platforms }}
+          PRODUCTION_COMMIT: ${{ inputs.production-commit }}
           ANDROID_MODULE: ${{ inputs.android-module }}
           TV_MODULE: ${{ inputs.tv-module }}
           MAC_MODULE: ${{ inputs.mac-module }}
@@ -286,8 +292,25 @@ jobs:
           case "$platform" in all|android|google-tv|mac|windows) ;; *)
             echo "::error::Unknown platform '$platform' (all, android, google-tv, mac, windows)."; exit 1 ;;
           esac
+          # A DEV build only: several platforms at once.
+          # platforms script: begin
+          chosen=""
+          if [ "$release" = false ] && [ -n "${REHEARSE_PLATFORMS// /}" ]; then
+            [ -z "$PRODUCTION_COMMIT" ] || { echo "::error::platforms is for a DEV build; a production rehearsal takes platform, as its tag would."; exit 1; }
+            [ "$platform" = all ] || { echo "::error::Give platform or platforms, not both."; exit 1; }
+            for p in $REHEARSE_PLATFORMS; do
+              case "$p" in android|google-tv|mac|windows) chosen="$chosen $p" ;; *) echo "::error::platforms: unknown platform '$p' (android, google-tv, mac, windows)."; exit 1 ;; esac
+            done
+            chosen="$chosen "
+            echo "::notice::DEV build of:$chosen"
+          fi
           # Which builds run: the app has the module, and the platform is this one (or all).
-          want() { [ -n "$1" ] && { [ "$platform" = all ] || [ "$platform" = "$2" ]; } && echo true || echo false; }
+          want() {
+            [ -n "$1" ] || { echo false; return; }
+            if [ -n "$chosen" ]; then [[ "$chosen" == *" $2 "* ]] && echo true || echo false; return; fi
+            [ "$platform" = all ] || [ "$platform" = "$2" ] && echo true || echo false
+          }
+          # platforms script: end
           phone="$(want "$ANDROID_MODULE" android)"
           tv="$(want "$TV_MODULE" google-tv)"
           mac="$(want "$MAC_MODULE" mac)"

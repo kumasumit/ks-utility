@@ -247,7 +247,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   //    no token that may change workflow files. A rehearsal may also call @dev, to try a change
   //    to a shared workflow before it is tagged.
   for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)))) {
-    for (const m of read(f).matchAll(/kumasumit\/ks-utility\/\.github\/workflows\/([\w.-]+\.ya?ml)@([\w./-]+)/g)) {
+    for (const m of read(f).matchAll(/kumasumit\/ks-utility\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
       if (m[2] === "main" || (allowDev && m[2] === "dev")) continue;
       problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @main, always the newest release${allowDev ? " (@dev only in a rehearsal)" : ""}`);
     }

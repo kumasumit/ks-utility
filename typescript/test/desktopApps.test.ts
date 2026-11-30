@@ -182,6 +182,16 @@ test("every Gradle call of the release workflow gets the checked properties", ()
   assert.equal(workflow.match(/KS_PROPS: \$\{\{ needs\.version\.outputs\.gradle_args \}\}/g)!.length, 6);
 });
 
+test("a DEV build may choose several platforms; a release and a production rehearsal may not", () => {
+  const script = `${block("platforms")}\necho "$(want m android) $(want m google-tv) $(want m mac) $(want "" windows)"`;
+  const run = (env: Record<string, string>) => bash(script, { release: "false", platform: "all", REHEARSE_PLATFORMS: "", PRODUCTION_COMMIT: "", ...env });
+  assert.match(run({}).stdout, /^true true true false$/m);
+  assert.match(run({ platform: "mac" }).stdout, /^false false true false$/m);
+  assert.match(run({ REHEARSE_PLATFORMS: "mac android" }).stdout, /^true false true false$/m);
+  assert.match(run({ REHEARSE_PLATFORMS: "mac", release: "true" }).stdout, /^true true true false$/m);
+  for (const bad of [{ REHEARSE_PLATFORMS: "linux" }, { REHEARSE_PLATFORMS: "mac", PRODUCTION_COMMIT: "abc" }, { REHEARSE_PLATFORMS: "mac", platform: "windows" }]) assert.notEqual(run(bad).status, 0);
+});
+
 test("every script of the release workflow is valid bash", () => {
   const lines = workflow.split("\n");
   let checked = 0;

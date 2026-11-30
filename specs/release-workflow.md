@@ -53,6 +53,7 @@ jobs:
 | `platform` | Rehearsal only (from `v0.10.0`): which platform to build, `all`, `android`, `google-tv`, `mac` or `windows`, as that platform's tag would. A tag run takes it from the tag | `all` |
 | `app-name` | Repository name, the prefix of every file name | required |
 | `display-name` | The app's name, used for the release title | required |
+| `platforms` | From `v0.21.0`, DEV builds only: several platforms at once, e.g. `mac android`, instead of `platform`; a release and a production rehearsal refuse it or ignore it (a tag decides) | none |
 | `android-module` | Gradle path of the phone app module; a TV-only app (`ks-tv-launcher`) builds its TV app here | none |
 | `mac-intel` | Retired in `v0.21.0` ([Apple silicon only](#macos-apple-silicon-only)): `true` fails the run. Declared only so a caller passing `false` still works, until no app passes it | false |
 | `play-build-type` | Build type the AABs come from, for Google Play: no in-app updater and no `REQUEST_INSTALL_PACKAGES`, which Play forbids. The APKs stay the release build, with the updater, for GitHub | none (the AAB is the release build) |
@@ -335,7 +336,27 @@ What an app does:
 - **Make native builds cacheable.** A task that builds from pinned source (FFmpeg, libVLC) is only skipped when Gradle's build cache can restore it: declare every input, **including the system and chip** and the source's hash (otherwise one Mac's build could be restored on the other), declare the outputs, and add `outputs.cacheIf { true }`.
 - **Dispatch after CI** when `ci-tested` is set, to gain from it.
 
-The Tauri apps build in their own jobs: the same `concurrency` and their own caches apply; the shared Tauri workflows hold nothing to speed up.
+The Tauri apps build in their own jobs: the same `concurrency` applies, and each build job may use ks-utility's cache action after its checkout and toolchain, before building:
+
+```yaml
+      - uses: kumasumit/ks-utility/.github/actions/tauri-dev-cache@main
+        with:
+          variant: ${{ needs.check.outputs.variant }}
+          workspaces: "desktop/windows/src-tauri -> target"
+```
+
+It keeps Cargo's registry and build output (`Swatinem/rust-cache`) and, on Windows, the tools the Tauri bundler downloads (WiX, NSIS). A release and a production rehearsal get no cache. As with the workflows, `@dev` is for a DEV build only.
+
+## The local DEV loop
+From `v0.21.0`: `typescript/tools/dev-loop.sh`, the inner loop of the suite's [Fast DEV loop](https://github.com/kumasumit/ks-suite/blob/main/specs/dev-loop.md), made from KS JaiPlayer's script. It tests what changed, builds the DEV variant on the Mac and installs it on the Mac, phone and Google TV; `--ci` installs a CI DEV build after checking `SHA256SUMS`. An app adds two files:
+
+```bash
+#!/usr/bin/env bash
+# scripts/dev-loop.sh
+exec "$(dirname "$0")/../ks-utility/typescript/tools/dev-loop.sh" "$@"
+```
+
+and `scripts/dev-loop.conf` with what is its own (the variables are listed at the top of the tool). It only installs DEV IDs, never uninstalls, and reads the DEV signing key from `~/.ks/` without printing it. A Tauri app's local build is not covered: its tasks are Gradle's.
 
 ## macOS: Apple silicon only
 From `v0.21.0`, the owner's rule for every KS-Suite app, DEV builds and releases (2026-11-29: Intel is removed from both).
