@@ -21,7 +21,7 @@
     "lang"
   ],
   "scripts": {
-    "test": "node --test typescript/test/",
+    "test": "node --test \"typescript/test/*.test.ts\"",
     "check:lang": "node typescript/tools/lang.mjs check",
     "translate": "node typescript/tools/lang.mjs translate lang/common"
   },
