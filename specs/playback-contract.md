@@ -68,6 +68,11 @@ server once for its first byte and reports `Network`, `Unauthorized`, `Untrusted
 (the server answers but libVLC cannot play it) or `CannotOpen`. For a pinned stream the proxy knows
 why its latest request failed and that code is reported; with no failed request, `Unsupported`
 before the picture started and `Playback` after. Desktop never reports `Decoder`.
+On desktop a stream that has not started playing 30 seconds after `open` (and is not paused) is
+given up: `Network` with `PlaybackState.timedOut`, so a host may say it took too long and retry.
+libVLC can otherwise stay opening for ever with no error. Local files have no limit, and Android's
+engine sets none of its own (`timedOut` stays false there).
+
 An audio failure alone is not an error: see `audioNotice`.
 
 ## Capability report

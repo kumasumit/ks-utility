@@ -44,16 +44,20 @@ internal data class VideoColour(
 
         /** The colour description of the local file at [path]; [Unknown] when none is found. */
         fun read(path: String): VideoColour = runCatching {
-            RandomAccessFile(File(path), "r").use { f ->
-                if (f.length() < 12) return@use Unknown
-                val head = ByteArray(8).also { f.readFully(it) }
-                when {
-                    u32(head, 0) == EBML_HEADER -> Matroska.read(f)
-                    String(head, 4, 4, Charsets.ISO_8859_1) in MP4_FIRST_BOXES -> Mp4.read(f)
-                    else -> Unknown
-                }
-            }
+            RandomAccessFile(File(path), "r").use { f -> read(FileSource(f)) }
         }.getOrDefault(Unknown)
+
+        /** The colour description a container's bytes state; [Unknown] for another format. */
+        fun read(source: ColourSource): VideoColour {
+            if (source.length() < 12) return Unknown
+            source.seek(0)
+            val head = ByteArray(8).also { source.readFully(it) }
+            return when {
+                u32(head, 0) == EBML_HEADER -> Matroska.read(source)
+                String(head, 4, 4, Charsets.ISO_8859_1) in MP4_FIRST_BOXES -> Mp4.read(source)
+                else -> Unknown
+            }
+        }
 
         private const val EBML_HEADER = 0x1A45DFA3L
         private val MP4_FIRST_BOXES = setOf("ftyp", "moov", "mdat", "free", "skip", "wide", "pnot")
@@ -64,6 +68,35 @@ internal data class VideoColour(
         internal fun u16(b: ByteArray, at: Int) = ((b[at].toInt() and 0xFF) shl 8) or (b[at + 1].toInt() and 0xFF)
         internal fun u32(b: ByteArray, at: Int): Long = (u16(b, at).toLong() shl 16) or u16(b, at + 2).toLong()
     }
+}
+
+/** The bytes [VideoColour] reads a container from: a file, or a stream fetched in parts. */
+internal interface ColourSource {
+    fun length(): Long
+    val filePointer: Long
+    fun seek(position: Long)
+
+    /** Up to [into]'s size from here, moving on; -1 at the end. */
+    fun read(into: ByteArray, at: Int = 0, count: Int = into.size - at): Int
+
+    fun readFully(into: ByteArray, at: Int = 0, count: Int = into.size - at) {
+        var done = 0
+        while (done < count) {
+            val n = read(into, at + done, count - done)
+            if (n < 0) throw java.io.EOFException()
+            done += n
+        }
+    }
+
+    /** At most this much of the header is read. */
+    val maxHeader: Long get() = VideoColour.MAX_HEADER
+}
+
+private class FileSource(private val file: RandomAccessFile) : ColourSource {
+    override fun length() = file.length()
+    override val filePointer get() = file.filePointer
+    override fun seek(position: Long) = file.seek(position)
+    override fun read(into: ByteArray, at: Int, count: Int) = file.read(into, at, count)
 }
 
 /**
@@ -86,7 +119,7 @@ internal class HdrMetadata(val mastering: ByteArray?, val lightLevel: ByteArray?
 
 /** MP4 and QuickTime: the video sample entry's `colr` (nclx/nclc), with `mdcv` and `clli` beside it. */
 private object Mp4 {
-    fun read(f: RandomAccessFile): VideoColour {
+    fun read(f: ColourSource): VideoColour {
         val length = f.length()
         var pos = 0L
         val header = ByteArray(16)
@@ -105,7 +138,7 @@ private object Mp4 {
             }
             if (size < body) return VideoColour.Unknown
             if (type == "moov") {
-                val bytes = ByteArray(minOf(size - body, VideoColour.MAX_HEADER).toInt())
+                val bytes = ByteArray(minOf(size - body, f.maxHeader).toInt())
                 f.seek(pos + body)
                 f.readFully(bytes)
                 return fromMoov(bytes)
@@ -176,7 +209,7 @@ private object Matroska {
     private val CHROMATICITY = (0x55D1L..0x55D8L).toList()
     private const val UNKNOWN_SIZE = -1L
 
-    fun read(f: RandomAccessFile): VideoColour {
+    fun read(f: ColourSource): VideoColour {
         val length = f.length()
         f.seek(0)
         val (_, headerSize) = element(f) ?: return VideoColour.Unknown
@@ -184,7 +217,7 @@ private object Matroska {
         val (segment, segmentSize) = element(f) ?: return VideoColour.Unknown
         if (segment != SEGMENT) return VideoColour.Unknown
         val end = if (segmentSize == UNKNOWN_SIZE) length else minOf(length, f.filePointer + segmentSize)
-        while (f.filePointer < end && f.filePointer < VideoColour.MAX_HEADER) {
+        while (f.filePointer < end && f.filePointer < f.maxHeader) {
             val (id, size) = element(f) ?: return VideoColour.Unknown
             if (id == CLUSTER || size == UNKNOWN_SIZE) return VideoColour.Unknown
             if (id == TRACKS) {
@@ -286,7 +319,7 @@ private object Matroska {
     }
 
     /** Reads an element header from the file: id and payload size, leaving the file at the payload. */
-    private fun element(f: RandomAccessFile): Pair<Long, Long>? {
+    private fun element(f: ColourSource): Pair<Long, Long>? {
         val buf = ByteArray(12)
         val start = f.filePointer
         val n = f.read(buf)

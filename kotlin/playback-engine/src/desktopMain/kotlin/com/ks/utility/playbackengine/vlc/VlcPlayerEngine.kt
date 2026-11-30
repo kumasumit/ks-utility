@@ -49,6 +49,8 @@ class VlcPlayerEngine private constructor(
     private val hardwareOption: String?,
     /** The platform's own video output (macOS's layer), tried before the app draws frames itself. */
     private val videoOutput: NativeVideoOutput?,
+    /** How long a stream may take to start playing before it is reported as an error. */
+    private val openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS,
 ) : PlayerEngine {
 
     private val _state = MutableStateFlow(
@@ -79,6 +81,8 @@ class VlcPlayerEngine private constructor(
     /** The chain last given to libVLC; only touched on the libVLC thread. */
     private var appliedEffects: Any? = UNSET
     private var everPlayed = false
+    /** When the current stream must have started ([System.nanoTime]); 0: no limit. libVLC thread only. */
+    private var openDeadline = 0L
     private val pendingSeek = AtomicLong(-1)
     @Volatile private var seekTarget = -1L
     @Volatile private var seekShownUntil = 0L
@@ -151,7 +155,7 @@ class VlcPlayerEngine private constructor(
         val l = lib ?: return
         _state.update {
             it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
-                hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(),
+                hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(), timedOut = false,
                 audioTrackId = null, subtitleTrackId = null)
         }
         scope.launch {
@@ -160,6 +164,7 @@ class VlcPlayerEngine private constructor(
             FrameStats.mark("mediaOpen")
             everPlayed = false
             classifying = null
+            openDeadline = 0
             l.libvlc_media_player_stop(mp)
             closeProxy()
             frames.clear()
@@ -173,15 +178,17 @@ class VlcPlayerEngine private constructor(
             }
             currentPath = path
             bufferedPercent = 100f
-            // HDR is tone-mapped by the surface, which needs the colours the file states.
-            // Streams are not read for colours: the surface guesses them from the picture's size.
-            frames.colour = path?.takeUnless { media.isStream }?.let(VideoColour::read) ?: VideoColour.Unknown
+            // HDR is tone-mapped by the surface, which needs the colours the media states. Where
+            // none are found the surface guesses them from the picture's size.
+            frames.colour = path?.let { if (media.isStream) StreamColour.read(it) else VideoColour.read(it) } ?: VideoColour.Unknown
             frames.colour.let { c -> nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel) }
             // A stream's subtitle tracks are not known in advance, so it decodes in software,
             // which can always draw them.
             val hardware = hardwareOption != null && path != null && !media.isStream && !hasSubtitles(l, inst, path)
             if (path == null || !start(l, inst, mp, path, hardware, startMs = startPositionMs.coerceAtLeast(0))) {
                 _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.CannotOpen) }
+            } else if (media.isStream) {
+                openDeadline = System.nanoTime() + openTimeoutMs * 1_000_000
             }
             FrameStats.mark("mediaStarted")
         }
@@ -340,11 +347,14 @@ class VlcPlayerEngine private constructor(
 
     override fun stop() {
         _state.update { PlaybackState(volume = it.volume, muted = it.muted, speed = it.speed, error = it.error.takeIf { e -> e == PlayerError.EngineMissing }) }
+        // The picture goes at once; its buffers only after libVLC, which may be writing a frame
+        // into them on its own threads, has stopped.
+        frames.hide()
         call { mp ->
             libvlc_media_player_stop(mp)
             closeProxy()
+            frames.clear()
         }
-        frames.clear()
     }
 
     override fun release() {
@@ -403,6 +413,8 @@ class VlcPlayerEngine private constructor(
                     LibVlc.STATE_ERROR -> PlaybackStatus.Error
                     else -> current.status
                 }
+                // A stream given up stays given up, whatever libVLC says while it stops.
+                if (current.timedOut) status = PlaybackStatus.Error
                 // libVLC does not say why a stream failed: its server is asked, and the error is
                 // reported once, with the answer.
                 if (status == PlaybackStatus.Error && current.status != PlaybackStatus.Error && current.media.isStream) {
@@ -435,6 +447,17 @@ class VlcPlayerEngine private constructor(
                     // The speed carries over from one episode to the next.
                     l.libvlc_media_player_set_rate(mp, wantedSpeed)
                     everPlayed = true
+                }
+                if (everPlayed || status == PlaybackStatus.Error) openDeadline = 0
+                // libVLC can stay opening for ever, with no error: report it, so the host can retry.
+                if (openDeadline != 0L && status == PlaybackStatus.Opening && System.nanoTime() > openDeadline) {
+                    openDeadline = 0
+                    _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.Network, buffering = false, timedOut = true) }
+                    // The route first: libVLC's stop waits for what it is reading.
+                    closeProxy()
+                    l.libvlc_media_player_stop(mp)
+                    delay(POLL_MS)
+                    continue
                 }
                 val refreshTracks = vlcState != lastVlcState || ticks % 5 == 0
                 val length = l.libvlc_media_player_get_length(mp).coerceAtLeast(0)
@@ -502,6 +525,8 @@ class VlcPlayerEngine private constructor(
         /** libVLC's equalizer preamp that leaves the level unchanged (0 would lower it by 12 dB). */
         internal const val VLC_UNITY_PREAMP_DB = 12f
         private const val POLL_MS = 200L
+        /** A stream that has not started playing after this long is reported as timed out. */
+        internal const val STREAM_OPEN_TIMEOUT_MS = 30_000L
         private const val SEEK_SETTLE_NS = 1_500_000_000L
         private const val SEEK_NEAR_MS = 1_000L
         private val PLAYING_STATES = setOf(LibVlc.STATE_PLAYING, LibVlc.STATE_PAUSED)
@@ -529,6 +554,9 @@ class VlcPlayerEngine private constructor(
             FrameStats.mark("libvlcLoaded")
             return VlcPlayerEngine(vlc, extraArgs, hardwareOption, videoOutput)
         }
+
+        /** An engine over [vlc] as it is given (tests, with a stand-in for libVLC). */
+        internal fun of(vlc: LoadedVlc, openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS) = VlcPlayerEngine(vlc, emptyList(), null, null, openTimeoutMs)
 
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx", "smi", "txt")
         /** libvlc_media_track_t: i_codec, i_original_fourcc, i_id, then i_type (4 bytes each). */

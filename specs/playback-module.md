@@ -21,7 +21,7 @@ Every engine fix is made here: time to first frame, seek, buffering, decoding, t
 | Control | `play`, `pause`, `seekTo`, `setSpeed` (0.25–4, `playbackSpeeds`), `setVolume`, `setMuted`, `stop`, `release` |
 | Tracks | `selectAudioTrack`, `selectSubtitleTrack(id or null)`, `addSubtitle(uri)` (a file or an http(s) URL) |
 | Audio presets | `setAudioEffects(video, music)` with `AudioSettings(...).chain(MediaKind)`; what the engine can apply: `audioSupport` ([Audio effects](playback-audio-effects.md)) |
-| State | `state: StateFlow<PlaybackState>`: `status` (`Idle`, `Opening`, `Playing`, `Paused`, `Ended`, `Error`), `positionMs`, `durationMs`, `buffering`, `error`, `audioNotice`, `audioPassthrough`, tracks, `speed`, `volume`, `muted`, `hasVideo` |
+| State | `state: StateFlow<PlaybackState>`: `status` (`Idle`, `Opening`, `Playing`, `Paused`, `Ended`, `Error`), `positionMs`, `durationMs`, `buffering`, `error`, `timedOut`, `audioNotice`, `audioPassthrough`, tracks, `speed`, `volume`, `muted`, `hasVideo` |
 | Picture | `VideoSurface(engine, modifier, fill)`, a Compose composable the host places in its own screen |
 | Media session (Android) | `ExoPlayerEngine.player`, the Media3 player underneath |
 
@@ -32,8 +32,9 @@ Calls return at once and an engine never throws for media it cannot play: it rep
   checked with a local server on a Pixel 11 and the phone and Google TV emulators). **DASH does not play on
   Android** (it would need `media3-exoplayer-dash`).
 - Desktop plays http(s), HLS included (checked with a local server). A stream decodes in software,
-  its colours are guessed from the picture's size (no HDR information is read), and a stream that
-  never starts is reported as `Error` (`CannotOpen`).
+  its HDR colours are read from MP4, Matroska and HLS (`VIDEO-RANGE`, fMP4) and otherwise
+  guessed from the picture's size (MPEG-TS), and a stream that has not started after 30 s is
+  reported as `Error` (`Network`, `timedOut`).
 - Custom request headers only with pinned servers (else signed URLs), and no playlist: the host opens the next item.
 - Desktop plays pinned media through the module's loopback proxy ([contract](playback-contract.md#desktop-pinned-streams)); a packaged host with its own Java runtime adds the `jdk.crypto.ec` module.
 

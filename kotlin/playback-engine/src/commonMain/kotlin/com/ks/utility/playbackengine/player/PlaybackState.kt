@@ -56,6 +56,10 @@ data class PlaybackState(
     val audioNotice: AudioNotice? = null,
     /** Waiting for data: opening, or a stream that ran short. */
     val buffering: Boolean = false,
+    /**
+     * With [error] `Network`: the stream did not start in time and was given up (desktop; specs/playback-contract.md).
+     */
+    val timedOut: Boolean = false,
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.Playing
     val canSeek: Boolean get() = durationMs > 0

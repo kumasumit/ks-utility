@@ -174,6 +174,22 @@ internal class VideoFrames {
         shown?.takeIf { width > 0 }
     }
 
+    /**
+     * Shows no picture from now on, and keeps the buffers: for a caller on another thread while
+     * libVLC may still be decoding into them. [clear] frees them once libVLC has stopped.
+     */
+    fun hide() {
+        synchronized(lock) {
+            width = 0
+            height = 0
+        }
+        bump()
+    }
+
+    /** Whether buffers libVLC may write to are held. */
+    internal val holdsBuffers: Boolean get() = synchronized(lock) { buffers.isNotEmpty() }
+
+    /** Forgets the picture and its buffers. Only while libVLC is stopped (its own thread, or its cleanup callback). */
     fun clear() {
         synchronized(lock) {
             width = 0

@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: playback engine ([contract](playback-contract.md), [module](playback-module.md), [progress](playback-progress.md)): `stop()` frees frame buffers only once libVLC has stopped; desktop reads a stream's HDR information; a stream that does not start within 30 s is `Network` with the new field `timedOut`.
 * **Update**: [Release workflow](release-workflow.md) "Beta platforms and known limits" and "Tauri: release tools on a DEV pin" (new, drafted in the orchestrator session).
 * **Update**: [Release workflow](release-workflow.md): `gradle-properties` is for DEV builds only; "Build secrets" (new): the optional `TMDB_API_KEY`.
 * **Update**: [Release workflow](release-workflow.md) "Desktop shrinking and start-up" and "Measuring" (new, for the next tag): the suite's budgets' shared part: `kotlin/desktop/`, `typescript/tools/measure.sh`, and "Size budgets" (`size-budgets`). The libVLC plugin list is the engine's, unchanged.
