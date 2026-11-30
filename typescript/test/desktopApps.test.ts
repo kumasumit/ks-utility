@@ -155,6 +155,14 @@ test("the draft holds exactly each app's files, and the notes name them", { skip
   writeFileSync(join(dir, "dist", all[0]), "x");
   const r = bash(block("release-expected"), env, dir);
   assert.equal(r.status, 0, r.stderr + r.stdout);
+  // Android: APKs only, unless the app asks for the AAB too (build-aab).
+  const android = { ...env, PHONE: "true", TV: "true" };
+  for (const f of ["ks-app-v2.0.0.apk", "ks-app-v2.0.0-google-tv.apk"]) writeFileSync(join(dir, "dist", f), f);
+  assert.equal(bash(block("release-expected"), { ...android, BUILD_AAB: "false" }, dir).status, 0);
+  assert.notEqual(bash(block("release-expected"), { ...android, BUILD_AAB: "true" }, dir).status, 0, "the AABs are missing");
+  for (const f of ["ks-app-v2.0.0.aab", "ks-app-v2.0.0-google-tv.aab"]) writeFileSync(join(dir, "dist", f), f);
+  assert.equal(bash(block("release-expected"), { ...android, BUILD_AAB: "true" }, dir).status, 0);
+  assert.notEqual(bash(block("release-expected"), { ...android, BUILD_AAB: "false" }, dir).status, 0, "an AAB that was not asked for");
   const notes = bash(block("release-apps"), { ...env, WINDOWS: "false" }).stdout;
   assert.equal(notes, "- KS App Server: `ks-app-v2.0.0-server-macos-arm64.dmg`\n- KS App: `ks-app-v2.0.0-macos-arm64.dmg`\n");
   const beta = bash(block("release-beta"), { BETA: "windows", PLATFORM: "all", MAC: "true", WINDOWS: "true", ANDROID: "false", APPS: checked });
@@ -181,9 +189,9 @@ test("gradle-properties become -P words; the workflow's own, signing and secrets
 
 test("every Gradle call of the release workflow gets the checked properties", () => {
   const calls = workflow.match(/\.\/gradlew (?:[^\n]*\\\n)*[^\n]*/g)!;
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 10);
   for (const c of calls) assert.match(c, /\$KS_PROPS/);
-  assert.equal(workflow.match(/KS_PROPS: \$\{\{ needs\.version\.outputs\.gradle_args \}\}/g)!.length, 6);
+  assert.equal(workflow.match(/KS_PROPS: \$\{\{ needs\.version\.outputs\.gradle_args \}\}/g)!.length, 10);
 });
 
 test("a DEV build may choose several platforms; a release and a production rehearsal may not", () => {
@@ -196,14 +204,14 @@ test("a DEV build may choose several platforms; a release and a production rehea
   for (const bad of [{ REHEARSE_PLATFORMS: "linux" }, { REHEARSE_PLATFORMS: "mac", PRODUCTION_COMMIT: "abc" }, { REHEARSE_PLATFORMS: "mac", platform: "windows" }]) assert.notEqual(run(bad).status, 0);
 });
 
-test("the TMDB key reaches only the three build steps, never a pull request, a script or a cache", () => {
+test("the TMDB key reaches only the build steps, never a pull request, a script or a cache", () => {
   const steps = workflow.split(/^(?=      - )/m).filter((s) => s.includes("secrets.TMDB_API_KEY"));
-  assert.deepEqual(steps.map((s) => /name: (.*)/.exec(s)![1]), ["Build release APK and AAB", "Build the dmg", "Build the msi"]);
+  assert.deepEqual(steps.map((s) => /name: (.*)/.exec(s)![1]), ["Build release APK", "Build the AAB (DEV)", "Build the dmg", "Build the msi"]);
   for (const s of steps) {
     assert.match(s, /TMDB_API_KEY: \$\{\{ \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\) && secrets\.TMDB_API_KEY \|\| '' \}\}/);
     assert.match(s, /\$\{TMDB_API_KEY:\+--no-build-cache --no-configuration-cache\}/);
   }
-  assert.equal(workflow.match(/secrets\.TMDB_API_KEY/g)!.length, 3);
+  assert.equal(workflow.match(/secrets\.TMDB_API_KEY/g)!.length, 4);
   // The only use of the value in a script is the test of whether there is one.
   assert.doesNotMatch(workflow.replace(/\$\{TMDB_API_KEY:\+[^}]*\}/g, ""), /\$\{?TMDB_API_KEY/);
 });

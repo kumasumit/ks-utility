@@ -4,12 +4,13 @@ name: Kotlin app release (shared)
 # ks-streamflix, ks-vault, ks-expense-manager). Each app calls it from its own
 # .github/workflows/release.yml, at @main (specs/release-workflow.md, "Which version an app calls"), and says which platforms it has:
 #
-#   Android                 the phone APK (+ AAB) from `android-module`. A TV-only app
+#   Android                 the phone APK from `android-module`. A TV-only app
 #                           (ks-tv-launcher) builds its TV app here and sets nothing else.
 #   Google TV               an app with a real TV version (a tv/google-tv application module)
-#                           also sets `tv-module`: a separate TV APK (+ AAB), <app>-v<version>-google-tv.apk.
-#   Google Play             with `play-build-type`, each AAB comes from that build type (no
-#                           in-app updater), so it can be uploaded to Play as it is.
+#                           also sets `tv-module`: a separate TV APK, <app>-v<version>-google-tv.apk.
+#   Google Play             off unless `build-aab` is true (no app is listed on Play). Then each
+#                           APK has an AAB beside it, from the `play-build-type` build type (no
+#                           in-app updater) when set, so it can be uploaded to Play as it is.
 #   macOS                   a .dmg from `mac-module` (Compose Desktop / jpackage). Apple silicon
 #                           only, in every app (specs/release-workflow.md, "macOS: Apple silicon only").
 #   Windows                 an .msi from `windows-module`, x64.
@@ -20,6 +21,9 @@ name: Kotlin app release (shared)
 # mac, windows) builds and releases only that platform; a plain `vMAJOR.MINOR.PATCH` builds all.
 # A platform release is not marked "latest", so `releases/latest` stays the last release of all
 # platforms; apps with platform tags read the release list (specs/app-update.md, "Platform tags").
+#
+# A DEV build uploads each system's files before its tests run, so they can be tried sooner; a
+# red test still fails the job and the run. A release tests first and builds only if they pass.
 #
 # Two ways in:
 #   Tag push (vMAJOR.MINOR.PATCH)  A release. The Android build must be signed with the four
@@ -76,8 +80,12 @@ on:
         description: "Gradle path of a separate Google TV application module (e.g. :tv:google-tv), built with the same keystore as android-module. Empty: no TV APK."
         type: string
         default: ""
+      build-aab:
+        description: "Also build, sign, verify and release an Android App Bundle (AAB) beside each APK, for a Google Play listing. false (the default): APKs only."
+        type: boolean
+        default: false
       play-build-type:
-        description: "Build type of the AAB, for Google Play (e.g. play: no in-app updater, no REQUEST_INSTALL_PACKAGES, which Play forbids). Empty: the AAB is the release build, like the APK."
+        description: "With build-aab: build type of the AAB, for Google Play (e.g. play: no in-app updater, no REQUEST_INSTALL_PACKAGES, which Play forbids). Empty: the AAB is the release build, like the APK."
         type: string
         default: ""
       mac-module:
@@ -110,11 +118,11 @@ on:
         type: string
         default: ""
       test-tasks:
-        description: "Gradle tasks run before the Android build (e.g. testDebugUnitTest, or :shared:allTests)."
+        description: "Gradle tasks that test the Android build, before it in a release and after its files are uploaded in a DEV build (e.g. testDebugUnitTest, or :shared:allTests)."
         type: string
         default: "testDebugUnitTest"
       desktop-test-tasks:
-        description: "Gradle tasks run on macOS and Windows before packaging. Empty: none."
+        description: "Gradle tasks that test on macOS and Windows, before packaging in a release and after the files are uploaded in a DEV build. Empty: none."
         type: string
         default: ""
       ci-workflow:
@@ -576,16 +584,19 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/verify-release-signing.sh" <<'VERIFY_SCRIPT'
           #!/usr/bin/env bash
-          # Proves whether a release APK and AAB are signed. A successful Gradle build is not proof:
-          # with no usable keystore, Gradle quietly produces unsigned output.
+          # Proves whether a release APK, and its AAB when there is one, are signed. A successful
+          # Gradle build is not proof: with no usable keystore, Gradle quietly produces unsigned output.
           #
-          #   verify-release-signing.sh signed   <apk> <aab> [expected-cert-sha256]
-          #   verify-release-signing.sh unsigned <apk> <aab>
+          #   verify-release-signing.sh signed   <apk> <aab|-> [expected-cert-sha256]
+          #   verify-release-signing.sh unsigned <apk> <aab|->
           #
-          # signed:   both files must carry a valid signature from the same certificate. If an expected
+          # "-" for the AAB says that there is none to check here (build-aab is off, or a DEV build
+          # checks its APK before the AAB is built). The argument is never left empty.
+          #
+          # signed:   every file given must carry a valid signature from the same certificate. If an expected
           #           SHA-256 fingerprint is given (the one read from the keystore), both must match it.
           #           A debug certificate is rejected.
-          # unsigned: both files must carry no signature at all, so a signed build can never be
+          # unsigned: every file given must carry no signature at all, so a signed build can never be
           #           labelled unsigned (or the reverse).
           #
           # Prints certificate fingerprints, which are public. It never reads or prints key material.
@@ -640,7 +651,7 @@ jobs:
 
           [ "$mode" = "signed" ] || [ "$mode" = "unsigned" ] || fail "First argument must be 'signed' or 'unsigned'."
           [ -s "$apk" ] || fail "APK is missing or empty: $apk"
-          [ -s "$aab" ] || fail "AAB is missing or empty: $aab"
+          [ "$aab" = - ] || [ -s "$aab" ] || fail "AAB is missing or empty: $aab"
           command -v jarsigner > /dev/null 2>&1 || fail "jarsigner not found (it ships with the JDK)."
           command -v keytool > /dev/null 2>&1 || fail "keytool not found (it ships with the JDK)."
 
@@ -654,10 +665,12 @@ jobs:
             fi
             echo "APK carries no valid signature, as expected."
 
-            jar_report="$(jarsigner -verify "$aab" 2>&1 || true)"
-            grep -q 'jar is unsigned' <<< "$jar_report" || fail "The AAB is not unsigned, but this build is labelled unsigned: $aab"
-            [ -z "$(signature_entries "$aab")" ] || fail "The AAB contains signature files, but this build is labelled unsigned."
-            echo "AAB carries no signature, as expected."
+            if [ "$aab" != - ]; then
+              jar_report="$(jarsigner -verify "$aab" 2>&1 || true)"
+              grep -q 'jar is unsigned' <<< "$jar_report" || fail "The AAB is not unsigned, but this build is labelled unsigned: $aab"
+              [ -z "$(signature_entries "$aab")" ] || fail "The AAB contains signature files, but this build is labelled unsigned."
+              echo "AAB carries no signature, as expected."
+            fi
 
             output confirmed_unsigned true
             exit 0
@@ -682,35 +695,38 @@ jobs:
             echo "::warning::APK is signed with the Android debug certificate (allowed for this local check only)."
           fi
 
-          echo "::group::jarsigner -verify -verbose -certs"
-          jar_report="$(jarsigner -verify -verbose -certs "$aab" 2>&1)" || {
-            echo "$jar_report" | tail -n 40
-            echo "::endgroup::"
-            fail "AAB signature verification failed: $aab"
-          }
-          # The verbose listing has one block per file in the bundle, and newer JDKs add a per-entry
-          # "signed in JarFile but is not signed in JarInputStream" note for bundles. Neither is the
-          # verdict, so show the end of the report without those notes.
-          echo "$jar_report" | grep -vE '^- Entry ' | tail -n 40
-          echo "::endgroup::"
-
-          # jarsigner exits 0 for an unsigned jar, so the verdict text is what counts.
-          if grep -q 'jar is unsigned' <<< "$jar_report"; then fail "The AAB is unsigned: $aab"; fi
-          grep -q '^jar verified' <<< "$jar_report" || fail "jarsigner did not report 'jar verified' for $aab"
-
-          entries="$(signature_entries "$aab")"
-          grep -Eq '\.SF$' <<< "$entries" || fail "The AAB has no signature file (META-INF/*.SF)."
-          grep -Eq '\.(RSA|DSA|EC)$' <<< "$entries" || fail "The AAB has no signature block (META-INF/*.RSA, *.DSA or *.EC)."
-          echo "AAB signature metadata:"
-          echo "$entries" | sed 's/^/  /'
-
-          aab_sha="$(keytool -printcert -jarfile "$aab" 2> /dev/null | grep -E 'SHA-?256:' | sed -n '1{s/.*SHA-\{0,1\}256: *//;p;}' | normalise)"
-          grep -Eq '^[0-9a-f]{64}$' <<< "$aab_sha" || fail "Could not read the signing certificate from the AAB."
-
           echo "APK certificate SHA-256: $apk_sha"
-          echo "AAB certificate SHA-256: $aab_sha"
 
-          [ "$apk_sha" = "$aab_sha" ] || fail "The APK and the AAB are signed with different certificates."
+          if [ "$aab" != - ]; then
+            echo "::group::jarsigner -verify -verbose -certs"
+            jar_report="$(jarsigner -verify -verbose -certs "$aab" 2>&1)" || {
+              echo "$jar_report" | tail -n 40
+              echo "::endgroup::"
+              fail "AAB signature verification failed: $aab"
+            }
+            # The verbose listing has one block per file in the bundle, and newer JDKs add a per-entry
+            # "signed in JarFile but is not signed in JarInputStream" note for bundles. Neither is the
+            # verdict, so show the end of the report without those notes.
+            echo "$jar_report" | grep -vE '^- Entry ' | tail -n 40
+            echo "::endgroup::"
+
+            # jarsigner exits 0 for an unsigned jar, so the verdict text is what counts.
+            if grep -q 'jar is unsigned' <<< "$jar_report"; then fail "The AAB is unsigned: $aab"; fi
+            grep -q '^jar verified' <<< "$jar_report" || fail "jarsigner did not report 'jar verified' for $aab"
+
+            entries="$(signature_entries "$aab")"
+            grep -Eq '\.SF$' <<< "$entries" || fail "The AAB has no signature file (META-INF/*.SF)."
+            grep -Eq '\.(RSA|DSA|EC)$' <<< "$entries" || fail "The AAB has no signature block (META-INF/*.RSA, *.DSA or *.EC)."
+            echo "AAB signature metadata:"
+            echo "$entries" | sed 's/^/  /'
+
+            aab_sha="$(keytool -printcert -jarfile "$aab" 2> /dev/null | grep -E 'SHA-?256:' | sed -n '1{s/.*SHA-\{0,1\}256: *//;p;}' | normalise)"
+            grep -Eq '^[0-9a-f]{64}$' <<< "$aab_sha" || fail "Could not read the signing certificate from the AAB."
+
+            echo "AAB certificate SHA-256: $aab_sha"
+
+            [ "$apk_sha" = "$aab_sha" ] || fail "The APK and the AAB are signed with different certificates."
+          fi
           if [ -n "$expected" ]; then
             expected_sha="$(echo "$expected" | normalise)"
             [ "$apk_sha" = "$expected_sha" ] || fail "The artifacts are not signed with the certificate from the configured keystore."
@@ -720,7 +736,7 @@ jobs:
           output verified true
           output cert_sha256 "$apk_sha"
           summary "- APK signature: verified with \`apksigner\`"
-          summary "- AAB signature: verified with \`jarsigner\`"
+          [ "$aab" = - ] || summary "- AAB signature: verified with \`jarsigner\`"
           summary "- Signing certificate SHA-256: \`$apk_sha\`"
           echo "Signed build verified."
           VERIFY_SCRIPT
@@ -797,12 +813,14 @@ jobs:
           echo "cert_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
 
       - name: Tests
-        if: inputs.test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'android'))
+        if: needs.version.outputs.prod == 'true' && inputs.test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'android'))
         env:
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: ./gradlew ${{ inputs.test-tasks }} $KS_PROPS
 
-      - name: Build release APK and AAB
+      # A release builds each AAB (build-aab) with its APK; a DEV build builds it after the APKs
+      # are uploaded.
+      - name: Build release APK
         env:
           SIGNING_STORE_FILE: ${{ steps.keystore.outputs.path }}
           SIGNING_STORE_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '')) || '' }}
@@ -810,6 +828,7 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_PASSWORD || '')) || '' }}
           MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
           TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
           PLAY: ${{ inputs.play-build-type }}
           DEV_NAME: ${{ needs.version.outputs.dev_name }}
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
@@ -819,8 +838,10 @@ jobs:
           # Google Play build when play-build-type is set.
           bundle="bundle$(echo "${PLAY:-release}" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
           tasks=()
-          [ -z "$MODULE" ] || tasks+=("$MODULE:assembleRelease" "$MODULE:$bundle")
-          [ -z "$TV_MODULE" ] || tasks+=("$TV_MODULE:assembleRelease" "$TV_MODULE:$bundle")
+          for m in $MODULE $TV_MODULE; do
+            tasks+=("$m:assembleRelease")
+            [ "$BUNDLE" != true ] || tasks+=("$m:$bundle")
+          done
           ./gradlew "${tasks[@]}" \
             "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
 
@@ -829,15 +850,18 @@ jobs:
         env:
           MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
           TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
           PLAY: ${{ inputs.play-build-type }}
         run: |
           find_outputs() { # <module> <output prefix>
             local dir apk aab
             dir="$(echo "${1#:}" | tr ':' '/')"
             apk="$(find "$dir/build/outputs/apk/release" -name '*.apk' | sort | sed -n '1p')"
-            aab="$(find "$dir/build/outputs/bundle/${PLAY:-release}" -name '*.aab' | sort | sed -n '1p')"
-            [ -s "$apk" ] && [ -s "$aab" ] || { echo "::error::No release APK/AAB under $dir/build/outputs."; exit 1; }
+            [ -s "$apk" ] || { echo "::error::No release APK under $dir/build/outputs."; exit 1; }
             echo "${2}apk=$apk" >> "$GITHUB_OUTPUT"
+            [ "$BUNDLE" = true ] || return 0
+            aab="$(find "$dir/build/outputs/bundle/${PLAY:-release}" -name '*.aab' | sort | sed -n '1p')"
+            [ -s "$aab" ] || { echo "::error::No release AAB under $dir/build/outputs."; exit 1; }
             echo "${2}aab=$aab" >> "$GITHUB_OUTPUT"
           }
           [ -z "$MODULE" ] || find_outputs "$MODULE" ""
@@ -850,27 +874,33 @@ jobs:
         if: steps.signing.outputs.signed == 'true'
         env:
           EXPECTED_CERT_SHA256: ${{ steps.keystore.outputs.cert_sha256 }}
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
           APK: ${{ steps.out.outputs.apk }}
           AAB: ${{ steps.out.outputs.aab }}
           TV_APK: ${{ steps.out.outputs.tv_apk }}
           TV_AAB: ${{ steps.out.outputs.tv_aab }}
         run: |
+          if [ "$BUNDLE" != true ]; then AAB=-; TV_AAB=-; fi
           [ -z "$APK" ] || bash "$RUNNER_TEMP/verify-release-signing.sh" signed "$APK" "$AAB" "$EXPECTED_CERT_SHA256"
           [ -z "$TV_APK" ] || bash "$RUNNER_TEMP/verify-release-signing.sh" signed "$TV_APK" "$TV_AAB" "$EXPECTED_CERT_SHA256"
 
       - name: Confirm the build is unsigned
         if: steps.signing.outputs.signed == 'false'
         env:
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
           APK: ${{ steps.out.outputs.apk }}
           AAB: ${{ steps.out.outputs.aab }}
           TV_APK: ${{ steps.out.outputs.tv_apk }}
           TV_AAB: ${{ steps.out.outputs.tv_aab }}
         run: |
+          if [ "$BUNDLE" != true ]; then AAB=-; TV_AAB=-; fi
           [ -z "$APK" ] || bash "$RUNNER_TEMP/verify-release-signing.sh" unsigned "$APK" "$AAB"
           [ -z "$TV_APK" ] || bash "$RUNNER_TEMP/verify-release-signing.sh" unsigned "$TV_APK" "$TV_AAB"
 
       - name: Collect
+        id: collect
         env:
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
           BASE: ${{ inputs.android-file-name != '' && inputs.android-file-name || format('{0}-v{1}', inputs.app-name, needs.version.outputs.name) }}
           SIGNED: ${{ steps.signing.outputs.signed }}
           APK: ${{ steps.out.outputs.apk }}
@@ -887,23 +917,19 @@ jobs:
           # A DEV build: <app>-dev-<version>-dev+<commit>-android.apk (and -google-tv).
           if [ "$VARIANT" = dev ]; then BASE="$APP-dev-$DEV_NAME"; PHONE_TAIL="-android"; else PHONE_TAIL=""; fi
           mkdir -p dist
+          name="$BASE$PHONE_TAIL$SUFFIX"
+          tv_name="$BASE-google-tv$SUFFIX"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "tv_name=$tv_name" >> "$GITHUB_OUTPUT"
           if [ -n "$APK" ]; then
-            cp "$APK" "dist/$BASE$PHONE_TAIL$SUFFIX.apk"
-            cp "$AAB" "dist/$BASE$PHONE_TAIL$SUFFIX.aab"
+            cp "$APK" "dist/$name.apk"
+            [ "$BUNDLE" != true ] || cp "$AAB" "dist/$name.aab"
           fi
           if [ -n "$TV_APK" ]; then
-            cp "$TV_APK" "dist/$BASE-google-tv$SUFFIX.apk"
-            cp "$TV_AAB" "dist/$BASE-google-tv$SUFFIX.aab"
+            cp "$TV_APK" "dist/$tv_name.apk"
+            [ "$BUNDLE" != true ] || cp "$TV_AAB" "dist/$tv_name.aab"
           fi
 
-      - name: Keep the native sources and builds
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ inputs.native-cache-paths }}
-            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
-          key: ${{ steps.native.outputs.cache-primary-key }}
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
       - name: Check the built version
@@ -941,9 +967,85 @@ jobs:
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
           retention-days: ${{ needs.version.outputs.days }}
 
+      # build-aab in a DEV build: the AAB is built, signed and verified like a release's, once the
+      # APKs can already be downloaded.
+      - name: Build the AAB (DEV)
+        if: inputs.build-aab && needs.version.outputs.prod != 'true'
+        env:
+          SIGNING_STORE_FILE: ${{ steps.keystore.outputs.path }}
+          SIGNING_STORE_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '')) || '' }}
+          SIGNING_KEY_ALIAS: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_ALIAS || '')) || '' }}
+          SIGNING_KEY_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_PASSWORD || '')) || '' }}
+          MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
+          TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
+          PLAY: ${{ inputs.play-build-type }}
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+          TMDB_API_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.TMDB_API_KEY || '' }}
+        run: |
+          bundle="bundle$(echo "${PLAY:-release}" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
+          tasks=()
+          for m in $MODULE $TV_MODULE; do tasks+=("$m:$bundle"); done
+          ./gradlew "${tasks[@]}" \
+            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
+
+      - name: Verify and collect the AAB (DEV)
+        if: inputs.build-aab && needs.version.outputs.prod != 'true'
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          EXPECTED_CERT_SHA256: ${{ steps.keystore.outputs.cert_sha256 }}
+          MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
+          TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
+          PLAY: ${{ inputs.play-build-type }}
+          APK: ${{ steps.out.outputs.apk }}
+          TV_APK: ${{ steps.out.outputs.tv_apk }}
+          NAME: ${{ steps.collect.outputs.name }}
+          TV_NAME: ${{ steps.collect.outputs.tv_name }}
+          VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          mode=unsigned; [ "$SIGNED" != true ] || mode=signed
+          mkdir -p dist-aab
+          one() { # <module> <its APK> <file name>
+            local dir aab
+            dir="$(echo "${1#:}" | tr ':' '/')"
+            aab="$(find "$dir/build/outputs/bundle/${PLAY:-release}" -name '*.aab' | sort | sed -n '1p')"
+            [ -s "$aab" ] || { echo "::error::No release AAB under $dir/build/outputs."; exit 1; }
+            bash "$RUNNER_TEMP/verify-release-signing.sh" "$mode" "$2" "$aab" ${EXPECTED_CERT_SHA256:+"$EXPECTED_CERT_SHA256"}
+            cp "$aab" "dist-aab/$3.aab"
+          }
+          [ -z "$MODULE" ] || one "$MODULE" "$APK" "$NAME"
+          [ -z "$TV_MODULE" ] || one "$TV_MODULE" "$TV_APK" "$TV_NAME"
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-version.mjs" --expected "$VERSION" --report dist-aab/*
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.build-aab && needs.version.outputs.prod != 'true'
+        with:
+          name: ${{ needs.version.outputs.prefix }}android-aab
+          compression-level: 0 # installers are compressed already
+          path: dist-aab/
+          if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.days }}
+
       - name: Remove keystore
         if: always()
         run: rm -rf "$RUNNER_TEMP/ks-signing"
+
+      # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
+      # test still fails this job and the run.
+      - name: Tests after the upload (DEV)
+        if: needs.version.outputs.prod != 'true' && inputs.test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'android'))
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: ./gradlew ${{ inputs.test-tasks }} $KS_PROPS
+
+      - name: Keep the native sources and builds
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
 
   mac:
     name: macOS ${{ matrix.arch }}
@@ -1009,7 +1111,7 @@ jobs:
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ks-native-mac-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
       - name: Tests
-        if: inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'mac'))
+        if: needs.version.outputs.prod == 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'mac'))
         env:
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS
@@ -1040,14 +1142,6 @@ jobs:
             cp "$dmg" "dist/$BASE${infix:+-$infix}-$TAIL"
           done < <(jq -r '.[] | select((."mac-module" // "") != "") | "\(."mac-module")|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
           # desktop-collect script: end
-      - name: Keep the native sources and builds
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ inputs.native-cache-paths }}
-            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
-          key: ${{ steps.native.outputs.cache-primary-key }}
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
       - name: Check the built version
@@ -1075,6 +1169,23 @@ jobs:
           if-no-files-found: error
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
           retention-days: ${{ needs.version.outputs.days }}
+
+      # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
+      # test still fails this job and the run.
+      - name: Tests after the upload (DEV)
+        if: needs.version.outputs.prod != 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'mac'))
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS
+
+      - name: Keep the native sources and builds
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
 
   windows:
     name: Windows
@@ -1135,7 +1246,7 @@ jobs:
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ks-native-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
       - name: Tests
-        if: inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'windows'))
+        if: needs.version.outputs.prod == 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'windows'))
         env:
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS
@@ -1162,14 +1273,6 @@ jobs:
             [ -s "$msi" ] || { echo "::error::No msi under $dir/build/compose/binaries."; exit 1; }
             cp "$msi" "dist/$BASE${infix:+-$infix}-windows-x64.msi"
           done < <(jq -r '.[] | select((."windows-module" // "") != "") | "\(."windows-module")|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
-      - name: Keep the native sources and builds
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ inputs.native-cache-paths }}
-            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
-          key: ${{ steps.native.outputs.cache-primary-key }}
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
       - name: Check the built version
@@ -1206,6 +1309,23 @@ jobs:
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
           retention-days: ${{ needs.version.outputs.days }}
 
+      # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
+      # test still fails this job and the run.
+      - name: Tests after the upload (DEV)
+        if: needs.version.outputs.prod != 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'windows'))
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS
+
+      - name: Keep the native sources and builds
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
+
   # From here on, specs/release-workflow.md "Draft, verify, publish". The files the builds made
   # become a draft release; the verify jobs check those exact files with a read-only token; only
   # then, and with the owner's approval, is the draft published, with nothing rebuilt. A
@@ -1232,7 +1352,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
-          pattern: "{,dev-,rehearsal-}{android,macos-*,windows}"
+          pattern: "{,dev-,rehearsal-}{android,android-aab,macos-*,windows}"
           merge-multiple: true
 
       - name: ks-utility's release tools
@@ -1262,14 +1382,20 @@ jobs:
           APK_BASE: ${{ inputs.android-file-name != '' && inputs.android-file-name || format('{0}-v{1}', inputs.app-name, needs.version.outputs.name) }}
           PHONE: ${{ needs.version.outputs.phone }}
           TV: ${{ needs.version.outputs.tv }}
+          BUILD_AAB: ${{ inputs.build-aab }}
           MAC: ${{ needs.version.outputs.mac }}
           WINDOWS: ${{ needs.version.outputs.windows }}
           APPS: ${{ needs.version.outputs.modules }}
         run: |
           # release-expected script: begin
           expected=()
-          [ "$PHONE" != true ] || expected+=("$APK_BASE.apk" "$APK_BASE.aab")
-          [ "$TV" != true ] || expected+=("$APK_BASE-google-tv.apk" "$APK_BASE-google-tv.aab")
+          android=()
+          [ "$PHONE" != true ] || android+=("$APK_BASE")
+          [ "$TV" != true ] || android+=("$APK_BASE-google-tv")
+          for name in ${android[@]+"${android[@]}"}; do
+            expected+=("$name.apk")
+            [ "${BUILD_AAB:-}" != true ] || expected+=("$name.aab")
+          done
           while IFS='|' read -r infix mac windows; do
             [ "$MAC" != true ] || [ -z "$mac" ] || expected+=("$BASE${infix:+-$infix}-macos-arm64.dmg")
             [ "$WINDOWS" != true ] || [ -z "$windows" ] || expected+=("$BASE${infix:+-$infix}-windows-x64.msi")

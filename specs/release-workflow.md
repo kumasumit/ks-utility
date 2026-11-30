@@ -40,7 +40,8 @@ jobs:
       display-name: KS JaiPlayer
       android-module: ":mobile:android"   # empty: no Android
       tv-module: ":tv:google-tv"          # only an app with a real TV version; empty: no TV APK
-      play-build-type: "play"             # the AAB is the Google Play build; empty: release
+      build-aab: false                    # true: an AAB beside each APK, for a Play listing
+      play-build-type: "play"             # with build-aab: the AAB is the Google Play build; empty: release
       mac-module: ":desktop:mac"          # empty: no macOS
       windows-module: ":desktop:windows"  # empty: no Windows
       test-tasks: ":shared:desktopTest"
@@ -56,15 +57,16 @@ jobs:
 | `platforms` | From `v0.22.0`, DEV builds only: several platforms at once, e.g. `mac android`, instead of `platform`; a release and a production rehearsal refuse it or ignore it (a tag decides) | none |
 | `android-module` | Gradle path of the phone app module; a TV-only app (`ks-tv-launcher`) builds its TV app here | none |
 | `mac-intel` | Retired in `v0.21.0` ([Apple silicon only](#macos-apple-silicon-only)): `true` fails the run. Declared only so a caller passing `false` still works, until no app passes it | false |
-| `play-build-type` | Build type the AABs come from, for Google Play: no in-app updater and no `REQUEST_INSTALL_PACKAGES`, which Play forbids. The APKs stay the release build, with the updater, for GitHub | none (the AAB is the release build) |
+| `build-aab` | From `v0.22.0`: also build, sign, verify and release an Android App Bundle beside each APK ([Android App Bundles](#android-app-bundles)) | `false` |
+| `play-build-type` | With `build-aab`: build type the AABs come from, for Google Play: no in-app updater and no `REQUEST_INSTALL_PACKAGES`, which Play forbids. The APKs stay the release build, with the updater, for GitHub | none (the AAB is the release build) |
 | `tv-module` | Gradle path of a separate Google TV app module, for an app with a real TV version (a `tv/google-tv` application module); signed with the same keystore | none |
 | `android-file-name` | APK/AAB name without extension, for an app whose installed copies look for a fixed name (`ks-tv-launcher`: `app-release`) | `<app>-v<version>` |
 | `mac-module` | Gradle path of the Compose Desktop module packaged for macOS | none |
 | `windows-module` | Gradle path of the Compose Desktop module packaged for Windows | none |
 | `desktop-apps` | From `v0.22.0`: two or more desktop apps from one tag, instead of `mac-module` and `windows-module` ([Two desktop apps from one tag](#two-desktop-apps-from-one-tag)) | none |
 | `gradle-properties` | From `v0.22.0`, DEV builds only: Gradle properties for every Gradle call ([Gradle properties](#gradle-properties)) | none |
-| `test-tasks` | Gradle tasks run before the Android build | `testDebugUnitTest` |
-| `desktop-test-tasks` | Gradle tasks run on macOS and Windows before packaging | none |
+| `test-tasks` | Gradle tasks that test the Android build: before it in a release, after its files are uploaded in a DEV build | `testDebugUnitTest` |
+| `desktop-test-tasks` | Gradle tasks that test on macOS and Windows: before packaging in a release, after the files are uploaded in a DEV build | none |
 | `size-budgets` | From `v0.22.0`: the app's size budget file ([Size budgets](#size-budgets)) | none |
 | `node` | Set up Node, which the language-file tools need | `true` |
 | `require-main` | A tag release must point at a commit on `main` ([release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md)) | `true` |
@@ -74,7 +76,7 @@ Secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` ([v
 ## What it does
 
 1. **Version.** A tag `vMAJOR.MINOR.PATCH` (no suffix) on `main`, or from `v0.10.0` a platform tag `<platform>-vMAJOR.MINOR.PATCH` (`android`, `google-tv`, `mac`, `windows`; [platform tags](app-update.md)), gives `versionName` and `versionCode = MAJOR×10000 + MINOR×100 + PATCH` (MINOR and PATCH below 100); both are passed to every Gradle build as `-PversionName` and `-PversionCode`. A manual run is the **rehearsal** of the [release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md): it builds the version given as input exactly as a tag would, and never attests, drafts or publishes.
-2. **Android and Google TV** (Ubuntu). A tag release stops at once if a signing secret is missing. The keystore is decoded into the runner's temporary folder and opened once to check the password and alias. Tests, then `assembleRelease` and `bundleRelease` for the phone module and, if set, the TV module. The signing check embedded in the workflow proves each APK and AAB is signed by the keystore's certificate, or, for a manual run without secrets, that they carry no signature and are named `-UNSIGNED`. The keystore is deleted when the job ends.
+2. **Android and Google TV** (Ubuntu). A tag release stops at once if a signing secret is missing. The keystore is decoded into the runner's temporary folder and opened once to check the password and alias. Tests, then `assembleRelease` (with `build-aab`, the bundle task too) for the phone module and, if set, the TV module; a DEV build [tests after its upload](#faster-dev-builds). The signing check embedded in the workflow proves each APK (and AAB) is signed by the keystore's certificate, or, for a manual run without secrets, that they carry no signature and are named `-UNSIGNED`. The keystore is deleted when the job ends.
 3. **macOS** (`macos-15`, Apple silicon): `packageReleaseDmg`. Not yet signed with a Developer ID or notarised: the first open needs System Settings › Privacy & Security › Open Anyway.
 4. **Windows** (`windows-2025`, x64): `packageReleaseMsi`. Not yet Authenticode-signed: SmartScreen asks once (More info › Run anyway).
 5. **Draft, verify, publish** (from `v0.20.0`, [details](#draft-verify-publish)). Only when every platform the app names built, and for a tag only with a verified signed APK. The draft job receives exactly the expected files, gives each a build-provenance attestation (`gh attestation verify <file> -R kumasumit/<app> --signer-workflow kumasumit/ks-utility/.github/workflows/kotlin-app-release.yml`; the signer is this shared workflow, not the app's own `release.yml`) and creates a draft release with generated notes, titled "<display name> X.Y.Z" (a platform tag builds and expects only that platform's files and is titled "<display name> for macOS X.Y.Z", Android, Google TV, Windows). After the verification and the owner's approval it is published; a plain tag's release is marked latest, a platform tag's is not.
@@ -85,14 +87,19 @@ Every action is pinned to a full commit SHA with its version in a comment, runne
 
 | Platform | File |
 |---|---|
-| Android | `<app>-v<version>.apk`, `<app>-v<version>.aab` (`ks-tv-launcher`, TV-only, keeps `app-release.apk`, which its installed copies look for) |
-| Google TV (`tv-module`) | `<app>-v<version>-google-tv.apk`, `<app>-v<version>-google-tv.aab` |
+| Android | `<app>-v<version>.apk` (`ks-tv-launcher`, TV-only, keeps `app-release.apk`, which its installed copies look for) |
+| Google TV (`tv-module`) | `<app>-v<version>-google-tv.apk` |
 | macOS | `<app>-v<version>-macos-arm64.dmg` |
 | Windows | `<app>-v<version>-windows-x64.msi` |
+
+With `build-aab`, each APK has an `.aab` of the same name beside it.
 
 These match the asset rules of [App updates](app-update.md), so an app finds its own update file, and GitHub lists a SHA-256 digest for each.
 
 With `desktop-apps`, each app's `.dmg` and `.msi` carry its `file-infix` after the version: `<app>-v<version>-server-macos-arm64.dmg`, `<app>-v<version>-server-windows-x64.msi`; the app whose infix is empty has the names above. DEV files alike (`<app>-dev-<version>-dev+<commit>-server-…`).
+
+## Android App Bundles
+From `v0.22.0` (the owner, 2026-11-30: no app is listed on Google Play yet), an AAB is built only with `build-aab: true`. Left at `false`, no bundle task runs, nothing signs, verifies or uploads an AAB, and a release and its `SHA256SUMS` hold none. The APKs are built, signed and verified as before. An app keeps its Gradle bundle setup and `play-build-type`, so setting `build-aab: true` brings the AABs back, signed with the same key and checked as below.
 
 ## Two desktop apps from one tag
 From `v0.22.0`. A repository that ships two desktop programs (`ks-streamflix`: its server and its client) lists them in `desktop-apps`, and gives no `mac-module` or `windows-module`:
@@ -345,7 +352,7 @@ A Tauri app passes the same input to the check, checks out its `production-commi
 A DEV build (a manual run without `production-commit`) runs the same verify jobs on its own files; every problem is a warning, so a DEV build's expected differences (its ID, name and version) show there. Nothing is attested, drafted or published. Publishing itself first runs on a real tag.
 
 ## Faster DEV builds
-From `v0.21.0`. A DEV build is made to be quick; a release and a production rehearsal change in nothing, and no check, signing step or verification is left out.
+From `v0.21.0`. A DEV build is made to be quick; no check, signing step or verification is left out. These shortcuts leave a release and a production rehearsal as they are.
 
 | What | DEV build | Release, production rehearsal |
 |---|---|---|
@@ -353,6 +360,10 @@ From `v0.21.0`. A DEV build is made to be quick; a release and a production rehe
 | `native-cache-paths`, `native-cache-env` | Restored; saved by runs on `dev`, keyed on the system, chip and `native-cache-files` | Not used |
 | Tests the app's CI passed for the same commit | Left out, for the builds in `ci-tested` | Always run |
 | Build and release-file artifacts | Not compressed again | The same |
+| Order, from `v0.22.0` | Build, check, **upload**, then the tests, in each of the three build jobs | Tests, then the build |
+| Order of an AAB (`build-aab`), from `v0.22.0` | After the APKs are uploaded, in an artifact `dev-android-aab` | Built with the APKs |
+
+**Files before tests** (from `v0.22.0`; the owner, 2026-11-30). A DEV build's files can be downloaded as soon as their job has uploaded them, while its tests still run. A red test fails the job and the run, and no draft job runs, so the files of a run count as tested only once the run is green. The keystore is deleted before the Android tests.
 
 Inputs of `kotlin-app-release.yml`:
 

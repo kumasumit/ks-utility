@@ -137,7 +137,7 @@ test("a Tauri dmg passes with the tag's version and fails with another", { skip:
 
 test("the Kotlin release passes the DEV version to DEV builds only, and checks every build", () => {
   const w = workflow("kotlin-app-release.yml");
-  assert.equal(w.match(/\$\{DEV_NAME:\+"-PksDevVersion=\$DEV_NAME"\}/g)?.length, 3);
+  assert.equal(w.match(/\$\{DEV_NAME:\+"-PksDevVersion=\$DEV_NAME"\}/g)?.length, 4);
   assert.equal(w.match(/-PksDevVersion=\$\{\{/g), null, "never passed unconditionally");
   assert.match(w, /echo "variant=prod"; echo "prod=true"; echo "dev_name="\n/);
   assert.equal(w.match(/name: Check the built version/g)?.length, 3, "Android, macOS, Windows");
