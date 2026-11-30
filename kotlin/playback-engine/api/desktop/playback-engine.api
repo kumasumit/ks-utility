@@ -509,6 +509,10 @@ public final class com/ks/utility/playbackengine/ui/VideoSurfaceDesktopKt {
 	public static final fun VideoSurface (Lcom/ks/utility/playbackengine/player/PlayerEngine;Landroidx/compose/ui/Modifier;ZLandroidx/compose/runtime/Composer;II)V
 }
 
+public final class com/ks/utility/playbackengine/ui/VideoSurfaceKt {
+	public static final fun getLocalSubtitleBottomInset ()Landroidx/compose/runtime/ProvidableCompositionLocal;
+}
+
 public final class com/ks/utility/playbackengine/vlc/BundledVlc {
 	public static final field $stable I
 	public static final field INSTANCE Lcom/ks/utility/playbackengine/vlc/BundledVlc;

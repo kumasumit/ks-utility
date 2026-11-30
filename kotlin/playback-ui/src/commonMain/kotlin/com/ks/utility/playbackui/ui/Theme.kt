@@ -1,5 +1,6 @@
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -35,8 +36,11 @@ internal object Overlay {
     val softer = Color(0xFFC9D1DB)
     val faint = Color(0xFFAAB4C0)
 
-    /** The app's accent, lightened enough to read as text on a panel. */
-    fun accentText(accent: Color): Color = lerp(accent, Color.White, 0.35f)
+    /** The ground of the chosen line of a list. */
+    val chosen = Color.White.copy(alpha = 0.16f)
+
+    /** The app's accent, lightened enough to read as text on a panel, a dark accent more. */
+    fun accentText(accent: Color): Color = lerp(accent, Color.White, if (accent.luminance() < 0.18f) 0.75f else 0.35f)
 }
 
 /** Margins kept clear: the suite's 48 / 27 dp overscan margins on TV. */

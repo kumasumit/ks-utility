@@ -185,9 +185,8 @@ internal fun BoxScope.MenuPanel(
 
 @Composable
 private fun Row2(choice: Choice, modifier: Modifier, onClick: () -> Unit) {
-    Pressable(onClick, modifier.fillMaxWidth().height(56.px), corner = 10.px, background = Color.Transparent, arrangement = Arrangement.Start) {
-        val normal = LocalContentColor.current == Color.White
-        val colour = if (choice.selected && normal) Overlay.accentText(MaterialTheme.colorScheme.primary) else LocalContentColor.current
+    Pressable(onClick, modifier.fillMaxWidth().height(56.px), corner = 10.px, background = if (choice.selected) Overlay.chosen else Color.Transparent, arrangement = Arrangement.Start) {
+        val colour = LocalContentColor.current
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.px), verticalAlignment = Alignment.CenterVertically) {
             Text(choice.name, color = colour, fontSize = 21.text, fontWeight = FontWeight.Medium, maxLines = 1)
             Spacer(Modifier.weight(1f))

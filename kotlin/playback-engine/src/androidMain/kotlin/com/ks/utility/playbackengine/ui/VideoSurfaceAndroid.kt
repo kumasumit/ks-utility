@@ -1,5 +1,6 @@
 package com.ks.utility.playbackengine.ui
 
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.draw.clipToBounds
@@ -57,10 +58,14 @@ actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean)
             }
             else -> Modifier.aspectRatio(aspect)
         }
+        // How far into the picture the covered bottom reaches; below a fitted picture is a bar.
+        val inset = LocalSubtitleBottomInset.current
+        val bar = if (aspect > 0f && !fill) ((maxHeight - maxWidth / aspect) / 2).coerceAtLeast(0.dp) else 0.dp
+        val lift = (inset - bar).coerceAtLeast(0.dp)
         // Where the picture is in the window: picture-in-picture animates from there.
         Box(surface.onGloballyPositioned { VideoBounds.update(it.boundsInWindow()) }, contentAlignment = Alignment.Center) {
             PlayerSurface(player = player, surfaceType = SURFACE_TYPE_SURFACE_VIEW, modifier = Modifier.matchParentSize())
-            Subtitles(cues)
+            Subtitles(cues, lift = lift)
         }
     }
 }

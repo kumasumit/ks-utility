@@ -1,5 +1,8 @@
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -116,12 +119,19 @@ private val AudioOutput.title: StringResource
 internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqualizer: (Boolean) -> Unit, send: (PlayerEvent) -> Unit) {
     val form = LocalFormFactor.current
     val phone = form == PlayerFormFactor.Phone
+    // A phone held upright: levels and bands one under another, nothing side by side that squeezes.
+    val narrow = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < 600.dp
     val scope = rememberCoroutineScope()
     val compare by rememberUpdatedState<(Boolean) -> Unit> { send(PlayerEvent.CompareSound(it)) }
     // OK held on the remote: [holding] runs until it is long enough, [held] once it is.
     var holding by remember { mutableStateOf<Job?>(null) }
     var held by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    // Pairs of buttons that Left and Right move between, whatever lies nearer on the screen.
+    val back = remember { FocusRequester() }
+    val reset = remember { FocusRequester() }
+    val custom = remember { FocusRequester() }
+    val auto = remember { FocusRequester() }
     LaunchedEffect(equalizer) {
         for (attempt in 1..5) {
             withFrameNanos { }
@@ -150,21 +160,31 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
             .padding(18.px),
         verticalArrangement = Arrangement.spacedBy(6.px),
     ) {
+        val output: @Composable () -> Unit = {
+            sound.output?.let {
+                Text(stringResource(Res.string.sound_playing_on, stringResource(it.title)), color = Overlay.faint, fontSize = 14.text)
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(start = 18.px, end = 18.px, bottom = 6.px), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(if (equalizer) Res.string.sound_custom else Res.string.player_sound),
                 color = Color.White, fontSize = 24.text, fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.weight(1f))
-            sound.output?.let {
-                Text(stringResource(Res.string.sound_playing_on, stringResource(it.title)), color = Overlay.faint, fontSize = 14.text)
-            }
+            if (!narrow) output()
         }
+        if (narrow) Box(Modifier.padding(horizontal = 18.px)) { output() }
         if (equalizer) {
-            Equalizer(sound, focus, send)
+            Equalizer(sound, focus, narrow, send)
             Row(Modifier.padding(start = 12.px, top = 8.px), horizontalArrangement = Arrangement.spacedBy(12.px)) {
-                Pill(stringResource(Res.string.player_back), { showEqualizer(false) }, height = 48.px, fontSize = 17.text)
-                Pill(stringResource(Res.string.sound_reset), { send(PlayerEvent.ResetEqualizer) }, height = 48.px, fontSize = 17.text)
+                Pill(
+                    stringResource(Res.string.player_back), { showEqualizer(false) },
+                    Modifier.focusRequester(back).focusProperties { left = back; right = reset }, height = 48.px, fontSize = 17.text,
+                )
+                Pill(
+                    stringResource(Res.string.sound_reset), { send(PlayerEvent.ResetEqualizer) },
+                    Modifier.focusRequester(reset).focusProperties { left = back; right = reset }, height = 48.px, fontSize = 17.text,
+                )
             }
             return@Column
         }
@@ -187,36 +207,50 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
         }
         Box(Modifier.fillMaxWidth().padding(horizontal = 18.px, vertical = 4.px).height(1.dp).background(Color.White.copy(alpha = 0.12f)))
         val levels = sound.playing != SoundMode.Original
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), horizontalArrangement = Arrangement.spacedBy(24.px)) {
-            Level(stringResource(Res.string.sound_bass), sound.bass, levels, Modifier.weight(1f)) { send(PlayerEvent.SetBass(it)) }
-            Level(stringResource(Res.string.sound_dialogue_level), sound.dialogue, levels, Modifier.weight(1f)) { send(PlayerEvent.SetDialogue(it)) }
+        val bass: @Composable (Modifier) -> Unit = { m -> Level(stringResource(Res.string.sound_bass), sound.bass, levels, m) { send(PlayerEvent.SetBass(it)) } }
+        val dialogue: @Composable (Modifier) -> Unit = { m -> Level(stringResource(Res.string.sound_dialogue_level), sound.dialogue, levels, m) { send(PlayerEvent.SetDialogue(it)) } }
+        if (narrow) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 6.px)) { bass(Modifier.fillMaxWidth()); dialogue(Modifier.fillMaxWidth()) }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), horizontalArrangement = Arrangement.spacedBy(24.px)) { bass(Modifier.weight(1f)); dialogue(Modifier.weight(1f)) }
         }
         Pill(
             (if (sound.playing == SoundMode.Custom) "✓ " else "") + stringResource(Res.string.sound_custom_row),
             { send(PlayerEvent.SelectSound(SoundMode.Custom)); showEqualizer(true) },
             // Where the shown mode has no line of its own, this one takes the focus.
-            if (sound.playing == SoundMode.Custom) Modifier.focusRequester(focus) else Modifier,
+            (if (sound.playing == SoundMode.Custom) Modifier.focusRequester(focus) else Modifier)
+                .focusRequester(custom).focusProperties { right = auto; down = auto },
             height = 40.px, fontSize = 16.text, padding = 18.px, background = Color.Transparent,
         )
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 6.px)) {
             val name = stringResource(sound.playing.title)
-            Text(
-                stringResource(
-                    when (form) {
-                        PlayerFormFactor.Tv -> Res.string.sound_compare_tv
-                        PlayerFormFactor.Phone -> Res.string.sound_compare_phone
-                        PlayerFormFactor.Desktop -> Res.string.sound_compare_desktop
-                    },
-                    name,
-                ),
-                Modifier.weight(1f).padding(start = 12.px), color = Overlay.faint, fontSize = 14.text,
-            )
-            Pill(
-                (if (sound.mode == SoundMode.Auto) "✓ " else "") +
-                    stringResource(if (sound.toneOnly) Res.string.sound_auto_description_tone else Res.string.sound_auto_description),
-                { send(PlayerEvent.SelectSound(SoundMode.Auto)) }, height = 40.px, fontSize = 14.text, weight = FontWeight.Normal,
-                padding = 14.px, background = Color.Transparent,
-            )
+            val hint: @Composable (Modifier) -> Unit = { m ->
+                Text(
+                    stringResource(
+                        when (form) {
+                            PlayerFormFactor.Tv -> Res.string.sound_compare_tv
+                            PlayerFormFactor.Phone -> Res.string.sound_compare_phone
+                            PlayerFormFactor.Desktop -> Res.string.sound_compare_desktop
+                        },
+                        name,
+                    ),
+                    m.padding(start = 12.px), color = Overlay.faint, fontSize = 14.text,
+                )
+            }
+            val automatic: @Composable () -> Unit = {
+                Pill(
+                    (if (sound.mode == SoundMode.Auto) "✓ " else "") +
+                        stringResource(if (sound.toneOnly) Res.string.sound_auto_description_tone else Res.string.sound_auto_description),
+                    { send(PlayerEvent.SelectSound(SoundMode.Auto)) }, Modifier.focusRequester(auto).focusProperties { left = custom },
+                    height = 40.px, fontSize = 14.text, weight = FontWeight.Normal, padding = 14.px, background = Color.Transparent,
+                )
+            }
+            // A narrow panel (a phone held upright) puts the choice under the hint.
+            if (narrow) {
+                Column { hint(Modifier.fillMaxWidth()); automatic() }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { hint(Modifier.weight(1f)); automatic() }
+            }
         }
         val note = when {
             sound.passthrough -> Res.string.sound_passthrough
@@ -253,16 +287,17 @@ private fun Mode(mode: SoundMode, selected: Boolean, modifier: Modifier, compare
         val normal = LocalContentColor.current == Color.White
         Column(Modifier.padding(horizontal = 18.px, vertical = 9.px), verticalArrangement = Arrangement.spacedBy(2.px)) {
             Text(stringResource(mode.title) + if (selected) " ✓" else "", fontSize = 19.text, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(mode.description), color = if (normal) Overlay.faint else Color(0xFF3B4552), fontSize = 14.text, maxLines = 2)
+            Text(stringResource(mode.description), color = if (normal) Overlay.faint else Color(0xFF3B4552), fontSize = 14.text, maxLines = 4)
         }
     }
 }
 
 /** The ten bands of the custom equalizer in two columns, -12 to 12 dB. */
 @Composable
-private fun Equalizer(sound: SoundState, focus: FocusRequester, send: (PlayerEvent) -> Unit) {
+private fun Equalizer(sound: SoundState, focus: FocusRequester, narrow: Boolean, send: (PlayerEvent) -> Unit) {
+    val columns = if (narrow) listOf(BAND_HZ.indices) else listOf(0 until 5, 5 until BAND_HZ.size)
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), horizontalArrangement = Arrangement.spacedBy(24.px)) {
-        for (column in listOf(0 until 5, 5 until BAND_HZ.size)) {
+        for (column in columns) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.px)) {
                 for (band in column) {
                     val hz = BAND_HZ[band]
@@ -299,7 +334,7 @@ private fun Level(
     ) {
         val colour = LocalContentColor.current.copy(alpha = if (enabled) 1f else 0.4f)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.px), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.px)) {
-            Text(name, Modifier.width(84.px), color = colour, fontSize = 17.text, maxLines = 1)
+            Text(name, Modifier.width(96.px), color = colour, fontSize = 17.text, maxLines = 1)
             val change by rememberUpdatedState(set)
             // A taller strip than the bar, so a finger can find it.
             Box(

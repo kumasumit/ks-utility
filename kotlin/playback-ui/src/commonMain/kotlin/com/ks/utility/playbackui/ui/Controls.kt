@@ -87,7 +87,12 @@ internal class ControlsScope(
     val playFocus: FocusRequester,
     val seekFocus: FocusRequester,
     val open: (Menu) -> Unit,
+    /** The list last opened from a button, and the focus its button answers to. */
+    val opened: Menu? = null,
+    val openerFocus: FocusRequester = FocusRequester(),
 ) {
+    fun opener(menu: Menu): Modifier = if (opened == menu) Modifier.focusRequester(openerFocus) else Modifier
+
     val playback: PlaybackState get() = state.playback
     val list get() = state.episodes?.takeIf { it.items.size > 1 }
     val title: String get() = state.episodes?.current?.title ?: playback.media?.title.orEmpty()
@@ -147,26 +152,30 @@ private fun ControlsScope.TvControls() {
 @Composable
 private fun ControlsScope.Chips() {
     state.sound?.takeIf { config.soundMenu }?.let {
-        Chip(stringResource(it.playing.title), PlayerIcons.Effects, stringResource(Res.string.player_sound)) { open(Menu.Sound) }
+        Chip(stringResource(it.playing.title), PlayerIcons.Effects, stringResource(Res.string.player_sound), opener(Menu.Sound)) { open(Menu.Sound) }
     }
     if (config.trackMenus && playback.audioTracks.size > 1) {
         val name = audioName(state) ?: stringResource(Res.string.player_audio)
-        Chip(name, PlayerIcons.Volume, stringResource(Res.string.player_audio)) { open(Menu.Audio) }
+        Chip(name, PlayerIcons.Volume, stringResource(Res.string.player_audio), opener(Menu.Audio)) { open(Menu.Audio) }
     }
     if (hasSubtitles()) {
-        Chip(subtitleName(state), PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles)) { open(Menu.Subtitles) }
+        Chip(subtitleName(state), PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), opener(Menu.Subtitles)) { open(Menu.Subtitles) }
     }
-    if (config.speedMenu) Chip(formatSpeed(playback.speed), null, stringResource(Res.string.player_speed)) { open(Menu.Speed) }
-    if (config.episodeMenu && list != null) Chip(null, PlayerIcons.Episodes, stringResource(Res.string.player_episodes)) { open(Menu.Episodes) }
+    if (config.speedMenu) Chip(formatSpeed(playback.speed), null, stringResource(Res.string.player_speed), opener(Menu.Speed)) { open(Menu.Speed) }
+    if (config.episodeMenu && list != null) {
+        Chip(null, PlayerIcons.Episodes, stringResource(Res.string.player_episodes), opener(Menu.Episodes)) { open(Menu.Episodes) }
+    }
 }
 
 @Composable
-private fun Chip(text: String?, icon: androidx.compose.ui.graphics.vector.ImageVector?, label: String, onClick: () -> Unit) {
+private fun Chip(
+    text: String?, icon: androidx.compose.ui.graphics.vector.ImageVector?, label: String, modifier: Modifier, onClick: () -> Unit,
+) {
     if (text == null && icon != null) {
-        RoundButton(icon, label, onClick, size = 56.px, iconSize = 26.px)
+        RoundButton(icon, label, onClick, modifier, size = 56.px, iconSize = 26.px)
     } else {
         Pill(
-            text.orEmpty(), onClick, icon = icon, label = "$label: ${text.orEmpty()}", height = 56.px, fontSize = 20.text,
+            text.orEmpty(), onClick, modifier, icon = icon, label = "$label: ${text.orEmpty()}", height = 56.px, fontSize = 20.text,
             weight = FontWeight.Medium, padding = 20.px,
         )
     }
@@ -201,14 +210,20 @@ private fun ControlsScope.Transport(
 
 @Composable
 private fun ControlsScope.PhoneControls() {
-    Box(Modifier.fillMaxSize().background(Overlay.dim.copy(alpha = 0.55f))) {
-        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_back), { send(PlayerEvent.Close) })
-            logo?.let { Box(Modifier.padding(end = 8.dp)) { it() } }
-            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(title, color = Color.White, fontSize = 16.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Overlay.dim.copy(alpha = 0.55f))) {
+        // Held upright, the title has a line of its own under the buttons and the middle ones sit closer.
+        val upright = maxWidth < 600.dp
+        val name: @Composable (Modifier) -> Unit = { m ->
+            Column(m) {
+                Text(title, color = Color.White, fontSize = 16.text, fontWeight = FontWeight.SemiBold, maxLines = if (upright) 2 else 1, overflow = TextOverflow.Ellipsis)
                 detail?.let { Text(it, color = Overlay.softer, fontSize = 12.text, maxLines = 1) }
             }
+        }
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_back), { send(PlayerEvent.Close) })
+            logo?.let { Box(Modifier.padding(end = 8.dp)) { it() } }
+            if (upright) Spacer(Modifier.weight(1f)) else name(Modifier.weight(1f).padding(start = 4.dp))
             slots.top(this, state)
             slots.extras(this, state)
             if (config.soundMenu && state.sound != null) PlayerControlButton(PlayerIcons.Effects, stringResource(Res.string.player_sound), { open(Menu.Sound) })
@@ -219,16 +234,22 @@ private fun ControlsScope.PhoneControls() {
             }
             if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, stringResource(Res.string.player_episodes), { open(Menu.Episodes) })
         }
-        Transport(Modifier.align(Alignment.Center), small = 64, smallIcon = 30, large = 76, largeIcon = 34, gap = 28, largeFilled = true, ends = Color.Transparent, seconds = null)
+        if (upright) name(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 4.dp))
+        if (config.gestures) {
+            Text(stringResource(Res.string.player_double_tap), Modifier.padding(start = 24.dp, top = 12.dp), color = Overlay.softer, fontSize = 12.text)
+        }
+        }
+        Transport(
+            Modifier.align(Alignment.Center), small = if (upright) 52 else 64, smallIcon = if (upright) 26 else 30,
+            large = if (upright) 68 else 76, largeIcon = if (upright) 30 else 34, gap = if (upright) 12 else 28,
+            largeFilled = true, ends = Color.Transparent, seconds = null,
+        )
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 18.dp)) {
             SeekBar(trackHeight = 4, thumb = 16)
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 13.text)
                 Text(remainingText(), color = Overlay.soft, fontSize = 13.text)
             }
-        }
-        if (config.gestures) {
-            Text(stringResource(Res.string.player_double_tap), Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 76.dp), color = Overlay.softer, fontSize = 12.text)
         }
     }
 }

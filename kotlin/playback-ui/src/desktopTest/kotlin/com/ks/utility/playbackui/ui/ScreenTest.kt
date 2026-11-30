@@ -282,6 +282,34 @@ class ScreenTest {
         }
     }
 
+    @Test fun onTvThePlayKeyLeavesPlayFocused() {
+        Screen(PlayerFormFactor.Tv, state).use { s ->
+            s.frames(800) // longer than the controls stay
+            s.press(Key.MediaPlayPause); s.frames(30)
+            s.press(Key.DirectionCenter)
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.TogglePlay, PlayerEvent.TogglePlay), s.actions)
+        }
+    }
+
+    @Test fun aPhoneHeldUprightAndItsPanels() {
+        // Many languages, the chosen one far down: the list opens with it in sight.
+        val codes = listOf("ar", "bn", "cs", "da", "de", "el", "es", "fi", "fr", "gu", "it", "ja", "kn", "ko", "ml", "mr", "pa", "sv", "ta", "te", "ur", "zu")
+        val many = state.copy(playback = state.playback.copy(subtitleTrackId = codes.lastIndex), outsideSubtitles = codes.map { ExternalSubtitle("file:///$it.srt", it) })
+        for ((name, menu) in listOf("upright" to null, "upright-sound" to Menu.Sound, "upright-subtitles" to Menu.Subtitles, "upright-far" to Menu.Subtitles)) {
+            val shown = if (name != "upright-far") state else many.copy(
+                playback = many.playback.copy(subtitleTracks = codes.mapIndexed { i, code -> Track(i, language = code) }), outsideSubtitles = emptyList(),
+            )
+            ImageComposeScene(412, 892, Density(1f)) {
+                ThemedPlayer(shown, {}, PlayerConfig(PlayerFormFactor.Phone, reduceMotion = true), PlayerSlots(video = { m, _ -> Box(m.background(Color(0xFF45546A))) }), Modifier.fillMaxSize(), initialMenu = menu)
+            }.let { scene ->
+                var time = 0L
+                repeat(30) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+                File("build/screens").apply { mkdirs() }.resolve("phone-$name.png").writeBytes(checkNotNull(scene.render(time).encodeToData(EncodedImageFormat.PNG)).bytes)
+                scene.close()
+            }
+        }
+    }
+
     @Test fun rulesOfTheButtons() {
         assertTrue(skipButtonShows(intro, controlsShown = false, faded = false))
         assertTrue(skipButtonShows(intro, controlsShown = true, faded = true))

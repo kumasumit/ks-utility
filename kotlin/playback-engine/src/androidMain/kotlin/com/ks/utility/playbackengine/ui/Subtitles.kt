@@ -1,5 +1,6 @@
 package com.ks.utility.playbackengine.ui
 
+import androidx.compose.ui.unit.Dp
 import android.content.Context
 import android.view.accessibility.CaptioningManager
 import androidx.compose.foundation.Image
@@ -33,7 +34,7 @@ import androidx.media3.common.text.Cue
  * Laid out over the video's own area, so they scale with it.
  */
 @Composable
-internal fun Subtitles(cues: List<Cue>, modifier: Modifier = Modifier) {
+internal fun Subtitles(cues: List<Cue>, modifier: Modifier = Modifier, lift: Dp = 0.dp) {
     if (cues.isEmpty()) return
     val style = rememberCaptionStyle()
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -45,12 +46,13 @@ internal fun Subtitles(cues: List<Cue>, modifier: Modifier = Modifier) {
             val h = if (cue.bitmapHeight != Cue.DIMEN_UNSET) maxHeight * cue.bitmapHeight else w * bitmap.height / bitmap.width
             val x = if (cue.position != Cue.DIMEN_UNSET) maxWidth * cue.position else (maxWidth - w) / 2
             val y = if (cue.line != Cue.DIMEN_UNSET && cue.lineType == Cue.LINE_TYPE_FRACTION) maxHeight * cue.line else maxHeight - h - 24.dp
-            Image(bitmap.asImageBitmap(), null, Modifier.offset(x, y).size(w, h))
+            val clear = if (lift > 0.dp) minOf(y, (maxHeight - lift - h).coerceAtLeast(0.dp)) else y
+            Image(bitmap.asImageBitmap(), null, Modifier.offset(x, clear).size(w, h))
         }
         val text = cues.mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }
         if (text.isNotEmpty()) {
             Column(
-                Modifier.align(Alignment.BottomCenter).padding(start = 32.dp, end = 32.dp, bottom = maxHeight * 0.06f),
+                Modifier.align(Alignment.BottomCenter).padding(start = 32.dp, end = 32.dp, bottom = maxOf(maxHeight * 0.06f, lift + 4.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 text.forEach { line ->

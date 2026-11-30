@@ -1,5 +1,7 @@
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -113,7 +115,7 @@ private fun ListPanel(title: String, count: String?, modifier: Modifier, footer:
             if (it.key != Key.DirectionUp && it.key != Key.DirectionDown) return@onPreviewKeyEvent false
             if (it.type == KeyEventType.KeyDown) focus.moveFocus(if (it.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down)
             true
-        }.clip(RoundedCornerShape(16.px)).background(Overlay.panel)
+        }.clip(RoundedCornerShape(16.px)).background(Overlay.panel.copy(alpha = 1f))
             // Touches on the panel stay on it.
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(horizontal = 22.px, vertical = 22.px),
@@ -136,15 +138,27 @@ private fun ListPanel(title: String, count: String?, modifier: Modifier, footer:
 /** One line: its name, a tick at the right when chosen, or how many it holds. */
 @Composable
 private fun ListLine(name: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, count: String? = null, under: Boolean = false) {
-    Pressable(onClick, modifier.fillMaxWidth().height(if (under) 48.px else 54.px), corner = 10.px, background = Color.Transparent, arrangement = Arrangement.Start) {
+    // The chosen line is marked by a lighter ground, never by a colour of the app's that may read as unavailable.
+    Pressable(onClick, modifier.fillMaxWidth().height(if (under) 48.px else 54.px), corner = 10.px, background = if (selected) Overlay.chosen else Color.Transparent, arrangement = Arrangement.Start) {
         val normal = LocalContentColor.current == Color.White
-        val colour = if (selected && normal) Overlay.accentText(MaterialTheme.colorScheme.primary) else LocalContentColor.current
+        val colour = LocalContentColor.current
         Row(Modifier.fillMaxWidth().padding(start = if (under) 44.px else 20.px, end = 20.px), verticalAlignment = Alignment.CenterVertically) {
-            Text(name, Modifier.weight(1f), color = colour, fontSize = if (under) 19.text else 21.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, Modifier.weight(1f), color = colour, fontSize = if (under) 19.text else 21.text, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             count?.let { Text(it, color = if (normal) Overlay.faint else colour, fontSize = 16.text) }
             if (selected) Text("✓", color = colour, fontSize = 21.text)
         }
     }
+}
+
+/** Scrolls the chosen line into sight when the list opens, touched (no focus then) or not. */
+@Composable
+private fun inSight(): Modifier {
+    val request = remember { BringIntoViewRequester() }
+    LaunchedEffect(Unit) {
+        repeat(2) { withFrameNanos { } }
+        request.bringIntoView()
+    }
+    return Modifier.bringIntoViewRequester(request)
 }
 
 /** Asks for the focus once the lines are laid out. */
@@ -165,7 +179,7 @@ internal fun AudioPanel(tracks: List<ListedTrack>, selected: String?, onSelect: 
     val focus = remember { FocusRequester() }
     ListPanel(stringResource(Res.string.player_audio), count = null, modifier, footer = null) {
         tracks.forEachIndexed { i, track ->
-            ListLine(names[i], track.id == selected, { onSelect(track.id) }, if (i == start) Modifier.focusRequester(focus) else Modifier)
+            ListLine(names[i], track.id == selected, { onSelect(track.id) }, if (i == start) inSight().focusRequester(focus) else Modifier)
         }
     }
     if (tracks.isNotEmpty()) FocusOnce(focus)
@@ -188,6 +202,8 @@ internal fun SubtitlePanel(
     val chosen = lines.indexOfFirst { (it is SubtitleLine.One && it.id == selected) || (it == SubtitleLine.Off && selected == null) }.coerceAtLeast(0)
     val focus = remember { mutableMapOf<Int, FocusRequester>() }
     var at by remember { mutableStateOf(chosen) }
+    // The line chosen when the list opened.
+    val first = remember { chosen }
     val grouped = lines.any { it is SubtitleLine.Heading }
     ListPanel(
         stringResource(Res.string.player_subtitles),
@@ -202,7 +218,8 @@ internal fun SubtitlePanel(
         footer = if (grouped && LocalFormFactor.current == PlayerFormFactor.Tv) stringResource(Res.string.player_list_hint) else null,
     ) {
         lines.forEachIndexed { i, line ->
-            val here = Modifier.focusRequester(focus.getOrPut(i) { FocusRequester() }).onFocusChanged { if (it.isFocused || it.hasFocus) at = i }
+            val sight = if (i == first) inSight() else Modifier
+            val here = sight.focusRequester(focus.getOrPut(i) { FocusRequester() }).onFocusChanged { if (it.isFocused || it.hasFocus) at = i }
             when (line) {
                 SubtitleLine.Off -> ListLine(stringResource(Res.string.player_subtitles_off), selected == null, { onSelect(null) }, here)
                 is SubtitleLine.Heading -> Text(

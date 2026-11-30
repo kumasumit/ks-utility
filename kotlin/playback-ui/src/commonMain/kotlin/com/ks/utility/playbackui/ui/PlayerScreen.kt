@@ -1,5 +1,7 @@
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.runtime.withFrameNanos
+import com.ks.utility.playbackengine.ui.LocalSubtitleBottomInset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -222,6 +224,9 @@ private fun Player(
     val playFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
     val offerFocus = remember { FocusRequester() }
+    // TV: a list opened from a button gives the focus back to that button.
+    var returnTo by remember { mutableStateOf<Menu?>(null) }
+    val openerFocus = remember { FocusRequester() }
     // Desktop: Tab moves through the buttons; Enter presses the focused one, Space stays play/pause.
     var controlFocused by remember { mutableStateOf(false) }
     var offerFocused by remember { mutableStateOf(false) }
@@ -233,19 +238,29 @@ private fun Player(
         if (menu != null) return@LaunchedEffect
         // A computer's controls going take a focused button with them; the player takes the focus back.
         if (form == PlayerFormFactor.Desktop && !controlsShown && !question) runCatching { rootFocus.requestFocus() }
-        // What is asked or offered takes the focus, so OK or Enter presses it.
-        if ((question || offers) && form != PlayerFormFactor.Phone && !focusSeekBar) {
-            runCatching { offerFocus.requestFocus() }
+        // A button the controls are still laying out takes the focus a frame or two later.
+        suspend fun FocusRequester.take() {
+            for (attempt in 1..5) {
+                if (runCatching { requestFocus() }.isSuccess) return
+                withFrameNanos { }
+            }
+        }
+        if (form == PlayerFormFactor.Tv && returnTo != null && !question) {
+            poke()
+            withFrameNanos { }
+            openerFocus.take()
+            returnTo = null
+        } else if ((question || offers) && form != PlayerFormFactor.Phone && !focusSeekBar) {
+            // What is asked or offered takes the focus, so OK or Enter presses it.
+            offerFocus.take()
         } else if (form == PlayerFormFactor.Tv) {
-            runCatching {
-                when {
-                    !controlsShown -> rootFocus.requestFocus()
-                    focusSeekBar -> seekFocus.requestFocus()
-                    else -> playFocus.requestFocus()
-                }
+            when {
+                !controlsShown -> rootFocus.take()
+                focusSeekBar -> { withFrameNanos { }; seekFocus.take() }
+                else -> { withFrameNanos { }; playFocus.take() }
             }
         } else if (!question) {
-            runCatching { rootFocus.requestFocus() }
+            rootFocus.take()
         }
         focusSeekBar = false
     }
@@ -385,7 +400,11 @@ private fun Player(
         // TV: while the next episode is offered, the credits play on in a smaller picture.
         val small = form == PlayerFormFactor.Tv && card != null
         if (small) Box(Modifier.fillMaxSize().background(Color(0xFF151A21)))
-        slots.video(if (small) Modifier.padding(start = 48.px, top = 48.px).size(620.px, 350.px) else Modifier.fillMaxSize(), fill)
+        // Subtitles stand clear of the control bar while it shows.
+        val covered = if (!showControls) 0.dp else if (form == PlayerFormFactor.Tv) 250.px else if (form == PlayerFormFactor.Desktop) 150.px else 76.px
+        CompositionLocalProvider(LocalSubtitleBottomInset provides covered) {
+            slots.video(if (small) Modifier.padding(start = 48.px, top = 48.px).size(620.px, 350.px) else Modifier.fillMaxSize(), fill)
+        }
         if (!playback.hasVideo && playback.status == PlaybackStatus.Playing) AudioOnly(playback)
         if (playback.buffering && playback.error == null && resume == null) {
             Notice(Modifier.align(Alignment.Center)) { Text(stringResource(Res.string.common_loading), color = Color.White, fontSize = 20.text) }
@@ -393,8 +412,6 @@ private fun Player(
         slots.overlay(this, state)
         // Above the controls, and shown even when they are hidden.
         AudioNoticeBanner(playback, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 72.px))
-        hint?.let { GestureHintBadge(it, Modifier.align(Alignment.Center)) }
-
         // Reduce Motion (a system setting): the controls appear and go without fading.
         val reduce = config.reduceMotion
         AnimatedVisibility(
@@ -405,8 +422,17 @@ private fun Player(
             modifier = Modifier.fillMaxSize().onFocusChanged { controlFocused = it.hasFocus },
         ) {
             CompositionLocalProvider(LocalMenuOpen provides { open: Boolean -> appMenuOpen = open; poke() }) {
-                ControlsScope(state, send, config, slots, logo, playFocus, seekFocus, open = { menu = it }).Controls()
+                ControlsScope(
+                    state, send, config, slots, logo, playFocus, seekFocus, open = { returnTo = it; menu = it },
+                    opened = returnTo, openerFocus = openerFocus,
+                ).Controls()
             }
+        }
+        hint?.let {
+            // A long press lasts, so its badge stays above the middle buttons.
+            val place = if (it == GestureHint.Fast) Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 64.dp)
+            else Modifier.align(Alignment.Center)
+            GestureHintBadge(it, place)
         }
         if (!config.inPictureInPicture) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).onFocusChanged { offerFocused = it.hasFocus }) {
