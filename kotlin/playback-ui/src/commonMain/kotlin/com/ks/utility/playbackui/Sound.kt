@@ -71,16 +71,31 @@ private fun SoundMode.preset(kind: MediaKind): AudioPreset = when (this) {
     SoundMode.Custom -> AudioPreset.Custom
 }
 
-/** The mode heard for [kind]. */
-internal fun SoundSettings.playing(kind: MediaKind): SoundMode {
+/**
+ * The modes an engine that changes the tone only does well (desktop, the plan's U2e). The others
+ * need compression, a centre channel or stereo width, and are not offered there.
+ */
+internal val TONE_ONLY_MODES: Set<SoundMode> =
+    setOf(SoundMode.ClearDialogue, SoundMode.Music, SoundMode.BassBoost, SoundMode.Vocals, SoundMode.Original, SoundMode.Custom)
+
+/**
+ * The mode heard for [kind]. With [toneOnly], Auto leaves videos as they are (Cinema is not
+ * offered there), and a choice made on another device that is not offered counts as Auto.
+ */
+internal fun SoundSettings.playing(kind: MediaKind, toneOnly: Boolean = false): SoundMode {
     val chosen = if (kind == MediaKind.Video) video else music
-    if (chosen != SoundMode.Auto) return chosen
-    return if (kind == MediaKind.Video) SoundMode.Cinema else SoundMode.Music
+    if (chosen != SoundMode.Auto && (!toneOnly || chosen in TONE_ONLY_MODES)) return chosen
+    return when {
+        kind == MediaKind.Music -> SoundMode.Music
+        toneOnly -> SoundMode.Original
+        else -> SoundMode.Cinema
+    }
 }
 
 /** What the engine applies for [kind]; null leaves the sound as it is. */
-internal fun SoundSettings.chain(kind: MediaKind): AudioChain? = AudioSettings(
-    videoPreset = video.preset(MediaKind.Video), musicPreset = music.preset(MediaKind.Music),
+internal fun SoundSettings.chain(kind: MediaKind, toneOnly: Boolean = false): AudioChain? = AudioSettings(
+    videoPreset = playing(MediaKind.Video, toneOnly).preset(MediaKind.Video),
+    musicPreset = playing(MediaKind.Music, toneOnly).preset(MediaKind.Music),
     bass = bass.coerceIn(0, CONTROL_MAX), dialogue = dialogue.coerceIn(0, CONTROL_MAX),
     customDb = bands().map { it.toFloat() },
 ).chain(kind)

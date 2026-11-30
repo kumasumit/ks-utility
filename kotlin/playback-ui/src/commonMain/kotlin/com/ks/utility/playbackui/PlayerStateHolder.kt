@@ -142,9 +142,12 @@ public class PlayerStateHolder internal constructor(
         }
     }
 
+    /** The engine changes the tone only (desktop). */
+    private val toneOnly: Boolean get() = engine.audioSupport == AudioSupport.Equalizer
+
     private fun applySound() {
         val s = soundSettings ?: return
-        engine.setAudioEffects(s.chain(MediaKind.Video), s.chain(MediaKind.Music))
+        engine.setAudioEffects(s.chain(MediaKind.Video, toneOnly), s.chain(MediaKind.Music, toneOnly))
     }
 
     private fun changeSound(change: (SoundSettings) -> SoundSettings) {
@@ -171,8 +174,8 @@ public class PlayerStateHolder internal constructor(
         val music = isMusic()
         val kind = if (music) MediaKind.Music else MediaKind.Video
         return SoundState(
-            mode = if (music) s.music else s.video, playing = s.playing(kind), music = music, bass = s.bass, dialogue = s.dialogue,
-            output = playback.audioOutput, toneOnly = engine.audioSupport == AudioSupport.Equalizer,
+            mode = (if (music) s.music else s.video).takeIf { !toneOnly || it in TONE_ONLY_MODES } ?: SoundMode.Auto, playing = s.playing(kind, toneOnly), music = music, bass = s.bass, dialogue = s.dialogue,
+            output = playback.audioOutput, toneOnly = toneOnly,
             passthrough = playback.audioPassthrough, comparing = comparing, equalizer = s.bands(),
         )
     }

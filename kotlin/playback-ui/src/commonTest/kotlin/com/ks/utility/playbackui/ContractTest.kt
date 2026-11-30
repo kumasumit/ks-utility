@@ -2,6 +2,7 @@ package com.ks.utility.playbackui
 
 import com.ks.utility.playbackengine.audio.AudioChain
 import com.ks.utility.playbackengine.audio.AudioSupport
+import com.ks.utility.playbackengine.audio.MediaKind
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.PlaybackStatus
@@ -194,6 +195,16 @@ class ContractTest {
         assertTrue(ui.sound!!.music)
         send(PlayerEvent.SelectSound(SoundMode.Vocals))
         assertEquals(SoundSettings(video = SoundMode.Original, music = SoundMode.Vocals), kept)
+    }
+
+    @Test fun aToneOnlyEngineOffersAndPlaysOnlyWhatItsEqualizerDoesWell() {
+        val settings = SoundSettings(video = SoundMode.Night, music = SoundMode.Auto)
+        assertEquals(SoundMode.Original, settings.playing(MediaKind.Video, toneOnly = true))
+        assertNull(settings.chain(MediaKind.Video, toneOnly = true))
+        assertEquals(SoundMode.Night, settings.playing(MediaKind.Video))
+        assertEquals(SoundMode.Music, settings.playing(MediaKind.Music, toneOnly = true))
+        assertEquals(SoundMode.ClearDialogue, SoundSettings(video = SoundMode.ClearDialogue).playing(MediaKind.Video, toneOnly = true))
+        for (hidden in listOf(SoundMode.Cinema, SoundMode.Night, SoundMode.LoudClear)) assertFalse(hidden in TONE_ONLY_MODES)
     }
 
     @Test fun theCustomEqualizerIsKeptBandByBandAndApplied() = player {

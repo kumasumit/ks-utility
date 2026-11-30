@@ -108,5 +108,6 @@
   "sound.custom": "Custom equalizer",
   "sound.custom.description": "Your own ten bands",
   "sound.hz": "{value} Hz",
-  "sound.khz": "{value} kHz"
+  "sound.khz": "{value} kHz",
+  "sound.auto.descriptionTone": "Auto: Original for videos, Music for songs"
 }

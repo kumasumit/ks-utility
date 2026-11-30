@@ -55,6 +55,7 @@ import com.ks.utility.playbackui.PlayerEvent
 import com.ks.utility.playbackui.PlayerFormFactor
 import com.ks.utility.playbackui.SoundMode
 import com.ks.utility.playbackui.SoundState
+import com.ks.utility.playbackui.TONE_ONLY_MODES
 import com.ks.utility.playbackui.resources.*
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.ui.geometry.Offset
@@ -168,7 +169,9 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(16.px)) {
-            for ((heading, modes) in listOf(Res.string.sound_for_movies to MOVIE_MODES, Res.string.sound_for_music to MUSIC_MODES)) {
+            for ((heading, all) in listOf(Res.string.sound_for_movies to MOVIE_MODES, Res.string.sound_for_music to MUSIC_MODES)) {
+                // A computer offers only what its equalizer does well.
+                val modes = if (sound.toneOnly) all.filter { it in TONE_ONLY_MODES } else all
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.px)) {
                     Text(
                         stringResource(heading).uppercase(), Modifier.padding(start = 18.px, top = 10.px, bottom = 4.px),
@@ -209,7 +212,8 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
                 Modifier.weight(1f).padding(start = 12.px), color = Overlay.faint, fontSize = 14.text,
             )
             Pill(
-                (if (sound.mode == SoundMode.Auto) "✓ " else "") + stringResource(Res.string.sound_auto_description),
+                (if (sound.mode == SoundMode.Auto) "✓ " else "") +
+                    stringResource(if (sound.toneOnly) Res.string.sound_auto_description_tone else Res.string.sound_auto_description),
                 { send(PlayerEvent.SelectSound(SoundMode.Auto)) }, height = 40.px, fontSize = 14.text, weight = FontWeight.Normal,
                 padding = 14.px, background = Color.Transparent,
             )

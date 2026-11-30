@@ -124,6 +124,9 @@ class ScreenTest {
                 draw("subtitles", form, state, Menu.Subtitles)
                 draw("speed", form, state, Menu.Speed)
                 draw("sound", form, state, Menu.Sound)
+                if (form == PlayerFormFactor.Desktop) {
+                    draw("sound-tone-only", form, state.copy(sound = sound.copy(playing = SoundMode.Original, toneOnly = true, output = null)), Menu.Sound)
+                }
                 draw("equalizer", form, state.copy(sound = sound.copy(playing = SoundMode.Custom, equalizer = listOf(4, 5, 2, 0, -2, 0, 3, 4, 2, 0))), Menu.Sound, equalizer = true)
                 draw("still-watching", form, state.copy(askStillWatching = true))
                 draw("error", form, state.copy(playback = playing.copy(status = PlaybackStatus.Error, error = PlayerError.Network, timedOut = true)))

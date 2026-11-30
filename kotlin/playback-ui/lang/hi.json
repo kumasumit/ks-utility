@@ -108,5 +108,6 @@
   "sound.custom": "अपना इक्वलाइज़र",
   "sound.custom.description": "आपके अपने दस बैंड",
   "sound.hz": "{value} Hz",
-  "sound.khz": "{value} kHz"
+  "sound.khz": "{value} kHz",
+  "sound.auto.descriptionTone": "ऑटो: वीडियो के लिए ओरिजिनल, गानों के लिए संगीत"
 }
