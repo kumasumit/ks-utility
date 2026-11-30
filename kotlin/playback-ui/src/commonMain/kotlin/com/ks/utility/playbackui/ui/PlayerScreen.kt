@@ -1,5 +1,7 @@
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.withFrameNanos
 import com.ks.utility.playbackengine.ui.LocalSubtitleBottomInset
 import androidx.compose.animation.AnimatedVisibility
@@ -414,7 +416,14 @@ private fun Player(
         val small = form == PlayerFormFactor.Tv && card != null
         if (small) Box(Modifier.fillMaxSize().background(Color(0xFF151A21)))
         // Subtitles stand clear of the control bar while it shows.
-        val covered = if (!showControls) 0.dp else if (form == PlayerFormFactor.Tv) 250.px else if (form == PlayerFormFactor.Desktop) 150.px else 76.px
+        val upright = form == PlayerFormFactor.Phone && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < UPRIGHT_BELOW
+        val bar = when {
+            form == PlayerFormFactor.Tv -> 250.px
+            form == PlayerFormFactor.Desktop -> 150.px
+            upright -> UPRIGHT_CONTROLS_HEIGHT
+            else -> 76.px
+        }
+        val covered = if (showControls) bar else 0.dp
         CompositionLocalProvider(LocalSubtitleBottomInset provides covered) {
             slots.video(if (small) Modifier.padding(start = 48.px, top = 48.px).size(620.px, 350.px) else Modifier.fillMaxSize(), fill)
         }
@@ -456,8 +465,7 @@ private fun Player(
                 } else if (skipShown) {
                     state.skippable?.let {
                         // Above the control bar while it shows.
-                        val above = if (!showControls) 40 else if (form == PlayerFormFactor.Tv) 250 else if (form == PlayerFormFactor.Desktop) 150 else 76
-                        SkipButton(it, playback.positionMs, send, offerFocus, corner.padding(bottom = above.px))
+                        SkipButton(it, playback.positionMs, send, offerFocus, corner.padding(bottom = if (showControls) bar else 40.px))
                     }
                 }
                 if (help && form == PlayerFormFactor.Desktop && !modal) KeyboardHelp(Modifier.align(Alignment.TopEnd).padding(end = 28.dp, top = 64.dp))

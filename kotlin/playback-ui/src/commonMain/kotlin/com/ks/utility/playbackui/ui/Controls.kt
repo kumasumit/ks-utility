@@ -208,11 +208,18 @@ private fun ControlsScope.Transport(
     }
 }
 
+/** A phone narrower than this is held upright. */
+internal val UPRIGHT_BELOW = 600.dp
+
+/** Upright: where the play buttons stand above the seek bar, and how much of the bottom the controls then take. */
+private val UPRIGHT_BUTTONS_BOTTOM = 92.dp
+internal val UPRIGHT_CONTROLS_HEIGHT = 172.dp
+
 @Composable
 private fun ControlsScope.PhoneControls() {
     BoxWithConstraints(Modifier.fillMaxSize().background(Overlay.dim.copy(alpha = 0.55f))) {
-        // Held upright, the title has a line of its own under the buttons and the middle ones sit closer.
-        val upright = maxWidth < 600.dp
+        // Held upright, the title has a line of its own under the buttons and the play buttons sit closer.
+        val upright = maxWidth < UPRIGHT_BELOW
         val name: @Composable (Modifier) -> Unit = { m ->
             Column(m) {
                 Text(title, color = Color.White, fontSize = 16.text, fontWeight = FontWeight.SemiBold, maxLines = if (upright) 2 else 1, overflow = TextOverflow.Ellipsis)
@@ -239,8 +246,9 @@ private fun ControlsScope.PhoneControls() {
             Text(stringResource(Res.string.player_double_tap), Modifier.padding(start = 24.dp, top = 12.dp), color = Overlay.softer, fontSize = 12.text)
         }
         }
+        // Held upright the picture is in the middle, subtitles and all: the buttons go below it.
         Transport(
-            Modifier.align(Alignment.Center), small = if (upright) 52 else 64, smallIcon = if (upright) 26 else 30,
+            if (upright) Modifier.align(Alignment.BottomCenter).padding(bottom = UPRIGHT_BUTTONS_BOTTOM) else Modifier.align(Alignment.Center), small = if (upright) 52 else 64, smallIcon = if (upright) 26 else 30,
             large = if (upright) 68 else 76, largeIcon = if (upright) 30 else 34, gap = if (upright) 12 else 28,
             largeFilled = true, ends = Color.Transparent, seconds = null,
         )

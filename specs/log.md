@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Shared player screen](playback-ui.md): on a phone held upright the play buttons stand below the picture, so they no longer cover subtitles (StreamFlix's finding).
 * **Update**: playback engine: desktop audio and subtitle tracks carry the language the file states, so the lists name them as on Android (JaiPlayer's finding).
 * **Update**: [Shared player screen](playback-ui.md): on TV, Play takes the focus when the focused button goes (JaiPlayer's finding).
 * **Update**: [Shared player screen](playback-ui.md): fixes from StreamFlix's tests: the chosen line, TV focus, a phone held upright, subtitles above the controls (the engine's new `LocalSubtitleBottomInset`).
