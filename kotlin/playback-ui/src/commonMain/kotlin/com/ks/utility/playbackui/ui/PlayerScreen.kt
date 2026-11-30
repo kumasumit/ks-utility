@@ -1,9 +1,5 @@
 package com.ks.utility.playbackui.ui
 
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.runtime.withFrameNanos
-import com.ks.utility.playbackengine.ui.LocalSubtitleBottomInset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -33,6 +29,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -49,11 +47,14 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import com.ks.utility.playbackengine.player.AudioNotice
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.SEEK_STEP_MS
+import com.ks.utility.playbackengine.ui.LocalSubtitleBottomInset
 import com.ks.utility.playbackui.PlaybackMark
 import com.ks.utility.playbackui.PlayerConfig
 import com.ks.utility.playbackui.PlayerEvent
@@ -65,8 +66,10 @@ import com.ks.utility.playbackui.player.PlayerAction
 import com.ks.utility.playbackui.player.PlayerController
 import com.ks.utility.playbackui.player.formatPlaybackTime
 import com.ks.utility.playbackui.resources.*
-import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val HIDE_AFTER_MS = 3_000L
 private const val SCROLL_HINT_MS = 700L
@@ -223,6 +226,11 @@ private fun Player(
     val offers = skipShown || card != null
     val modal = question || menu != null
     val showControls = controlsShown && !modal && !config.inPictureInPicture && card == null
+
+    PauseWhilePanelOpen(
+        open = config.pauseWhilePanelOpen && menu != null && menu != Menu.Episodes, question = question,
+        playback = { latest.playback }, toggle = { send(PlayerEvent.TogglePlay) },
+    )
 
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
@@ -490,6 +498,36 @@ private fun Player(
         }
     }
 }
+
+/**
+ * Pauses when a panel opens over a playing video, and plays on when it closes: never a video that
+ * was paused before, another one than was paused, or one a question has taken the screen from.
+ */
+@Composable
+private fun PauseWhilePanelOpen(open: Boolean, question: Boolean, playback: () -> PlaybackState, toggle: () -> Unit) {
+    // The media this paused, until it is playing again.
+    var paused by remember { mutableStateOf<String?>(null) }
+    val asked by rememberUpdatedState(question)
+    LaunchedEffect(open) {
+        if (open) {
+            val now = playback()
+            if (now.isPlaying) {
+                paused = now.media?.uri.orEmpty()
+                toggle()
+            }
+            return@LaunchedEffect
+        }
+        val media = paused ?: return@LaunchedEffect
+        // A panel closed at once: the pause may not have been reported yet.
+        withTimeoutOrNull(PAUSE_REPORT_MS) { snapshotFlow { playback().status }.first { it != PlaybackStatus.Playing } }
+        val now = playback()
+        if (!asked && now.status == PlaybackStatus.Paused && now.media?.uri.orEmpty() == media) toggle()
+        paused = null
+    }
+}
+
+/** How long a pause may take to show in the state. */
+private const val PAUSE_REPORT_MS = 1_000L
 
 @Composable
 private fun GestureHintBadge(hint: GestureHint, modifier: Modifier) {

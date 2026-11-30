@@ -3,6 +3,9 @@ package com.ks.utility.playbackui.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -67,7 +70,12 @@ class ScreenTest {
     private val sound = SoundState(SoundMode.Auto, SoundMode.Cinema, bass = 4, dialogue = 6, output = AudioOutput.TvSpeakers)
     private val state = PlayerUiState(playing, list, marks = listOf(intro), sound = sound, outsideSubtitles = listOf(ExternalSubtitle("file:///e4.hi.srt", "hi")))
 
-    private class Screen(form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false, equalizer: Boolean = false) : AutoCloseable {
+    private class Screen(
+        form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false, equalizer: Boolean = false,
+        pause: Boolean = false,
+    ) : AutoCloseable {
+        /** What the screen is shown; a test changes it as the player would. */
+        var shown by mutableStateOf(state)
         val events = mutableListOf<PlayerEvent>()
         private val size = when (form) {
             PlayerFormFactor.Phone -> Triple(844, 390, 1f)
@@ -78,7 +86,7 @@ class ScreenTest {
         private var time = 0L
         val scene = ImageComposeScene(size.first, size.second, Density(size.third)) {
             ThemedPlayer(
-                state, { events += it }, PlayerConfig(form, reduceMotion = true, fullScreenButton = true, subtitleLanguages = listOf("hi", "en")),
+                shown, { events += it }, PlayerConfig(form, reduceMotion = true, fullScreenButton = true, subtitleLanguages = listOf("hi", "en"), pauseWhilePanelOpen = pause),
                 PlayerSlots(
                     video = { m, _ -> Box(m.background(Color(0xFF45546A))) },
                     extras = { PlayerControlButton(PlayerIcons.Settings, "App", {}) },
@@ -344,6 +352,51 @@ class ScreenTest {
             s.drag(Offset(300f, 130f), Offset(500f, 130f))
             val moved = s.actions.filterIsInstance<PlayerEvent.SeekTo>().single().positionMs - playing.positionMs
             assertTrue(moved in 15_000..25_000, "$moved")
+        }
+    }
+
+    @Test fun aPanelPausesPlaybackAndClosingItPlaysOn() {
+        val paused = state.copy(playback = playing.copy(status = PlaybackStatus.Paused))
+        for (menu in listOf(Menu.Audio, Menu.Subtitles, Menu.Speed, Menu.Sound)) {
+            Screen(PlayerFormFactor.Tv, state, menu, pause = true).use { s ->
+                s.frames(30)
+                assertEquals(listOf<PlayerEvent>(PlayerEvent.TogglePlay), s.actions, "$menu opens")
+                s.shown = paused
+                s.press(Key.Back); s.frames(30)
+                assertEquals(2, s.actions.count { it == PlayerEvent.TogglePlay }, "$menu closes: ${s.actions}")
+            }
+            // Paused before: it stays paused.
+            Screen(PlayerFormFactor.Tv, paused, menu, pause = true).use { s ->
+                s.frames(30); s.press(Key.Back); s.frames(90)
+                assertFalse(PlayerEvent.TogglePlay in s.actions, "$menu over a paused video: ${s.actions}")
+            }
+        }
+        // Closed before the pause is reported: it still plays on once it is.
+        Screen(PlayerFormFactor.Tv, state, Menu.Audio, pause = true).use { s ->
+            s.frames(30); s.press(Key.Back)
+            s.shown = paused
+            s.frames(30)
+            assertEquals(2, s.actions.size, "${s.actions}")
+        }
+        // A tap outside closes the panel on a phone too.
+        Screen(PlayerFormFactor.Phone, state, Menu.Subtitles, pause = true).use { s ->
+            s.frames(30)
+            s.shown = paused
+            s.drag(Offset(20f, 200f)); s.frames(30)
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.TogglePlay, PlayerEvent.TogglePlay), s.actions)
+        }
+        // Another video by then, the list of episodes, and an app that switched it off: left alone.
+        Screen(PlayerFormFactor.Tv, state, Menu.Audio, pause = true).use { s ->
+            s.frames(30)
+            s.shown = paused.copy(playback = paused.playback.copy(media = MediaRef("file:///e5.mkv", "e5.mkv")))
+            s.press(Key.Back); s.frames(30)
+            assertEquals(1, s.actions.size, "${s.actions}")
+        }
+        for ((menu, on) in listOf(Menu.Episodes to true, Menu.Audio to false)) {
+            Screen(PlayerFormFactor.Tv, state, menu, pause = on).use { s ->
+                s.frames(30)
+                assertEquals(emptyList<PlayerEvent>(), s.actions, "$menu, $on")
+            }
         }
     }
 

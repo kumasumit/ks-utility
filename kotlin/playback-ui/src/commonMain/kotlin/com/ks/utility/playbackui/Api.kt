@@ -60,6 +60,11 @@ public class PlayerConfig(
     /** Height of a title bar drawn over the picture (macOS), kept free at the top. */
     public val titleBarInset: Dp = 0.dp,
     public val brightness: BrightnessControl? = null,
+    /**
+     * Playback pauses while the audio, subtitle, speed or sound panel is open, and goes on when
+     * it closes if it was playing before. The screen does this with [PlayerEvent.TogglePlay].
+     */
+    public val pauseWhilePanelOpen: Boolean = true,
 )
 
 /**
