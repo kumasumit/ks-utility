@@ -278,7 +278,7 @@ From `v0.20.0`, what is published must report the tag's version.
   | `.apk` | `versionName` (aapt2) |
   | `.aab` | `versionName` in the bundle's manifest |
   | `.dmg` | `CFBundleShortVersionString`, then the app inside |
-  | `.msi` | `ProductVersion`, then the app image it is packed from (`build/compose/binaries/main-release/app`) |
+  | `.msi` | `ProductVersion`, then the app image (`build/compose/binaries/main-release/app`). From `v0.23.0` the build runs `createReleaseDistributable` with `packageReleaseMsi`; before, an app whose msi did not make the image failed its release here, and must make `packageReleaseMsi` depend on it. A DEV build warns when there is none |
 
   In a desktop app, every `-D…version=` property in the launcher configuration (`*.cfg`) must be the tag's version, and `X.Y.Z-dev+` may be written nowhere in its jars or configuration files (a version compiled in). The installers' own numbers of a `0.x` app are `1.0.0`, which jpackage needs. A DEV build prints what its files report and does not fail.
 - **Tauri:** the publish workflow fails a release with a file name containing `-dev` or a `-vX.Y.Z` other than the tag's; the files are read inside by the verification below.

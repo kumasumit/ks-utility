@@ -1347,7 +1347,8 @@ jobs:
           TMDB_API_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.TMDB_API_KEY || '' }}
         run: |
           tasks=()
-          while IFS= read -r module; do tasks+=("$module:packageReleaseMsi"); done < <(jq -r '.[] | ."windows-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
+          # The app image too: the version check reads it, and not every app's msi makes one.
+          while IFS= read -r module; do tasks+=("$module:createReleaseDistributable" "$module:packageReleaseMsi"); done < <(jq -r '.[] | ."windows-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
           ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
       - name: Collect
         env:

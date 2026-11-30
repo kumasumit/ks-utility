@@ -228,6 +228,8 @@ function main(argv) {
       if (report) console.log(`::warning::release-version: ${r.problems[0]}`);
     }
     for (const l of r.lines) console.log(l);
+    // A release fails on this, so a DEV build says it too, where it can still be put right.
+    if (report) for (const p of r.problems) if (p.includes("no app image")) console.log(`::warning::release-version: ${p}`);
     if (!report) for (const p of r.problems) { console.log(`::error::release-version: ${p}`); bad++; }
   }
   console.log(report ? "release-version: DEV build, reported only." : bad ? `release-version: ${bad} problem(s).` : `release-version: every file reports ${expected}.`);
