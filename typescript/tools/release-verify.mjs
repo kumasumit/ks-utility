@@ -11,6 +11,8 @@
 //   files      SHA256SUMS matches the files, and the draft holds exactly them.
 //   updater    The release is a normal one to this updater and to the previous release's.
 //   previous   Downloads the previous release's files of the same kinds into --previous.
+//   baseline   After publishing: attaches download-baseline.json (the release's download counts
+//              then, and the earlier releases' files this run's `previous` downloaded).
 //   identity   Version, name, application or bundle ID and signing inside each file.
 //   start      Installs and starts each file this runner can run (Android: a booted emulator).
 //   unchanged  The draft still holds exactly the verified files (just before publishing).
@@ -517,6 +519,23 @@ export async function command(name, o) {
     if (!release.draft) problems.push("the release is no longer a draft");
     if (release.tag_name !== o.tag) problems.push(`the draft is for ${release.tag_name}, not ${o.tag}`);
     problems.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8")));
+  } else if (name === "baseline") {
+    const release = api(`repos/${o.repo}/releases/tags/${o.tag}`);
+    // A run again keeps the first record: counts taken later would hide real downloads.
+    if ((release.assets ?? []).some((a) => a.name === BASELINE)) console.log(`${o.tag} already has ${BASELINE}`);
+    else {
+      const updater = await updaterModule();
+      // The releases as the checks saw them, before this one was published.
+      const list = releases();
+      const downloaded = all().flatMap(({ f, target }) => {
+        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target)));
+        return previous ? [{ release: previous.release.tag_name, file: previous.asset }] : [];
+      });
+      const text = `${JSON.stringify(downloadBaseline(release, downloaded), null, 2)}\n`;
+      writeFileSync(meta(BASELINE), text);
+      run("gh", ["release", "upload", o.tag, meta(BASELINE), "--repo", o.repo]);
+      console.log(text);
+    }
   } else if (name === "published") {
     // GitHub's lists can lag a few seconds behind the change.
     for (let tries = 0; ; tries++) {
@@ -526,6 +545,25 @@ export async function command(name, o) {
     }
   } else throw new Error(`unknown command ${name}`);
   return problems;
+}
+
+export const BASELINE = "download-baseline.json";
+
+/**
+ * The release's download-baseline.json: `files` holds each file's count right after publishing,
+ * which the suite's download report takes off; `earlier` the files of earlier releases this run
+ * downloaded once each (`downloaded`: a {release, file} per download).
+ */
+export function downloadBaseline(release, downloaded, now = new Date()) {
+  const files = Object.fromEntries(
+    (release.assets ?? []).filter((a) => a.name !== BASELINE).map((a) => [a.name, a.download_count ?? 0]),
+  );
+  const earlier = new Map();
+  for (const d of downloaded) {
+    const key = `${d.release}/${d.file}`;
+    earlier.set(key, { ...d, count: (earlier.get(key)?.count ?? 0) + 1 });
+  }
+  return { tag: release.tag_name, recordedAt: now.toISOString(), files, earlier: [...earlier.values()] };
 }
 
 /** After publishing: not a draft or pre-release; a plain tag is the latest, a platform tag is not. */

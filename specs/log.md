@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Release workflow](release-workflow.md): clean download counts: no draft is downloaded, DEV builds fetch no published file, and a last job attaches `download-baseline.json`.
 * **Update**: [Shared player screen](playback-ui.md): Android's Back goes to the screen once per press (it closed the whole player on a phone); `activity-compose` noted in [dependencies](dependencies.md); what was checked on a Pixel 11 and the emulators.
 * **Update**: [Shared player screen](playback-ui.md): the subtitle list as the owner's proposal B (U2f), language-only track names, and the two lists public for the apps' pages.
 * **Update**: [Audio effects](playback-audio-effects.md): the modes offered on the desktop, where Auto plays videos as Original (confirmed by the orchestrator).

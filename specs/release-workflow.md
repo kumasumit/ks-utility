@@ -282,9 +282,10 @@ From `v0.20.0` (the owner's decision, 2026-11-29: a release must never need a pr
 | Job | Does | May write |
 |---|---|---|
 | builds | The files, from the tagged commit | no |
-| `draft` | Exactly the expected files, `SHA256SUMS`, build-provenance attestations, a **draft** release (a draft of an earlier run is replaced; a published release stops the run). The files are then downloaded back from the draft: those are what is verified | the release |
+| `draft` | Exactly the expected files, `SHA256SUMS`, build-provenance attestations, a **draft** release (a draft of an earlier run is replaced; a published release stops the run). The draft is **never downloaded**: the files as built are verified, and GitHub's digest of every draft file must be theirs | the release |
 | `verify-release`, `verify-mac`, `verify-windows` | The checks below, by `typescript/tools/release-verify.mjs` | no |
 | `publish` | Environment `production` (the owner's approval). The draft must still hold exactly the verified files; it is published (a plain tag as the latest release, a platform tag not); then the releases API must show it published, not a draft or pre-release, and the latest if the tag is plain | the release |
+| `baseline` | After `publish`: attaches `download-baseline.json` ([download counts](#download-counts)) | the release |
 | `discard` | A failed or cancelled draft or verification deletes the draft. The tag stays | the release |
 
 The checks, each against the previous release (the newest published, non-pre-release one below this version with a file of the same kind and platform):
@@ -306,6 +307,15 @@ Limits:
 - An APK with no native library for the emulator is not installed (a notice).
 - The step that starts an app has no token, and no verify job may write anything.
 - A rejected approval leaves the draft. After a failed verification, re-run **all** jobs (the draft is gone), or fix and tag the next version.
+
+### Download counts
+From `v0.22.0` (the owner, 2026-11-30; the suite's [download counts](https://github.com/kumasumit/ks-suite/blob/main/specs/download-counts.md)) the workflows add as little as possible to GitHub's download counters.
+
+- No job downloads a file of the release being made, so its counters start at 0.
+- A **DEV build** downloads no published file: it does not fetch the previous release, which has another identity anyway.
+- A release and a production rehearsal still download the previous release's files, for the identity and install-over checks (a caller grants no permission to read an earlier run's artifacts).
+- The last job, `baseline`, attaches `download-baseline.json`: `files` is each file's count right after publishing, which the report takes off; `earlier` lists the earlier releases' files this run downloaded (`release`, `file`, `count`). A run again keeps the first record. `SHA256SUMS` does not list it: it is made after publishing.
+- A production rehearsal publishes nothing, so its downloads of the previous release are recorded nowhere.
 
 ### Production rehearsal
 A manual run that tries the draft and verify path before a real release. Given `production-commit` (a full SHA of a commit on `dev` or `main`) and a version, it builds the **production** variant of that commit, signed with the production key, attests the files, creates a draft, runs the full verification (every problem fails), and deletes the draft whether it passed or not. It never publishes, makes no tag and changes no branch.

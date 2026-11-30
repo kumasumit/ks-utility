@@ -1386,9 +1386,8 @@ jobs:
             { echo "**Production rehearsal. Never publish this draft.**"; echo; cat notes.md; } > rehearsal.md
             gh release create "$TAG" --draft --notes-file rehearsal.md --title "Rehearsal (do not publish): $title" release/files/*
           fi
-          # What is verified from here on is what the draft holds, downloaded from it.
-          rm -rf release/files && mkdir release/files
-          gh release download "$TAG" --dir release/files
+          # The draft is not downloaded, so a published file's download counter starts at 0. What is
+          # verified is the files as built, and GitHub's digest of every draft file must be theirs.
           rm release/files/SHA256SUMS
           id="$(gh release view "$TAG" --json databaseId --jq .databaseId)"
           # The checks read the tag the release would have (a rehearsal's draft has its own).
@@ -1518,7 +1517,7 @@ jobs:
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           verify updater
       - name: The previous release's files
-        if: ${{ !cancelled() && env.KS_ANDROID == 'true' }}
+        if: ${{ !cancelled() && env.KS_ANDROID == 'true' && needs.version.outputs.prod == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1592,6 +1591,7 @@ jobs:
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       - name: The previous release's files
+        if: needs.version.outputs.prod == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1646,6 +1646,7 @@ jobs:
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       - name: The previous release's files
+        if: needs.version.outputs.prod == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1727,6 +1728,51 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           verify published
+
+  # The release's download counters right after publishing, attached to it for the suite's
+  # download report, with the earlier releases' files this run downloaded to check upgrades.
+  baseline:
+    name: Download baseline
+    needs: [version, publish]
+    if: >-
+      !cancelled() &&
+      needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      KS_REPO: ${{ github.repository }}
+      KS_VERSION: ${{ needs.version.outputs.name }}
+      KS_TAG: ${{ needs.version.outputs.tag }}
+      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+      KS_APPS: ${{ needs.version.outputs.apps }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}release-files
+          path: release
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: ks-utility's release tools
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
+      - name: Record the download baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify baseline
 
   # A release that failed its verification leaves no draft behind (the tag stays: tags are never
   # moved; after a fix, the next version gets a new tag). A production rehearsal's draft is always

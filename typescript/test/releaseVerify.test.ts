@@ -11,7 +11,7 @@ import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, builtVersionProblems, classify, command, evidenceTable, identityProblems, parseSums, pretendRelease, previousRelease, publishedProblems, sumProblems, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, identityProblems, parseSums, pretendRelease, previousRelease, publishedProblems, sumProblems, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -243,5 +243,52 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
     assert.match(all.get("draft")!, /ks-rehearsal-\$GITHUB_RUN_ID|draft_tag/);
     assert.doesNotMatch(all.get("draft")!, /gh release create [^\n]*--target/, "a target with other workflow files is refused (HTTP 403)");
     assert.match(all.get("publish")!, name.startsWith("kotlin") ? /outputs\.release == 'true'/ : /github\.ref_type == 'tag'/);
+  }
+});
+
+test("the download baseline holds the counts at publishing and what the run downloaded", () => {
+  const release = { tag_name: "v1.1.0", assets: [{ name: "a.apk", download_count: 0 }, { name: "SHA256SUMS", download_count: 1 }, { name: "download-baseline.json", download_count: 9 }] };
+  const old = { release: "v1.0.0", file: "a.apk" };
+  assert.deepEqual(downloadBaseline(release, [old, old], new Date(0)), {
+    tag: "v1.1.0", recordedAt: "1970-01-01T00:00:00.000Z",
+    files: { "a.apk": 0, SHA256SUMS: 1 }, earlier: [{ ...old, count: 2 }],
+  });
+  assert.equal(classify("download-baseline.json", "v1.1.0"), null, "never an installable file");
+});
+
+test("the baseline command attaches the record once", { skip: process.platform === "win32" }, async () => {
+  const dir = folder({ "ks-app-v1.2.0.apk": "new" });
+  writeFileSync(join(dir, "meta", "releases.json"), JSON.stringify([release("v1.1.0", files("1.1.0"))]));
+  const bin = mkdtempSync(join(tmpdir(), "ks-gh-"));
+  const answer = join(bin, "release.json"), log = join(bin, "log");
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$*" >> "${log}"\n[ "$1" != api ] || cat "${answer}"\n`, { mode: 0o755 });
+  const published = { tag_name: "v1.2.0", assets: [{ name: "ks-app-v1.2.0.apk", download_count: 0 }] };
+  const o = { dir, repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0" };
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    writeFileSync(answer, JSON.stringify(published));
+    assert.deepEqual(await command("baseline", o), []);
+    const record = JSON.parse(readFileSync(join(dir, "meta", "download-baseline.json"), "utf8"));
+    assert.deepEqual(record.files, { "ks-app-v1.2.0.apk": 0 });
+    assert.deepEqual(record.earlier, [{ release: "v1.1.0", file: "ks-app-v1.1.0.apk", count: 1 }]);
+    assert.match(readFileSync(log, "utf8"), /release upload v1\.2\.0 .*download-baseline\.json --repo kumasumit\/ks-app/);
+    writeFileSync(log, "");
+    writeFileSync(answer, JSON.stringify({ ...published, assets: [{ name: "download-baseline.json" }] }));
+    assert.deepEqual(await command("baseline", o), []);
+    assert.doesNotMatch(readFileSync(log, "utf8"), /upload/);
+  } finally {
+    process.env.PATH = path;
+  }
+});
+
+test("no shared workflow downloads a release's own files, and only production runs fetch earlier ones", () => {
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
+    const text = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /gh release download/, name);
+    for (const step of text.split("\n      - name: ").filter((s) => /verify previous /.test(s))) {
+      assert.match(step, /outputs\.prod == 'true'|inputs\.production-commit != ''|\[ -n "\$KS_MODE" \] \|\|/, `${name}: ${step.split("\n")[0]}`);
+    }
+    assert.match(text, /\n  baseline:\n    name: Download baseline\n    needs: \[(version|draft), publish\]/, name);
   }
 });
