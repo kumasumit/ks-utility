@@ -937,12 +937,15 @@ jobs:
           fi
 
       # What the built files themselves report: a release stops here, before anything is
-      # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
+      # published, on a DEV version or a version that is not the tag's. A DEV build fails on the same
+      # check, except for its own DEV version.
       - name: Check the built version
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
           VERSION: ${{ needs.version.outputs.name }}
           RELEASE: ${{ needs.version.outputs.prod }}
+          # A DEV build gets the same check, allowing for its own version only.
+          KS_DEV_VERSION: ${{ needs.version.outputs.dev_name }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
@@ -1008,6 +1011,7 @@ jobs:
           NAME: ${{ steps.collect.outputs.name }}
           TV_NAME: ${{ steps.collect.outputs.tv_name }}
           VERSION: ${{ needs.version.outputs.name }}
+          KS_DEV_VERSION: ${{ needs.version.outputs.dev_name }}
         run: |
           mode=unsigned; [ "$SIGNED" != true ] || mode=signed
           mkdir -p dist-aab
@@ -1163,12 +1167,15 @@ jobs:
           done < <(jq -r '.[] | select((."mac-module" // "") != "") | "\(."mac-module")|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
           # desktop-collect script: end
       # What the built files themselves report: a release stops here, before anything is
-      # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
+      # published, on a DEV version or a version that is not the tag's. A DEV build fails on the same
+      # check, except for its own DEV version.
       - name: Check the built version
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
           VERSION: ${{ needs.version.outputs.name }}
           RELEASE: ${{ needs.version.outputs.prod }}
+          # A DEV build gets the same check, allowing for its own version only.
+          KS_DEV_VERSION: ${{ needs.version.outputs.dev_name }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
@@ -1363,7 +1370,8 @@ jobs:
             cp "$msi" "dist/$BASE${infix:+-$infix}-windows-x64.msi"
           done < <(jq -r '.[] | select((."windows-module" // "") != "") | "\(."windows-module")|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
       # What the built files themselves report: a release stops here, before anything is
-      # published, on a DEV version or a version that is not the tag's (a DEV build only reports).
+      # published, on a DEV version or a version that is not the tag's. A DEV build fails on the same
+      # check, except for its own DEV version.
       - name: Check the built version
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
@@ -1371,6 +1379,8 @@ jobs:
           RELEASE: ${{ needs.version.outputs.prod }}
           APPS: ${{ needs.version.outputs.modules }}
           BASE: ${{ needs.version.outputs.variant == 'dev' && format('{0}-dev-{1}', inputs.app-name, needs.version.outputs.dev_name) || format('{0}-v{1}', inputs.app-name, needs.version.outputs.name) }}
+          # A DEV build gets the same check, allowing for its own version only.
+          KS_DEV_VERSION: ${{ needs.version.outputs.dev_name }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"

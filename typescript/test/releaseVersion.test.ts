@@ -81,6 +81,16 @@ test("a release fails on a wrong file; a DEV build only reports", () => {
   const dev = run("--report", bad);
   assert.equal(dev.status, 0);
   assert.match(dev.stdout, /versionName: 1\.12\.0-dev\+9d9a815/);
+  // With its own version named, a DEV build gets the release's check.
+  const strict = (version: string, file: string) => spawnSync(process.execPath, [tool, "--expected", "1.12.0", "--report", file], { encoding: "utf8", env: { ...process.env, KS_DEV_VERSION: version } });
+  assert.equal(strict("1.12.0-dev+9d9a815", bad).status, 0, strict("1.12.0-dev+9d9a815", bad).stdout);
+  const other = strict("1.12.0-dev+abc1234", bad);
+  assert.equal(other.status, 1, "another commit's version");
+  assert.match(other.stdout, /::error::release-version: /);
+  const msi = join(dir, "app-dev-1.12.0-windows-x64.msi");
+  writeFileSync(msi, "not an msi");
+  assert.equal(strict("1.12.0-dev+9d9a815", msi).status, 1, "a file the release could not read stops a DEV build too");
+  assert.equal(run("--report", msi).status, 0, "an older workflow, which names no DEV version, only reports");
   const unknown = join(dir, "app.zip");
   writeFileSync(unknown, "x");
   assert.equal(run(unknown).status, 1, "a file it cannot read stops a release");
@@ -101,6 +111,10 @@ test("a desktop app must report the tag's version", () => {
   assert.match(appProblems("x.dmg", desktopApp("1.11.3"), "1.12.0").problems.join(), /not 1\.12\.0/);
   assert.match(appProblems("x.dmg", desktopApp("1.12.0", "1.12.0-dev+9d9a815"), "1.12.0").problems.join(), /Version\.class contains 1\.12\.0-dev\+/);
   assert.match(appProblems("x.dmg", temp(), "1.12.0").problems.join(), /no launcher configuration/);
+  const dev = "1.12.0-dev+9d9a815";
+  assert.deepEqual(appProblems("x.dmg", desktopApp(dev, dev), "1.12.0", dev).problems, [], "a DEV build's own version");
+  assert.match(appProblems("x.dmg", desktopApp("1.11.3"), "1.12.0", dev).problems.join(), /not 1\.12\.0/);
+  assert.match(appProblems("x.dmg", temp(), "1.12.0", dev).problems.join(), /no launcher configuration/);
 });
 
 /** A .app folder's Contents: `folders` of it, with a program in MacOS. */
@@ -141,6 +155,7 @@ test("the Kotlin release passes the DEV version to DEV builds only, and checks e
   assert.equal(w.match(/-PksDevVersion=\$\{\{/g), null, "never passed unconditionally");
   assert.match(w, /echo "variant=prod"; echo "prod=true"; echo "dev_name="\n/);
   assert.equal(w.match(/name: Check the built version/g)?.length, 3, "Android, macOS, Windows");
+  assert.equal(w.match(/KS_DEV_VERSION: \$\{\{ needs\.version\.outputs\.dev_name \}\}/g)?.length, 4, "and the DEV AAB: a DEV build gets the release's check");
   assert.match(workflow("tauri-app-release-check.yml"), /echo "variant=prod"; echo "dev_version="\n/);
 });
 

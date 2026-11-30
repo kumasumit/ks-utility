@@ -8,7 +8,10 @@
 //   node release-version.mjs --expected <X.Y.Z> [--report] [--app-image <dir>] <file>...
 //
 // Fails when a file reports no version, a DEV version, or another version than expected.
-// `--report` (a DEV build) prints what the files report and never fails. `--app-image` is the
+// `--report` (a DEV build) prints what the files report. With the DEV build's own version in
+// KS_DEV_VERSION it runs the same check as a release and fails on everything that version does not
+// explain, so a release never meets a problem for the first time; without it (an older workflow)
+// it never fails. `--app-image` is the
 // folder the msi was packed from, whose launcher configuration and jars are read.
 
 import { execFileSync } from "node:child_process";
@@ -87,7 +90,7 @@ function walk(dir) {
  * version: every `-D<name>.version=` the launcher passes (jpackage's own is the installer's), and
  * "<expected>-dev+" (the workflow's DEV version) written anywhere in the app's own files, which also finds a version compiled in.
  */
-export function appProblems(what, dir, expected) {
+export function appProblems(what, dir, expected, dev = null) {
   const problems = [];
   const files = walk(dir);
   const configs = files.filter((f) => f.endsWith(".cfg"));
@@ -98,18 +101,19 @@ export function appProblems(what, dir, expected) {
       const [, name, value] = m;
       found.push(`${name}=${value}`);
       const want = name === "jpackage.app-version" ? installerVersion(expected) : expected;
-      const p = versionProblem(`${what} (${basename(f)}, ${name})`, want, value);
+      const p = dev && value === dev ? null : versionProblem(`${what} (${basename(f)}, ${name})`, want, value);
       if (p) problems.push(p);
     }
   }
-  const dev = `${expected}-dev+`;
-  for (const f of files) {
+  const devMark = `${expected}-dev+`;
+  // A DEV build writes its own version; only a release may not.
+  for (const f of dev ? [] : files) {
     if (f.endsWith(".jar")) {
       for (const e of zipEntries(readFileSync(f))) {
-        if (!e.name.endsWith("/") && e.data().includes(dev)) problems.push(`${what}: ${basename(f)}!${e.name} contains ${dev}`);
+        if (!e.name.endsWith("/") && e.data().includes(devMark)) problems.push(`${what}: ${basename(f)}!${e.name} contains ${devMark}`);
       }
-    } else if (/\.(cfg|properties|json|txt|xml|plist)$/.test(f) && readFileSync(f).includes(dev)) {
-      problems.push(`${what}: ${basename(f)} contains ${dev}`);
+    } else if (/\.(cfg|properties|json|txt|xml|plist)$/.test(f) && readFileSync(f).includes(devMark)) {
+      problems.push(`${what}: ${basename(f)} contains ${devMark}`);
     }
   }
   return { found, problems };
@@ -121,9 +125,9 @@ export function appProblems(what, dir, expected) {
  * other app (a Tauri one) has neither that nor a Java runtime: its version is the Info.plist's
  * CFBundleShortVersionString, which the caller has already checked.
  */
-export function bundleProblems(what, contents, expected) {
+export function bundleProblems(what, contents, expected, dev = null) {
   const jpackage = join(contents, "app");
-  if (existsSync(jpackage)) return appProblems(what, jpackage, expected);
+  if (existsSync(jpackage)) return appProblems(what, jpackage, expected, dev);
   if (existsSync(join(contents, "runtime"))) return { found: [], problems: [`${what}: a Java app without its Contents/app folder`] };
   if (!existsSync(join(contents, "MacOS"))) return { found: [], problems: [`${what}: the app has no program (Contents/MacOS)`] };
   return { found: ["Info.plist only (not a Java app)"], problems: [] };
@@ -160,21 +164,21 @@ export function msiProperty(file, property) {
 }
 
 /** Reads one built file: lines of what it reports, and the problems a release has with it. */
-export function checkFile(file, expected, { appImage = null } = {}) {
+export function checkFile(file, expected, { appImage = null, dev = null } = {}) {
   const name = basename(file);
   const lines = [];
   const problems = [];
   const see = (what, found, want = () => expected) => {
     lines.push(`${what}: ${found || "none"}`);
-    const p = versionProblem(what, want(expected, found), found);
+    const p = dev && found === dev ? null : versionProblem(what, want(expected, found), found);
     if (p) problems.push(p);
   };
   const app = (dir) => {
-    const a = appProblems(name, dir, expected);
+    const a = appProblems(name, dir, expected, dev);
     lines.push(`${name} app: ${a.found.join(", ") || "no version property"}`);
     problems.push(...a.problems);
   };
-  if (name.includes("-dev")) problems.push(`${name}: a DEV file name`);
+  if (!dev && name.includes("-dev")) problems.push(`${name}: a DEV file name`);
   if (file.endsWith(".apk")) {
     see(`${name} versionName`, /versionName='([^']*)'/.exec(run(aapt2(), ["dump", "badging", file]))?.[1]);
   } else if (file.endsWith(".aab")) {
@@ -187,7 +191,7 @@ export function checkFile(file, expected, { appImage = null } = {}) {
       if (!bundle) throw new Error(`${name} holds no .app`);
       const contents = join(mount, bundle, "Contents");
       see(`${name} CFBundleShortVersionString`, run("plutil", ["-extract", "CFBundleShortVersionString", "raw", join(contents, "Info.plist")]), installerWant);
-      const inside = bundleProblems(name, contents, expected);
+      const inside = bundleProblems(name, contents, expected, dev);
       lines.push(`${name} app: ${inside.found.join(", ") || "no version property"}`);
       problems.push(...inside.problems);
     } finally {
@@ -219,20 +223,21 @@ function main(argv) {
     console.error("usage: release-version.mjs --expected <X.Y.Z> [--report] [--app-image <dir>] <file>...");
     return 2;
   }
+  // A DEV build that says what its version is gets the release's check.
+  const dev = (report && process.env.KS_DEV_VERSION) || null;
+  const fails = !report || dev !== null;
   let bad = 0;
   for (const file of files) {
     let r;
-    try { r = checkFile(file, expected, { appImage }); } catch (e) {
+    try { r = checkFile(file, expected, { appImage, dev }); } catch (e) {
       r = { lines: [], problems: [`${basename(file)} could not be read: ${e.message}`] };
-      // Even a DEV build says so loudly: a file the check cannot read would stop the release.
-      if (report) console.log(`::warning::release-version: ${r.problems[0]}`);
+      // Even a build that only reports says so loudly: it would stop the release.
+      if (!fails) console.log(`::warning::release-version: ${r.problems[0]}`);
     }
     for (const l of r.lines) console.log(l);
-    // A release fails on this, so a DEV build says it too, where it can still be put right.
-    if (report) for (const p of r.problems) if (p.includes("no app image")) console.log(`::warning::release-version: ${p}`);
-    if (!report) for (const p of r.problems) { console.log(`::error::release-version: ${p}`); bad++; }
+    if (fails) for (const p of r.problems) { console.log(`::error::release-version: ${p}`); bad++; }
   }
-  console.log(report ? "release-version: DEV build, reported only." : bad ? `release-version: ${bad} problem(s).` : `release-version: every file reports ${expected}.`);
+  console.log(bad ? `release-version: ${bad} problem(s).` : dev ? "release-version: DEV build, the release's check passes." : report ? "release-version: DEV build, reported only." : `release-version: every file reports ${expected}.`);
   return bad ? 1 : 0;
 }
 
