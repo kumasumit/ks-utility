@@ -26,4 +26,6 @@ rootProject.name = "playback-ui"
 
 includeBuild("../playback-engine")
 include(":testkit")
+// Only when this build is run by itself: a host that includes it gets the screen alone.
+if (gradle.parent == null) include(":sample-host")
 project(":testkit").name = "playback-ui-testkit"

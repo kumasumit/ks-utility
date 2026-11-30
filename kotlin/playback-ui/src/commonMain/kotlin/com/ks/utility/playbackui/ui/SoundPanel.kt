@@ -193,7 +193,7 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
             { send(PlayerEvent.SelectSound(SoundMode.Custom)); showEqualizer(true) },
             // Where the shown mode has no line of its own, this one takes the focus.
             if (sound.playing == SoundMode.Custom) Modifier.focusRequester(focus) else Modifier,
-            height = 40.px, fontSize = 16.text, padding = 14.px, background = Color.Transparent,
+            height = 40.px, fontSize = 16.text, padding = 18.px, background = Color.Transparent,
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), verticalAlignment = Alignment.CenterVertically) {
             val name = stringResource(sound.playing.title)

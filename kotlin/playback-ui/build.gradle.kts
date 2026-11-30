@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.android.kmp.library)
+    alias(libs.plugins.android.application) apply false // sample-host/
     alias(libs.plugins.binary.compatibility)
 }
 
@@ -15,6 +16,8 @@ plugins {
 // an intended one.
 apiValidation {
     ignoredProjects += "playback-ui-testkit"
+    // The sample host exists only when this build runs by itself (settings.gradle.kts).
+    if (gradle.parent == null) ignoredProjects += "sample-host"
 }
 
 group = "com.ks"
