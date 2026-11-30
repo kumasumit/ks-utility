@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /** The app's own icons, drawn on a 24 × 24 grid. Tinted by the component that shows them. */
-object JaiIcons {
+internal object PlayerIcons {
     private fun icon(name: String, filled: PathBuilder.() -> Unit = {}, stroked: PathBuilder.() -> Unit = {}) =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
             path(fill = SolidColor(Color.White), pathBuilder = filled)

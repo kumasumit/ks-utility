@@ -5,12 +5,12 @@ import com.ks.utility.playbackui.player.PlayerAction
 
 /**
  * The one key map, shared by the desktop keyboard and the TV remote, so the same key does the
- * same thing everywhere. Plugins may bind other keys ([com.ks.utility.playbackui.plugin.PluginContext.addKeyBinding]).
+ * same thing everywhere. The app gets the keys not mapped here ([com.ks.utility.playbackui.PlayerSlots.onKey]).
  *
  * On TV, while the controls bar is shown, the arrows and the centre button move focus and press
  * the focused control instead, so they are not mapped then ([tvControlsShown]).
  */
-fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boolean = false): PlayerAction? {
+internal fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boolean = false): PlayerAction? {
     when (key) {
         Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> return PlayerAction.TogglePlay
         Key.MediaFastForward -> return PlayerAction.SeekForward
@@ -32,6 +32,7 @@ fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boolean = fa
         Key.RightBracket -> PlayerAction.Faster
         Key.N -> PlayerAction.NextItem
         Key.P -> PlayerAction.PreviousItem
+        Key.S -> PlayerAction.Skip
         else -> null
     }
 }

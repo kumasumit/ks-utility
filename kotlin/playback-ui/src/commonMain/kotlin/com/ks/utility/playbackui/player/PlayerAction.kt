@@ -4,7 +4,7 @@ package com.ks.utility.playbackui.player
  * Everything the user can do to the player from a key or a remote. The desktop keyboard and the
  * TV remote map to the same actions (see [com.ks.utility.playbackui.ui.actionForKey]).
  */
-enum class PlayerAction {
+internal enum class PlayerAction {
     TogglePlay,
     SeekBack,
     SeekForward,
@@ -18,6 +18,9 @@ enum class PlayerAction {
     Faster,
     NextItem,
     PreviousItem,
+
+    /** Skip the intro or recap playing now. */
+    Skip,
 
     /** Leave full screen, else hide the controls, else close the video. Handled by the interface. */
     Back,

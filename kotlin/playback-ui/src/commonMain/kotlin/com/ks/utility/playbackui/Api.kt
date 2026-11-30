@@ -1,0 +1,131 @@
+package com.ks.utility.playbackui
+
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.ks.utility.playbackengine.player.PlaybackState
+
+/*
+ * The player screen's public API (specs/playback-ui.md): the screen takes an immutable
+ * PlayerUiState and sends PlayerEvents; the app configures it, fills its slots and gives it its
+ * colours. Everything else is internal.
+ */
+
+/** Which kind of device the screen is laid out for; each has its own sizes, keys and gestures. */
+public enum class PlayerFormFactor { Desktop, Phone, Tv }
+
+/** The brightness of the app's own window, 0 to 1, for the phone's left-side swipe. */
+public interface BrightnessControl {
+    public fun current(): Float
+    public fun set(level: Float)
+}
+
+/** What one app, on one device, switches on. New options come with defaults. */
+@Immutable
+public class PlayerConfig(
+    public val formFactor: PlayerFormFactor,
+    public val speedMenu: Boolean = true,
+    public val trackMenus: Boolean = true,
+    public val episodeMenu: Boolean = true,
+    public val volumeControls: Boolean = true,
+    public val gestures: Boolean = true,
+    /** Offers "Add subtitle file" in the subtitle menu; the app answers [PlayerEvent.AddSubtitle]. */
+    public val addSubtitle: Boolean = false,
+    /** Shows the full screen button (desktop); the app answers [PlayerEvent.ToggleFullScreen]. */
+    public val fullScreenButton: Boolean = false,
+    public val fullScreen: Boolean = false,
+    /** The time of day, and when playback will end, at the top. */
+    public val clock: Boolean = true,
+    /** In a picture-in-picture window the system draws the buttons: the screen's are hidden. */
+    public val inPictureInPicture: Boolean = false,
+    /** The system's Reduce Motion setting: controls appear without fading. */
+    public val reduceMotion: Boolean = false,
+    /** Height of a title bar drawn over the picture (macOS), kept free at the top. */
+    public val titleBarInset: Dp = 0.dp,
+    public val brightness: BrightnessControl? = null,
+)
+
+/**
+ * The places an app fills with its own things. [video] draws the picture, usually the engine's
+ * `VideoSurface(engine, modifier, fill)`. App logic stays in the app.
+ */
+@Immutable
+public class PlayerSlots(
+    public val video: @Composable (modifier: Modifier, fill: Boolean) -> Unit,
+    /** Beside the title, at the top end. */
+    public val top: @Composable RowScope.(PlayerUiState) -> Unit = {},
+    /** After the playback buttons. Use [PlayerControlButton] and [PlayerControlMenu]. */
+    public val controlsStart: @Composable RowScope.(PlayerUiState) -> Unit = {},
+    /** At the end of the control row. */
+    public val controlsEnd: @Composable RowScope.(PlayerUiState) -> Unit = {},
+    /** Drawn over the picture, under the controls: the app's own panels and information. */
+    public val overlay: @Composable BoxScope.(PlayerUiState) -> Unit = {},
+    /** Added to the screen's root (dropping files on it, say). */
+    public val modifier: Modifier = Modifier,
+    /** A key the screen does not use; true when the app handled it. */
+    public val onKey: (Key) -> Boolean = { false },
+)
+
+/** The app's own look; the screen has none of any app's built in. */
+@Immutable
+public class PlayerTheme(
+    public val colors: ColorScheme = darkColorScheme(),
+    public val typography: Typography = Typography(),
+)
+
+/** The card that offers the next episode; [secondsLeft] is null when it does not play by itself. */
+@Immutable
+public data class NextEpisodeCard(public val episode: EpisodeItem, public val secondsLeft: Int?)
+
+/** Everything the screen draws. A [PlayerStateHolder] makes it from the engine and the app's data. */
+@Immutable
+public data class PlayerUiState(
+    public val playback: PlaybackState = PlaybackState(),
+    public val episodes: EpisodeList? = null,
+    /** The intro or recap playing now, which the screen offers to skip; null otherwise. */
+    public val skippable: PlaybackMark? = null,
+    public val nextEpisode: NextEpisodeCard? = null,
+    /** Playback is paused to ask "Are you still watching?". */
+    public val askStillWatching: Boolean = false,
+)
+
+/**
+ * What the viewer did. [PlayerStateHolder.onEvent] handles playback and episodes; [Close],
+ * [ToggleFullScreen] and [AddSubtitle] are the app's. Hosts handle the ones they care about with
+ * an `else` branch, since later versions may add events.
+ */
+public sealed interface PlayerEvent {
+    public data object TogglePlay : PlayerEvent
+    public data class SeekTo(public val positionMs: Long) : PlayerEvent
+    public data class SeekBy(public val deltaMs: Long) : PlayerEvent
+    /** One press, or one repeat of a held key: a held key seeks further the longer it is held. */
+    public data class SeekStep(public val forward: Boolean) : PlayerEvent
+    public data class SetVolume(public val volume: Int) : PlayerEvent
+    public data class SetMuted(public val muted: Boolean) : PlayerEvent
+    public data class SetSpeed(public val speed: Float) : PlayerEvent
+    public data class SelectAudioTrack(public val id: Int) : PlayerEvent
+    public data class SelectSubtitleTrack(public val id: Int?) : PlayerEvent
+    /** In an episode's first 5 seconds the earlier episode; later, the start of this one. */
+    public data object Previous : PlayerEvent
+    public data object Next : PlayerEvent
+    public data class PlayEpisode(public val id: String) : PlayerEvent
+    public data object Skip : PlayerEvent
+    public data object PlayNextNow : PlayerEvent
+    public data object WatchCredits : PlayerEvent
+    public data object ContinueWatching : PlayerEvent
+    /** Opens the failed media again where it stopped. */
+    public data object Retry : PlayerEvent
+    /** A key, a click, a touch or a remote button that is no other event. */
+    public data object UserInput : PlayerEvent
+    public data object Close : PlayerEvent
+    public data object ToggleFullScreen : PlayerEvent
+    public data object AddSubtitle : PlayerEvent
+}

@@ -189,3 +189,19 @@ test("an app depends on ks-utility's published modules only, and on no other app
   assert.match(problems.join(" | "), /com\.ks:utility-json is not a module apps use/);
   assert.match(problems.join(" | "), /ks-jaiplayer is another app's repository/);
 });
+
+test("ks-utility names no app's package", () => {
+  const root = mkdtempSync(join(tmpdir(), "ks-utility-check-"));
+  write(root, "package.json", '{"name": "ks-utility"}');
+  write(root, "kotlin/x/src/main/kotlin/com/ks/utility/A.kt", "package com.ks.utility.a\n");
+  write(root, "kotlin/x/build/generated/com/ks/someapp/B.kt", "package com.ks.someapp\n");
+  write(root, "typescript/tools/t.mjs", "// com.ks.someapp\n");
+  assert.deepEqual(check(root), []);
+  write(root, "kotlin/x/src/main/kotlin/com/ks/utility/B.kt", "import com.ks.jaiplayer.player.X\n");
+  write(root, "kotlin/x/src/main/kotlin/com/ks/streamflix/C.kt", "class C\n");
+  const problems = check(root);
+  assert.equal(problems.length, 2, problems.join(" | "));
+  assert.match(problems.join(" | "), /names com\.ks\.jaiplayer/);
+  assert.match(problems.join(" | "), /package of com\.ks\.streamflix/);
+  assert.deepEqual(suiteCheck(fileURLToPath(new URL("../..", import.meta.url))), [], "this repository itself");
+});

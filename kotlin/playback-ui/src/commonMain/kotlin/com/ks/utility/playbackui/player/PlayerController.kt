@@ -1,35 +1,25 @@
 package com.ks.utility.playbackui.player
 
+import com.ks.utility.playbackengine.player.PlaybackState
+import com.ks.utility.playbackengine.player.PlaybackStatus
+import com.ks.utility.playbackengine.player.PlayerEngine
+import com.ks.utility.playbackengine.player.SEEK_STEP_MS
+
 /**
  * Turns user actions into engine calls. Holds no state of its own: every decision is made from
  * the engine's current [PlaybackState], so the controller is the same on every platform.
  */
-class PlayerController(
+internal class PlayerController(
     private val engine: PlayerEngine,
     /** Milliseconds from any fixed point; only differences are used (holding a seek key). */
-    now: () -> Long = monotonicMillis(),
+    now: () -> Long,
 ) {
 
     private val state get() = engine.state.value
     private val hold = SeekHold(now)
 
-    /** Performs [action]; returns false for actions the interface handles itself. */
-    fun perform(action: PlayerAction): Boolean {
-        when (action) {
-            PlayerAction.TogglePlay -> togglePlay()
-            PlayerAction.SeekBack -> seekBy(-hold.step(forward = false))
-            PlayerAction.SeekForward -> seekBy(hold.step(forward = true))
-            PlayerAction.SeekBackLong -> seekBy(-SEEK_LONG_STEP_MS)
-            PlayerAction.SeekForwardLong -> seekBy(SEEK_LONG_STEP_MS)
-            PlayerAction.VolumeUp -> changeVolume(VOLUME_STEP)
-            PlayerAction.VolumeDown -> changeVolume(-VOLUME_STEP)
-            PlayerAction.ToggleMute -> engine.setMuted(!state.muted)
-            PlayerAction.Slower -> engine.setSpeed(nextSpeed(state.speed, faster = false))
-            PlayerAction.Faster -> engine.setSpeed(nextSpeed(state.speed, faster = true))
-            PlayerAction.ToggleFullScreen, PlayerAction.Back, PlayerAction.NextItem, PlayerAction.PreviousItem -> return false
-        }
-        return true
-    }
+    /** One press or repeat of a seek key: further the longer it is held ([SeekHold]). */
+    fun seekStep(forward: Boolean) = seekBy(if (forward) hold.step(true) else -hold.step(false))
 
     fun togglePlay() {
         when (state.status) {
@@ -64,7 +54,6 @@ class PlayerController(
     fun changeVolume(delta: Int) = setVolume(state.volume + delta)
 
     companion object {
-        const val SEEK_STEP_MS = com.ks.utility.playbackui.player.SEEK_STEP_MS
         const val SEEK_LONG_STEP_MS = 60_000L
         const val VOLUME_STEP = 5
         const val MAX_VOLUME = 100
@@ -76,7 +65,7 @@ class PlayerController(
  * longer it is held: 10 seconds per repeat at first, then 30 seconds, then a minute. A pause
  * longer than [GAP_MS] or a change of direction starts again at 10 seconds.
  */
-class SeekHold(private val now: () -> Long) {
+internal class SeekHold(private val now: () -> Long) {
     private var lastMs = Long.MIN_VALUE
     private var forward = true
     private var repeats = 0
@@ -87,7 +76,7 @@ class SeekHold(private val now: () -> Long) {
         this.forward = forward
         lastMs = t
         return when {
-            repeats < 6 -> PlayerController.SEEK_STEP_MS
+            repeats < 6 -> SEEK_STEP_MS
             repeats < 16 -> 30_000L
             else -> 60_000L
         }
@@ -98,9 +87,3 @@ class SeekHold(private val now: () -> Long) {
         const val GAP_MS = 400L
     }
 }
-
-private fun monotonicMillis(): () -> Long {
-    val start = kotlin.time.TimeSource.Monotonic.markNow()
-    return { start.elapsedNow().inWholeMilliseconds }
-}
-

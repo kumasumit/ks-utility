@@ -1,5 +1,7 @@
 package com.ks.utility.playbackui.ui
 
+import com.ks.utility.playbackui.PlayerFormFactor
+
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -49,10 +51,11 @@ import androidx.compose.foundation.focusGroup
 // looks and behaves the same (focus on TV, no focus on desktop).
 
 /** Tells the player screen a menu is open, so the controls stay shown meanwhile. */
-val LocalMenuOpen = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+internal val LocalMenuOpen = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
+/** A button of the control bar, which looks and behaves like the screen's own (focus on TV). */
 @Composable
-fun ControlButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+public fun PlayerControlButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val m = LocalMetrics.current
     IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(m.button + 8.dp).tvFocusRing()) {
         Icon(icon, label, Modifier.size(m.icon), tint = if (enabled) Color.White else Color.White.copy(alpha = 0.35f))
@@ -61,7 +64,7 @@ fun ControlButton(icon: ImageVector, label: String, onClick: () -> Unit, modifie
 
 /** A control that opens a menu. [anchor] draws the button; [items] gets a function that closes the menu. */
 @Composable
-fun ControlMenu(
+internal fun ControlMenu(
     label: String,
     anchor: @Composable (open: () -> Unit) -> Unit,
     items: @Composable (close: () -> Unit) -> Unit,
@@ -71,7 +74,7 @@ fun ControlMenu(
     fun set(value: Boolean) { open = value; onMenu(value) }
     Box {
         anchor { set(true) }
-        if (LocalFormFactor.current == FormFactor.Tv) {
+        if (LocalFormFactor.current == PlayerFormFactor.Tv) {
             // TV: a panel along the right edge, readable from the sofa, that keeps the remote's
             // focus inside it until Back closes it.
             if (open) SidePanel(label, onClose = { set(false) }) { items { set(false) } }
@@ -122,12 +125,14 @@ private fun SidePanel(label: String, onClose: () -> Unit, content: @Composable (
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 
+/** A button of the control bar that opens a menu of [PlayerMenuChoice]s (a side panel on TV). */
 @Composable
-fun IconControlMenu(icon: ImageVector, label: String, items: @Composable (close: () -> Unit) -> Unit) =
-    ControlMenu(label, anchor = { open -> ControlButton(icon, label, open) }, items = items)
+public fun PlayerControlMenu(icon: ImageVector, label: String, items: @Composable (close: () -> Unit) -> Unit) {
+    ControlMenu(label, anchor = { open -> PlayerControlButton(icon, label, open) }, items = items)
+}
 
 @Composable
-fun TextControlMenu(text: String, label: String, items: @Composable (close: () -> Unit) -> Unit) =
+internal fun TextControlMenu(text: String, label: String, items: @Composable (close: () -> Unit) -> Unit) =
     ControlMenu(label, anchor = { open ->
         TextButton(onClick = open, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) {
             Text(text, color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -136,7 +141,7 @@ fun TextControlMenu(text: String, label: String, items: @Composable (close: () -
 
 /** One choice in a control menu, ticked when [selected]. */
 @Composable
-fun MenuChoice(text: String, selected: Boolean, onClick: () -> Unit) {
+public fun PlayerMenuChoice(text: String, selected: Boolean, onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(text, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
         leadingIcon = { Text(if (selected) "✓" else "", modifier = Modifier.width(16.dp)) },
@@ -149,9 +154,9 @@ fun MenuChoice(text: String, selected: Boolean, onClick: () -> Unit) {
  * always visible). No effect elsewhere.
  */
 @Composable
-fun Modifier.tvFocusRing(shape: Shape = CircleShape): Modifier {
+internal fun Modifier.tvFocusRing(shape: Shape = CircleShape): Modifier {
     // TV always; desktop too, where Tab moves through the player's buttons. Not on the phone.
-    if (LocalFormFactor.current == FormFactor.Phone) return this
+    if (LocalFormFactor.current == PlayerFormFactor.Phone) return this
     var focused by remember { mutableStateOf(false) }
     return this
         .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -160,5 +165,5 @@ fun Modifier.tvFocusRing(shape: Shape = CircleShape): Modifier {
 
 /** On desktop, the sliders never take keyboard focus: the arrow keys always seek and change the volume. */
 @Composable
-fun Modifier.desktopNoFocus(): Modifier =
-    if (LocalFormFactor.current == FormFactor.Desktop) focusProperties { canFocus = false } else this
+internal fun Modifier.desktopNoFocus(): Modifier =
+    if (LocalFormFactor.current == PlayerFormFactor.Desktop) focusProperties { canFocus = false } else this

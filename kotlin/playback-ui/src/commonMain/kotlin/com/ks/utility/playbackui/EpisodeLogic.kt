@@ -1,0 +1,173 @@
+package com.ks.utility.playbackui
+
+import com.ks.utility.playbackengine.player.PlaybackState
+import com.ks.utility.playbackengine.player.PlaybackStatus
+
+/** What the logic asks to be done. */
+internal sealed interface EpisodeAction {
+    data class Seek(val positionMs: Long) : EpisodeAction
+    data class Play(val id: String) : EpisodeAction
+    data object Pause : EpisodeAction
+    data object Resume : EpisodeAction
+}
+
+/**
+ * Skip intro and recap, the next episode card and its countdown, Previous, and "Are you still
+ * watching?" (specs/playback-ui.md). No clock, engine or screen of its own: it is told the state
+ * and the time, and answers with what to show and do. Not thread safe.
+ */
+internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
+    var skippable: PlaybackMark? = null
+        private set
+    var card: NextEpisodeCard? = null
+        private set
+    var asking = false
+        private set
+
+    private var item: String? = null
+    private var state = PlaybackState()
+    private var episodes: EpisodeList? = null
+    private var marks: List<PlaybackMark> = emptyList()
+
+    private var countedMs = 0L
+    private var lastTickMs: Long? = null
+    private var creditsKept = false
+    private var advanced = false
+    private val skipped = mutableSetOf<MarkKind>()
+    /** Skip intro was pressed on the episode before: this one's intro is skipped too. */
+    private var introCarried = false
+    private var pressedIntroHere = false
+    private var inputHere = false
+    private var quietEpisodes = 0
+    private var pauseOnArrival = false
+
+    fun update(item: String?, state: PlaybackState, episodes: EpisodeList?, marks: List<PlaybackMark>, nowMs: Long): List<EpisodeAction> {
+        val actions = mutableListOf<EpisodeAction>()
+        if (item != this.item) arrive(item)
+        this.state = state
+        this.episodes = episodes
+        this.marks = marks
+        val elapsed = lastTickMs?.let { nowMs - it } ?: 0
+        lastTickMs = nowMs
+
+        val playing = state.status == PlaybackStatus.Playing
+        if (pauseOnArrival && playing) {
+            pauseOnArrival = false
+            asking = true
+            actions += EpisodeAction.Pause
+        }
+        if (asking) {
+            skippable = null
+            card = null
+            return actions
+        }
+
+        val inside = marks.firstOrNull { it.kind != MarkKind.Credits && state.positionMs >= it.startMs && state.positionMs < it.endMs }
+        val active = playing || state.status == PlaybackStatus.Paused
+        if (inside != null && active && state.canSeek && inside.kind !in skipped &&
+            (settings().skipAutomatically || (introCarried && inside.kind == MarkKind.Intro))
+        ) {
+            // Once: whoever seeks back into it afterwards watches it.
+            skipped += inside.kind
+            actions += EpisodeAction.Seek(inside.endMs)
+            skippable = null
+        } else {
+            skippable = inside?.takeIf { active && state.canSeek }
+        }
+
+        card = nextCard(elapsed, actions)
+        return actions
+    }
+
+    private fun nextCard(elapsed: Long, actions: MutableList<EpisodeAction>): NextEpisodeCard? {
+        val next = episodes?.next ?: return null
+        val ended = state.status == PlaybackStatus.Ended
+        if (!state.canSeek || (!ended && state.status != PlaybackStatus.Playing && state.status != PlaybackStatus.Paused)) return null
+        val credits = marks.firstOrNull { it.kind == MarkKind.Credits }
+        val from = credits?.startMs ?: (state.durationMs - CARD_BEFORE_END_MS).coerceAtLeast(state.durationMs / 2)
+        if (!ended && state.positionMs < from) {
+            // Seeking back out of the credits starts afresh.
+            countedMs = 0
+            creditsKept = false
+            return null
+        }
+        if (creditsKept || advanced) return null
+        if (!settings().playNextAutomatically) return NextEpisodeCard(next, null)
+        // The card's first tick counts nothing: the time before it was not shown.
+        if (card != null && (state.status == PlaybackStatus.Playing || ended)) countedMs += elapsed
+        if (countedMs >= COUNTDOWN_MS) {
+            advance(next, actions)
+            return null
+        }
+        return NextEpisodeCard(next, ((COUNTDOWN_MS - countedMs + 999) / 1000).toInt())
+    }
+
+    /** The next episode plays by itself. */
+    private fun advance(next: EpisodeItem, actions: MutableList<EpisodeAction>) {
+        advanced = true
+        quietEpisodes = if (inputHere) 0 else quietEpisodes + 1
+        if (settings().askStillWatching && quietEpisodes >= QUIET_EPISODES) pauseOnArrival = true
+        actions += EpisodeAction.Play(next.id)
+    }
+
+    private fun arrive(id: String?) {
+        item = id
+        introCarried = pressedIntroHere
+        pressedIntroHere = false
+        inputHere = false
+        countedMs = 0
+        creditsKept = false
+        advanced = false
+        skipped.clear()
+        skippable = null
+        card = null
+    }
+
+    /** Any input of the viewer's. Answers "Are you still watching?". */
+    fun input(): List<EpisodeAction> {
+        inputHere = true
+        quietEpisodes = 0
+        pauseOnArrival = false
+        if (!asking) return emptyList()
+        asking = false
+        return listOf(EpisodeAction.Resume)
+    }
+
+    fun skip(): List<EpisodeAction> {
+        val answered = input()
+        val mark = skippable ?: return answered
+        skipped += mark.kind
+        if (mark.kind == MarkKind.Intro) pressedIntroHere = true
+        skippable = null
+        return answered + EpisodeAction.Seek(mark.endMs)
+    }
+
+    fun previous(): List<EpisodeAction> {
+        val answered = input()
+        val earlier = episodes?.previous
+        return answered + if (earlier != null && state.positionMs < PREVIOUS_WINDOW_MS) EpisodeAction.Play(earlier.id) else EpisodeAction.Seek(0)
+    }
+
+    fun next(): List<EpisodeAction> {
+        val answered = input()
+        val next = episodes?.next ?: return answered
+        card = null
+        advanced = true
+        return answered + EpisodeAction.Play(next.id)
+    }
+
+    fun watchCredits() {
+        input()
+        creditsKept = true
+        card = null
+    }
+
+    companion object {
+        const val COUNTDOWN_MS = 10_000L
+        /** Without a credits mark, the card shows this long before the end. */
+        const val CARD_BEFORE_END_MS = 20_000L
+        /** Previous goes to the earlier episode within this much of the start. */
+        const val PREVIOUS_WINDOW_MS = 5_000L
+        const val QUIET_EPISODES = 3
+    }
+}

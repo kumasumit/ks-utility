@@ -6,7 +6,7 @@ json=false update=false lang=false rust=false typescript=false
 while IFS= read -r f; do
   case "$f" in
     .github/workflows/ci.yml | .github/ci-changes.sh) json=true update=true lang=true rust=true typescript=true ;;
-    kotlin/playback-engine/*) ;;
+    kotlin/playback-engine/* | kotlin/playback-ui/*) ;; # workflows of their own
     kotlin/utility-app-update/*) update=true ;;
     kotlin/utility-lang/src/test/resources/*) lang=true typescript=true ;; # shared with the TypeScript tests
     kotlin/utility-lang/*) lang=true ;;

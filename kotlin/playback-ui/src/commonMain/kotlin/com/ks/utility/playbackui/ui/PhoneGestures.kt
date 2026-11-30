@@ -5,12 +5,14 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
-import com.ks.utility.playbackui.player.PlaybackState
+import com.ks.utility.playbackengine.player.PlaybackState
+import com.ks.utility.playbackui.BrightnessControl
+import com.ks.utility.playbackui.PlayerEvent
 import com.ks.utility.playbackui.player.PlayerController
 import kotlin.math.abs
 
 /** What a touch gesture on the video is doing, shown in the middle of the screen while it lasts. */
-sealed interface GestureHint {
+internal sealed interface GestureHint {
     data class Seek(val targetMs: Long, val deltaMs: Long) : GestureHint
     data class Volume(val level: Int) : GestureHint
     data class Brightness(val level: Float) : GestureHint
@@ -27,14 +29,14 @@ sealed interface GestureHint {
  * Taps, double taps and the long press for 2× are handled by the player's tap detector; a
  * gesture here consumes its events, so a drag is never also a tap.
  */
-fun Modifier.phoneGestures(
+internal fun Modifier.phoneGestures(
     state: () -> PlaybackState,
-    controller: PlayerController,
+    onEvent: () -> (PlayerEvent) -> Unit,
     brightness: BrightnessControl?,
     fill: () -> Boolean,
     onFill: (Boolean) -> Unit,
     onHint: (GestureHint?) -> Unit,
-): Modifier = pointerInput(controller, brightness) {
+): Modifier = pointerInput(brightness) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val start = down.position
@@ -86,7 +88,7 @@ fun Modifier.phoneGestures(
                 Mode.Volume -> {
                     val level = (startVolume - (now.y - start.y) / size.height * 150f).toInt()
                         .coerceIn(0, PlayerController.MAX_VOLUME)
-                    controller.setVolume(level)
+                    onEvent()(PlayerEvent.SetVolume(level))
                     onHint(GestureHint.Volume(level))
                 }
                 Mode.Brightness -> {
@@ -98,7 +100,7 @@ fun Modifier.phoneGestures(
             }
             if (mode != null && mode != Mode.Ignore) event.changes.forEach { it.consume() }
         } while (event.changes.any { it.pressed })
-        if (mode == Mode.Seek) controller.seekTo(seekTarget)
+        if (mode == Mode.Seek) onEvent()(PlayerEvent.SeekTo(seekTarget))
         if (mode != null && mode != Mode.Ignore) onHint(null)
     }
 }

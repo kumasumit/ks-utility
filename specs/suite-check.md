@@ -37,6 +37,9 @@ node <ks-utility>/typescript/tools/suite-check.mjs <app dir> [--newest <tag> --n
 
 Build output, dependencies and the ks-utility copy (`build/`, `.gradle/`, `node_modules/`, `target/`, `dist/`, `ks-utility/`) are not looked into.
 
+## ks-utility's own rule
+From `v0.22.0`: run on ks-utility itself (its CI does), the check has one rule: no source an app builds (`kotlin/`, `rust/src/`, `typescript/src/`) is in, or names, a `com.ks.` package other than ks-utility's own (`utility`, `playbackengine`, `playbackui`).
+
 ## The one exception
 An app with no in-app updater at all says so in `ks-suite-check.json` at its root, with the reason: `{"no-updater": "no in-app updater: an open owner question (specs/plan-v1.md)"}`. Nothing else can be switched off: an unknown key, or `no-updater` without a reason, fails the check.
 

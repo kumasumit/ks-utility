@@ -74,8 +74,37 @@ function files(root) {
 const read = (f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const sha256 = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
+/** The names after com.ks. that are ks-utility's own (its packages and internal Gradle groups). */
+const OWN_PACKAGES = new Set(["utility", "playbackengine", "playbackui"]);
+
+/** Sources of ks-utility that apps build, which must know no app. */
+const UTILITY_SOURCES = /^(kotlin\/.*\.(kt|kts|java|xml|pro|toml|c|cc|cpp|h|m)|rust\/src\/.*\.rs|typescript\/src\/.*\.ts)$/;
+
+/**
+ * ks-utility's one rule of its own (the shared player screen plan, U10): nothing it ships names
+ * an app's package. Dependencies run one way, from an app to ks-utility.
+ */
+export function utilityProblems(root) {
+  const problems = [];
+  for (const f of files(root)) {
+    const path = relative(root, f).replaceAll("\\", "/");
+    if (!UTILITY_SOURCES.test(path)) continue;
+    const folder = /(?:^|\/)com\/ks\/([a-z0-9_]+)\//.exec(path);
+    if (folder && folder[1] !== "utility") problems.push(`${path}: a file in the package of com.ks.${folder[1]}; ks-utility holds no app's code`);
+    for (const m of read(f).matchAll(/\b(?:com\.ks\.|com\/ks\/|Java_com_ks_)([a-z][a-z0-9]*)/g)) {
+      if (OWN_PACKAGES.has(m[1])) continue;
+      problems.push(`${path}: names com.ks.${m[1]}, an app's package; ks-utility knows no app`);
+    }
+  }
+  return [...new Set(problems)];
+}
+
+/** Whether `root` is ks-utility itself. */
+const isUtility = (root) => { try { return JSON.parse(read(join(root, "package.json"))).name === "ks-utility"; } catch { return false; } };
+
 /** The problems of the app at `root`. `newest`: ks-utility's newest tag and commit, or null. */
 export function suiteCheck(root, { newest = null, langTool = null, allowDev = false, devCommit = null } = {}) {
+  if (isUtility(root)) return utilityProblems(root);
   const problems = [];
   const all = files(root);
   const rel = (f) => relative(root, f);
