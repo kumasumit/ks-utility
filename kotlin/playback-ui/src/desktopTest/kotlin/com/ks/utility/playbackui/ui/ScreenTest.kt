@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.unit.Density
+import com.ks.utility.playbackengine.audio.AudioOutput
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.PlaybackStatus
@@ -28,6 +29,8 @@ import com.ks.utility.playbackui.PlayerFormFactor
 import com.ks.utility.playbackui.PlayerSlots
 import com.ks.utility.playbackui.PlayerUiState
 import com.ks.utility.playbackui.ResumePrompt
+import com.ks.utility.playbackui.SoundMode
+import com.ks.utility.playbackui.SoundState
 import com.ks.utility.playbackui.player.PlayerAction
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
@@ -57,7 +60,8 @@ class ScreenTest {
         ), 1,
     )
     private val intro = PlaybackMark(MarkKind.Intro, 58_000, 148_000)
-    private val state = PlayerUiState(playing, list, marks = listOf(intro), outsideSubtitles = listOf(ExternalSubtitle("file:///e4.hi.srt", "hi")))
+    private val sound = SoundState(SoundMode.Auto, SoundMode.Cinema, bass = 4, dialogue = 6, output = AudioOutput.TvSpeakers)
+    private val state = PlayerUiState(playing, list, marks = listOf(intro), sound = sound, outsideSubtitles = listOf(ExternalSubtitle("file:///e4.hi.srt", "hi")))
 
     private class Screen(form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false) : AutoCloseable {
         val events = mutableListOf<PlayerEvent>()
@@ -91,6 +95,10 @@ class ScreenTest {
             frames(8)
         }
 
+        fun key(key: Key, type: KeyEventType) {
+            scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, type))
+        }
+
         val actions get() = events.filter { it != PlayerEvent.UserInput }
         override fun close() = scene.close()
     }
@@ -115,12 +123,14 @@ class ScreenTest {
                 draw("next-card", form, state.copy(nextEpisode = NextEpisodeCard(list.items[2], 7, startsAfterIntro = true)))
                 draw("subtitles", form, state, Menu.Subtitles)
                 draw("speed", form, state, Menu.Speed)
+                draw("sound", form, state, Menu.Sound)
                 draw("still-watching", form, state.copy(askStillWatching = true))
                 draw("error", form, state.copy(playback = playing.copy(status = PlaybackStatus.Error, error = PlayerError.Network, timedOut = true)))
             }
             draw("keys", PlayerFormFactor.Desktop, state, help = true)
             Locale.setDefault(Locale.forLanguageTag("hi"))
             draw("subtitles-hindi", PlayerFormFactor.Tv, state, Menu.Subtitles)
+            draw("sound-hindi", PlayerFormFactor.Tv, state, Menu.Sound)
         } finally {
             Locale.setDefault(before)
         }
@@ -156,6 +166,31 @@ class ScreenTest {
             s.press(Key.C); s.frames(20)
             s.press(Key.Enter)
             assertEquals(listOf<PlayerEvent>(PlayerEvent.SelectSubtitleTrack(3)), s.actions)
+        }
+    }
+
+    @Test fun okChoosesASoundModeAndHeldItComparesWithoutChoosing() {
+        Screen(PlayerFormFactor.Tv, state, Menu.Sound).use { s ->
+            s.frames(40)
+            s.press(Key.DirectionCenter)
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.SelectSound(SoundMode.Cinema)), s.actions)
+        }
+        Screen(PlayerFormFactor.Tv, state, Menu.Sound).use { s ->
+            s.frames(40)
+            s.key(Key.DirectionCenter, KeyEventType.KeyDown)
+            // Longer than the hold: frames also pass the clock.
+            s.frames(120)
+            s.key(Key.DirectionCenter, KeyEventType.KeyUp)
+            s.frames(10)
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.CompareSound(true), PlayerEvent.CompareSound(false)), s.actions)
+        }
+    }
+
+    @Test fun optionHeldComparesOnAComputer() {
+        Screen(PlayerFormFactor.Desktop, state, Menu.Sound).use { s ->
+            s.frames(40)
+            s.key(Key.AltLeft, KeyEventType.KeyDown); s.key(Key.AltLeft, KeyEventType.KeyUp)
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.CompareSound(true), PlayerEvent.CompareSound(false)), s.actions)
         }
     }
 

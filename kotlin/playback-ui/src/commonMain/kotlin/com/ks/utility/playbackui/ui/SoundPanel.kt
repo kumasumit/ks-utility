@@ -1,0 +1,259 @@
+package com.ks.utility.playbackui.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.ks.utility.playbackengine.audio.AudioOutput
+import com.ks.utility.playbackengine.audio.CONTROL_MAX
+import com.ks.utility.playbackui.PlayerEvent
+import com.ks.utility.playbackui.PlayerFormFactor
+import com.ks.utility.playbackui.SoundMode
+import com.ks.utility.playbackui.SoundState
+import com.ks.utility.playbackui.resources.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
+
+/** Held this long, OK, a finger or the button compares with the original. */
+private const val HOLD_MS = 400L
+
+private val MOVIE_MODES = listOf(SoundMode.Cinema, SoundMode.ClearDialogue, SoundMode.Night, SoundMode.LoudClear)
+private val MUSIC_MODES = listOf(SoundMode.Music, SoundMode.BassBoost, SoundMode.Vocals, SoundMode.Original)
+
+internal val SoundMode.title: StringResource
+    get() = when (this) {
+        SoundMode.Auto -> Res.string.sound_auto
+        SoundMode.Cinema -> Res.string.sound_cinema
+        SoundMode.ClearDialogue -> Res.string.sound_dialogue
+        SoundMode.Night -> Res.string.sound_night
+        SoundMode.LoudClear -> Res.string.sound_loud
+        SoundMode.Music -> Res.string.sound_music
+        SoundMode.BassBoost -> Res.string.sound_bass_boost
+        SoundMode.Vocals -> Res.string.sound_vocals
+        SoundMode.Original -> Res.string.sound_original
+    }
+
+private val SoundMode.description: StringResource
+    get() = when (this) {
+        SoundMode.Auto -> Res.string.sound_auto_description
+        SoundMode.Cinema -> Res.string.sound_cinema_description
+        SoundMode.ClearDialogue -> Res.string.sound_dialogue_description
+        SoundMode.Night -> Res.string.sound_night_description
+        SoundMode.LoudClear -> Res.string.sound_loud_description
+        SoundMode.Music -> Res.string.sound_music_description
+        SoundMode.BassBoost -> Res.string.sound_bass_boost_description
+        SoundMode.Vocals -> Res.string.sound_vocals_description
+        SoundMode.Original -> Res.string.sound_original_description
+    }
+
+private val AudioOutput.title: StringResource
+    get() = when (this) {
+        AudioOutput.TvSpeakers -> Res.string.sound_output_tv
+        AudioOutput.PhoneSpeaker -> Res.string.sound_output_phone
+        AudioOutput.Headphones -> Res.string.sound_output_headphones
+        AudioOutput.Bluetooth -> Res.string.sound_output_bluetooth
+        AudioOutput.Hdmi -> Res.string.sound_output_hdmi
+    }
+
+/** The Sound panel: the modes in two groups, bass and dialogue, and the comparison. */
+@Composable
+internal fun BoxScope.SoundPanel(sound: SoundState, send: (PlayerEvent) -> Unit) {
+    val form = LocalFormFactor.current
+    val phone = form == PlayerFormFactor.Phone
+    val scope = rememberCoroutineScope()
+    val compare by rememberUpdatedState<(Boolean) -> Unit> { send(PlayerEvent.CompareSound(it)) }
+    // OK held on the remote: [holding] runs until it is long enough, [held] once it is.
+    var holding by remember { mutableStateOf<Job?>(null) }
+    var held by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        for (attempt in 1..5) {
+            withFrameNanos { }
+            if (runCatching { focus.requestFocus() }.isSuccess) break
+        }
+    }
+    Column(
+        Modifier.align(Alignment.CenterEnd)
+            .padding(end = if (phone) 8.dp else 40.px, top = if (phone) 8.dp else 28.px, bottom = if (phone) 8.dp else 28.px)
+            .width(800.px).fillMaxHeight()
+            .clip(RoundedCornerShape(16.px)).background(Overlay.panel)
+            .pointerInput(Unit) { detectTapGestures { } }
+            .onPreviewKeyEvent {
+                if (form != PlayerFormFactor.Tv || it.key !in setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)) return@onPreviewKeyEvent false
+                if (it.type == KeyEventType.KeyDown) {
+                    if (holding == null) holding = scope.launch { delay(HOLD_MS); held = true; compare(true) }
+                    false
+                } else {
+                    holding?.cancel()
+                    holding = null
+                    // A held OK compared: letting go does not also choose the line.
+                    if (held) { held = false; compare(false); true } else false
+                }
+            }
+            .verticalScroll(rememberScrollState())
+            .padding(18.px),
+        verticalArrangement = Arrangement.spacedBy(6.px),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 18.px, end = 18.px, bottom = 6.px), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(Res.string.player_sound), color = Color.White, fontSize = 24.text, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            sound.output?.let {
+                Text(stringResource(Res.string.sound_playing_on, stringResource(it.title)), color = Overlay.faint, fontSize = 14.text)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.px)) {
+            for ((heading, modes) in listOf(Res.string.sound_for_movies to MOVIE_MODES, Res.string.sound_for_music to MUSIC_MODES)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.px)) {
+                    Text(
+                        stringResource(heading).uppercase(), Modifier.padding(start = 18.px, top = 10.px, bottom = 4.px),
+                        color = Overlay.accentText(MaterialTheme.colorScheme.primary), fontSize = 13.text, fontWeight = FontWeight.Bold,
+                    )
+                    for (mode in modes) {
+                        Mode(mode, mode == sound.playing, if (mode == sound.playing) Modifier.focusRequester(focus) else Modifier, compare) {
+                            send(PlayerEvent.SelectSound(mode))
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 18.px, vertical = 4.px).height(1.dp).background(Color.White.copy(alpha = 0.12f)))
+        val levels = sound.playing != SoundMode.Original
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), horizontalArrangement = Arrangement.spacedBy(24.px)) {
+            Level(stringResource(Res.string.sound_bass), sound.bass, levels, Modifier.weight(1f)) { send(PlayerEvent.SetBass(it)) }
+            Level(stringResource(Res.string.sound_dialogue_level), sound.dialogue, levels, Modifier.weight(1f)) { send(PlayerEvent.SetDialogue(it)) }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), verticalAlignment = Alignment.CenterVertically) {
+            val name = stringResource(sound.playing.title)
+            Text(
+                stringResource(
+                    when (form) {
+                        PlayerFormFactor.Tv -> Res.string.sound_compare_tv
+                        PlayerFormFactor.Phone -> Res.string.sound_compare_phone
+                        PlayerFormFactor.Desktop -> Res.string.sound_compare_desktop
+                    },
+                    name,
+                ),
+                Modifier.weight(1f).padding(start = 12.px), color = Overlay.faint, fontSize = 14.text,
+            )
+            Pill(
+                (if (sound.mode == SoundMode.Auto) "✓ " else "") + stringResource(Res.string.sound_auto_description),
+                { send(PlayerEvent.SelectSound(SoundMode.Auto)) }, height = 40.px, fontSize = 14.text, weight = FontWeight.Normal,
+                padding = 14.px, background = Color.Transparent,
+            )
+        }
+        val note = when {
+            sound.passthrough -> Res.string.sound_passthrough
+            sound.toneOnly -> Res.string.sound_tone_only
+            else -> null
+        }
+        note?.let { Text(stringResource(it), Modifier.padding(horizontal = 18.px), color = Overlay.softer, fontSize = 14.text) }
+    }
+}
+
+@Composable
+private fun Mode(mode: SoundMode, selected: Boolean, modifier: Modifier, compare: (Boolean) -> Unit, onClick: () -> Unit) {
+    Pressable(
+        onClick,
+        modifier.fillMaxWidth().pointerInput(Unit) {
+            // A finger or the button held on a line compares, and then does not choose it.
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val released = withTimeoutOrNull(HOLD_MS) { waitForUpOrCancellation(PointerEventPass.Initial); true }
+                if (released != null) return@awaitEachGesture
+                compare(true)
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    compare(false)
+                }
+            }
+        },
+        corner = 10.px, background = Color.Transparent, arrangement = Arrangement.Start,
+    ) {
+        val normal = LocalContentColor.current == Color.White
+        Column(Modifier.padding(horizontal = 18.px, vertical = 9.px), verticalArrangement = Arrangement.spacedBy(2.px)) {
+            Text(stringResource(mode.title) + if (selected) " ✓" else "", fontSize = 19.text, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(mode.description), color = if (normal) Overlay.faint else Color(0xFF3B4552), fontSize = 14.text, maxLines = 2)
+        }
+    }
+}
+
+/** A level from 0 to 10: left and right change it on a remote or a keyboard, a tap steps it up. */
+@Composable
+private fun Level(name: String, level: Int, enabled: Boolean, modifier: Modifier, set: (Int) -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    Pressable(
+        { if (enabled) set((level + 1) % (CONTROL_MAX + 1)) },
+        modifier.height(48.px).onPreviewKeyEvent {
+            val step = when (it.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> 0 }
+            if (step == 0 || !enabled) return@onPreviewKeyEvent false
+            if (it.type == KeyEventType.KeyDown) set((level + step).coerceIn(0, CONTROL_MAX))
+            true
+        },
+        corner = 10.px, background = Color.Transparent, label = "$name: $level", arrangement = Arrangement.Start,
+    ) {
+        val colour = LocalContentColor.current.copy(alpha = if (enabled) 1f else 0.4f)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.px), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.px)) {
+            Text(name, Modifier.width(84.px), color = colour, fontSize = 17.text, maxLines = 1)
+            Box(
+                Modifier.weight(1f).height(6.px).drawBehind {
+                    val round = CornerRadius(size.height / 2)
+                    drawRoundRect(Color.Gray.copy(alpha = 0.5f), cornerRadius = round)
+                    drawRoundRect(accent, size = Size(size.width * level / CONTROL_MAX, size.height), cornerRadius = round)
+                },
+            )
+            Text(level.toString(), Modifier.width(24.px), color = colour, fontSize = 17.text)
+        }
+    }
+}

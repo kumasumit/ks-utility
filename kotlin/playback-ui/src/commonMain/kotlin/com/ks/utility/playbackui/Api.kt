@@ -44,6 +44,8 @@ public class PlayerConfig(
     /** Shows the full screen button (desktop); the app answers [PlayerEvent.ToggleFullScreen]. */
     public val fullScreenButton: Boolean = false,
     public val fullScreen: Boolean = false,
+    /** The Sound button; it shows when the holder was given a [SoundStore]. */
+    public val soundMenu: Boolean = true,
     /** The time of day, and when playback will end, at the top. */
     public val clock: Boolean = true,
     /** In a picture-in-picture window the system draws the buttons: the screen's are hidden. */
@@ -139,6 +141,8 @@ public data class PlayerUiState(
     public val resume: ResumePrompt? = null,
     /** The current item's marks, shown on the seek bar. */
     public val marks: List<PlaybackMark> = emptyList(),
+    /** The Sound panel's state; null without a [SoundStore] or an engine that has effects. */
+    public val sound: SoundState? = null,
     /** Outside subtitles not loaded yet; a loaded one is among the engine's tracks. */
     public val outsideSubtitles: List<ExternalSubtitle> = emptyList(),
     /** The outside file each loaded subtitle track came from, by the track's id. */
@@ -173,6 +177,11 @@ public sealed interface PlayerEvent {
     public data object Resume : PlayerEvent
     public data object StartOver : PlayerEvent
     public data class SelectOutsideSubtitle(public val uri: String) : PlayerEvent
+    public data class SelectSound(public val mode: SoundMode) : PlayerEvent
+    public data class SetBass(public val level: Int) : PlayerEvent
+    public data class SetDialogue(public val level: Int) : PlayerEvent
+    /** While [held], the sound is heard as it is, to judge the difference. */
+    public data class CompareSound(public val held: Boolean) : PlayerEvent
     /** The app is going to the background: it sends this so the position is reported. */
     public data object Background : PlayerEvent
     /** Opens the failed media again where it stopped. */

@@ -157,8 +157,8 @@ public abstract interface class com/ks/utility/playbackui/PlaybackMarks {
 
 public final class com/ks/utility/playbackui/PlayerConfig {
 	public static final field $stable I
-	public synthetic fun <init> (Lcom/ks/utility/playbackui/PlayerFormFactor;ZZZZZZZZZZZFLcom/ks/utility/playbackui/BrightnessControl;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lcom/ks/utility/playbackui/PlayerFormFactor;ZZZZZZZZZZZFLcom/ks/utility/playbackui/BrightnessControl;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackui/PlayerFormFactor;ZZZZZZZZZZZZFLcom/ks/utility/playbackui/BrightnessControl;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackui/PlayerFormFactor;ZZZZZZZZZZZZFLcom/ks/utility/playbackui/BrightnessControl;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAddSubtitle ()Z
 	public final fun getBrightness ()Lcom/ks/utility/playbackui/BrightnessControl;
 	public final fun getClock ()Z
@@ -169,6 +169,7 @@ public final class com/ks/utility/playbackui/PlayerConfig {
 	public final fun getGestures ()Z
 	public final fun getInPictureInPicture ()Z
 	public final fun getReduceMotion ()Z
+	public final fun getSoundMenu ()Z
 	public final fun getSpeedMenu ()Z
 	public final fun getTitleBarInset-D9Ej5fM ()F
 	public final fun getTrackMenus ()Z
@@ -208,6 +209,18 @@ public final class com/ks/utility/playbackui/PlayerEvent$Close : com/ks/utility/
 	public static final field $stable I
 	public static final field INSTANCE Lcom/ks/utility/playbackui/PlayerEvent$Close;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/playbackui/PlayerEvent$CompareSound : com/ks/utility/playbackui/PlayerEvent {
+	public static final field $stable I
+	public fun <init> (Z)V
+	public final fun component1 ()Z
+	public final fun copy (Z)Lcom/ks/utility/playbackui/PlayerEvent$CompareSound;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/PlayerEvent$CompareSound;ZILjava/lang/Object;)Lcom/ks/utility/playbackui/PlayerEvent$CompareSound;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHeld ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -332,6 +345,18 @@ public final class com/ks/utility/playbackui/PlayerEvent$SelectOutsideSubtitle :
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ks/utility/playbackui/PlayerEvent$SelectSound : com/ks/utility/playbackui/PlayerEvent {
+	public static final field $stable I
+	public fun <init> (Lcom/ks/utility/playbackui/SoundMode;)V
+	public final fun component1 ()Lcom/ks/utility/playbackui/SoundMode;
+	public final fun copy (Lcom/ks/utility/playbackui/SoundMode;)Lcom/ks/utility/playbackui/PlayerEvent$SelectSound;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/PlayerEvent$SelectSound;Lcom/ks/utility/playbackui/SoundMode;ILjava/lang/Object;)Lcom/ks/utility/playbackui/PlayerEvent$SelectSound;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMode ()Lcom/ks/utility/playbackui/SoundMode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ks/utility/playbackui/PlayerEvent$SelectSubtitleTrack : com/ks/utility/playbackui/PlayerEvent {
 	public static final field $stable I
 	public fun <init> (Ljava/lang/Integer;)V
@@ -340,6 +365,30 @@ public final class com/ks/utility/playbackui/PlayerEvent$SelectSubtitleTrack : c
 	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/PlayerEvent$SelectSubtitleTrack;Ljava/lang/Integer;ILjava/lang/Object;)Lcom/ks/utility/playbackui/PlayerEvent$SelectSubtitleTrack;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getId ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/playbackui/PlayerEvent$SetBass : com/ks/utility/playbackui/PlayerEvent {
+	public static final field $stable I
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lcom/ks/utility/playbackui/PlayerEvent$SetBass;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/PlayerEvent$SetBass;IILjava/lang/Object;)Lcom/ks/utility/playbackui/PlayerEvent$SetBass;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLevel ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/playbackui/PlayerEvent$SetDialogue : com/ks/utility/playbackui/PlayerEvent {
+	public static final field $stable I
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lcom/ks/utility/playbackui/PlayerEvent$SetDialogue;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/PlayerEvent$SetDialogue;IILjava/lang/Object;)Lcom/ks/utility/playbackui/PlayerEvent$SetDialogue;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLevel ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -453,8 +502,8 @@ public final class com/ks/utility/playbackui/PlayerSlots {
 public final class com/ks/utility/playbackui/PlayerStateHolder {
 	public static final field $stable I
 	public static final field TICK_MS J
-	public fun <init> (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lkotlinx/coroutines/CoroutineScope;Lcom/ks/utility/playbackui/EpisodeNavigator;Lcom/ks/utility/playbackui/PlaybackMarks;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/PlayerDebugLog;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/ProgressListener;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lkotlinx/coroutines/CoroutineScope;Lcom/ks/utility/playbackui/EpisodeNavigator;Lcom/ks/utility/playbackui/PlaybackMarks;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/PlayerDebugLog;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/ProgressListener;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lkotlinx/coroutines/CoroutineScope;Lcom/ks/utility/playbackui/EpisodeNavigator;Lcom/ks/utility/playbackui/PlaybackMarks;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/PlayerDebugLog;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/ProgressListener;Lkotlin/jvm/functions/Function1;Lcom/ks/utility/playbackui/SoundStore;)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lkotlinx/coroutines/CoroutineScope;Lcom/ks/utility/playbackui/EpisodeNavigator;Lcom/ks/utility/playbackui/PlaybackMarks;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/PlayerDebugLog;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/ProgressListener;Lkotlin/jvm/functions/Function1;Lcom/ks/utility/playbackui/SoundStore;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun onEvent (Lcom/ks/utility/playbackui/PlayerEvent;)V
 	public final fun open (Lcom/ks/utility/playbackengine/player/MediaRef;JJLcom/ks/utility/playbackui/ResumeChoice;)V
@@ -474,19 +523,20 @@ public final class com/ks/utility/playbackui/PlayerTheme {
 public final class com/ks/utility/playbackui/PlayerUiState {
 	public static final field $stable I
 	public fun <init> ()V
-	public fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackui/EpisodeList;Lcom/ks/utility/playbackui/PlaybackMark;Lcom/ks/utility/playbackui/NextEpisodeCard;ZLcom/ks/utility/playbackui/ResumePrompt;Ljava/util/List;Ljava/util/List;Ljava/util/Map;)V
-	public synthetic fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackui/EpisodeList;Lcom/ks/utility/playbackui/PlaybackMark;Lcom/ks/utility/playbackui/NextEpisodeCard;ZLcom/ks/utility/playbackui/ResumePrompt;Ljava/util/List;Ljava/util/List;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackui/EpisodeList;Lcom/ks/utility/playbackui/PlaybackMark;Lcom/ks/utility/playbackui/NextEpisodeCard;ZLcom/ks/utility/playbackui/ResumePrompt;Ljava/util/List;Lcom/ks/utility/playbackui/SoundState;Ljava/util/List;Ljava/util/Map;)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackui/EpisodeList;Lcom/ks/utility/playbackui/PlaybackMark;Lcom/ks/utility/playbackui/NextEpisodeCard;ZLcom/ks/utility/playbackui/ResumePrompt;Ljava/util/List;Lcom/ks/utility/playbackui/SoundState;Ljava/util/List;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lcom/ks/utility/playbackengine/player/PlaybackState;
+	public final fun component10 ()Ljava/util/Map;
 	public final fun component2 ()Lcom/ks/utility/playbackui/EpisodeList;
 	public final fun component3 ()Lcom/ks/utility/playbackui/PlaybackMark;
 	public final fun component4 ()Lcom/ks/utility/playbackui/NextEpisodeCard;
 	public final fun component5 ()Z
 	public final fun component6 ()Lcom/ks/utility/playbackui/ResumePrompt;
 	public final fun component7 ()Ljava/util/List;
-	public final fun component8 ()Ljava/util/List;
-	public final fun component9 ()Ljava/util/Map;
-	public final fun copy (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackui/EpisodeList;Lcom/ks/utility/playbackui/PlaybackMark;Lcom/ks/utility/playbackui/NextEpisodeCard;ZLcom/ks/utility/playbackui/ResumePrompt;Ljava/util/List;Ljava/util/List;Ljava/util/Map;)Lcom/ks/utility/playbackui/PlayerUiState;
-	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/PlayerUiState;Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackui/EpisodeList;Lcom/ks/utility/playbackui/PlaybackMark;Lcom/ks/utility/playbackui/NextEpisodeCard;ZLcom/ks/utility/playbackui/ResumePrompt;Ljava/util/List;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Lcom/ks/utility/playbackui/PlayerUiState;
+	public final fun component8 ()Lcom/ks/utility/playbackui/SoundState;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackui/EpisodeList;Lcom/ks/utility/playbackui/PlaybackMark;Lcom/ks/utility/playbackui/NextEpisodeCard;ZLcom/ks/utility/playbackui/ResumePrompt;Ljava/util/List;Lcom/ks/utility/playbackui/SoundState;Ljava/util/List;Ljava/util/Map;)Lcom/ks/utility/playbackui/PlayerUiState;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/PlayerUiState;Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackui/EpisodeList;Lcom/ks/utility/playbackui/PlaybackMark;Lcom/ks/utility/playbackui/NextEpisodeCard;ZLcom/ks/utility/playbackui/ResumePrompt;Ljava/util/List;Lcom/ks/utility/playbackui/SoundState;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Lcom/ks/utility/playbackui/PlayerUiState;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAskStillWatching ()Z
 	public final fun getEpisodes ()Lcom/ks/utility/playbackui/EpisodeList;
@@ -497,6 +547,7 @@ public final class com/ks/utility/playbackui/PlayerUiState {
 	public final fun getPlayback ()Lcom/ks/utility/playbackengine/player/PlaybackState;
 	public final fun getResume ()Lcom/ks/utility/playbackui/ResumePrompt;
 	public final fun getSkippable ()Lcom/ks/utility/playbackui/PlaybackMark;
+	public final fun getSound ()Lcom/ks/utility/playbackui/SoundState;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -534,6 +585,75 @@ public final class com/ks/utility/playbackui/ResumePrompt {
 	public final fun getPositionMs ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/playbackui/SoundMode : java/lang/Enum {
+	public static final field Auto Lcom/ks/utility/playbackui/SoundMode;
+	public static final field BassBoost Lcom/ks/utility/playbackui/SoundMode;
+	public static final field Cinema Lcom/ks/utility/playbackui/SoundMode;
+	public static final field ClearDialogue Lcom/ks/utility/playbackui/SoundMode;
+	public static final field LoudClear Lcom/ks/utility/playbackui/SoundMode;
+	public static final field Music Lcom/ks/utility/playbackui/SoundMode;
+	public static final field Night Lcom/ks/utility/playbackui/SoundMode;
+	public static final field Original Lcom/ks/utility/playbackui/SoundMode;
+	public static final field Vocals Lcom/ks/utility/playbackui/SoundMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/playbackui/SoundMode;
+	public static fun values ()[Lcom/ks/utility/playbackui/SoundMode;
+}
+
+public final class com/ks/utility/playbackui/SoundSettings {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (Lcom/ks/utility/playbackui/SoundMode;Lcom/ks/utility/playbackui/SoundMode;II)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackui/SoundMode;Lcom/ks/utility/playbackui/SoundMode;IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/playbackui/SoundMode;
+	public final fun component2 ()Lcom/ks/utility/playbackui/SoundMode;
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun copy (Lcom/ks/utility/playbackui/SoundMode;Lcom/ks/utility/playbackui/SoundMode;II)Lcom/ks/utility/playbackui/SoundSettings;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/SoundSettings;Lcom/ks/utility/playbackui/SoundMode;Lcom/ks/utility/playbackui/SoundMode;IIILjava/lang/Object;)Lcom/ks/utility/playbackui/SoundSettings;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBass ()I
+	public final fun getDialogue ()I
+	public final fun getMusic ()Lcom/ks/utility/playbackui/SoundMode;
+	public final fun getVideo ()Lcom/ks/utility/playbackui/SoundMode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/playbackui/SoundState {
+	public static final field $stable I
+	public fun <init> (Lcom/ks/utility/playbackui/SoundMode;Lcom/ks/utility/playbackui/SoundMode;ZIILcom/ks/utility/playbackengine/audio/AudioOutput;ZZZ)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackui/SoundMode;Lcom/ks/utility/playbackui/SoundMode;ZIILcom/ks/utility/playbackengine/audio/AudioOutput;ZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/playbackui/SoundMode;
+	public final fun component2 ()Lcom/ks/utility/playbackui/SoundMode;
+	public final fun component3 ()Z
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()Lcom/ks/utility/playbackengine/audio/AudioOutput;
+	public final fun component7 ()Z
+	public final fun component8 ()Z
+	public final fun component9 ()Z
+	public final fun copy (Lcom/ks/utility/playbackui/SoundMode;Lcom/ks/utility/playbackui/SoundMode;ZIILcom/ks/utility/playbackengine/audio/AudioOutput;ZZZ)Lcom/ks/utility/playbackui/SoundState;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/SoundState;Lcom/ks/utility/playbackui/SoundMode;Lcom/ks/utility/playbackui/SoundMode;ZIILcom/ks/utility/playbackengine/audio/AudioOutput;ZZZILjava/lang/Object;)Lcom/ks/utility/playbackui/SoundState;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBass ()I
+	public final fun getComparing ()Z
+	public final fun getDialogue ()I
+	public final fun getMode ()Lcom/ks/utility/playbackui/SoundMode;
+	public final fun getMusic ()Z
+	public final fun getOutput ()Lcom/ks/utility/playbackengine/audio/AudioOutput;
+	public final fun getPassthrough ()Z
+	public final fun getPlaying ()Lcom/ks/utility/playbackui/SoundMode;
+	public final fun getToneOnly ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/playbackui/SoundStore {
+	public abstract fun load ()Lcom/ks/utility/playbackui/SoundSettings;
+	public abstract fun save (Lcom/ks/utility/playbackui/SoundSettings;)V
 }
 
 public final class com/ks/utility/playbackui/ui/ComponentsKt {

@@ -46,7 +46,7 @@ import com.ks.utility.playbackui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
 /** The screen's own lists: one at a time, over the picture; Back closes it. */
-internal enum class Menu { Speed, Audio, Subtitles, Episodes }
+internal enum class Menu { Speed, Audio, Subtitles, Episodes, Sound }
 
 /** One line of a list: what it says, a quieter note after it, whether it is the one in use. */
 internal data class Choice(val name: String, val note: String? = null, val selected: Boolean, val event: PlayerEvent)
@@ -95,6 +95,10 @@ internal fun subtitleChoices(state: PlayerUiState): List<Choice> {
 internal fun BoxScope.MenuPanel(menu: Menu, state: PlayerUiState, config: PlayerConfig, send: (PlayerEvent) -> Unit, close: () -> Unit) {
     // A touch or a click beside the list closes it.
     Box(Modifier.fillMaxSize().background(Overlay.dim.copy(alpha = 0.45f)).pointerInput(Unit) { detectTapGestures { close() } })
+    if (menu == Menu.Sound) {
+        state.sound?.let { SoundPanel(it, send) }
+        return
+    }
     val speed = state.playback.speed
     val choices = when (menu) {
         Menu.Speed -> playbackSpeeds.map {
@@ -103,6 +107,7 @@ internal fun BoxScope.MenuPanel(menu: Menu, state: PlayerUiState, config: Player
         }
         Menu.Audio -> audioChoices(state)
         Menu.Subtitles -> subtitleChoices(state)
+        Menu.Sound -> emptyList()
         Menu.Episodes -> state.episodes?.let { list ->
             list.items.mapIndexed { i, item -> Choice("${i + 1}.  ${item.title}", selected = i == list.index, event = PlayerEvent.PlayEpisode(item.id)) }
         }.orEmpty()
@@ -113,6 +118,7 @@ internal fun BoxScope.MenuPanel(menu: Menu, state: PlayerUiState, config: Player
             Menu.Audio -> Res.string.player_audio
             Menu.Subtitles -> Res.string.player_subtitles
             Menu.Episodes -> Res.string.player_episodes
+            Menu.Sound -> Res.string.player_sound
         },
     )
     val start = choices.indexOfFirst { it.selected }.coerceAtLeast(0)

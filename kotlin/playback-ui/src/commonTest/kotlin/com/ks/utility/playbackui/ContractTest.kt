@@ -1,5 +1,7 @@
 package com.ks.utility.playbackui
 
+import com.ks.utility.playbackengine.audio.AudioChain
+import com.ks.utility.playbackengine.audio.AudioSupport
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.PlaybackStatus
@@ -36,6 +38,15 @@ private class SlowEngine : com.ks.utility.playbackengine.player.PlayerEngine by 
     override fun pause() = fake.pause()
     override fun seekTo(positionMs: Long) = fake.seekTo(positionMs)
     override fun setMuted(muted: Boolean) = fake.setMuted(muted)
+    override val audioSupport = AudioSupport.Full
+    override fun setAudioEffects(video: AudioChain?, music: AudioChain?) {
+        fake.calls += "effects ${video != null} ${music != null}"
+        videoChain = video
+        musicChain = music
+    }
+    var videoChain: AudioChain? = null
+    var musicChain: AudioChain? = null
+    override fun compareOriginal(held: Boolean) { fake.calls += "compare $held" }
     override fun addSubtitle(uri: String) {
         fake.calls += "addSubtitle $uri"
         val tracks = fake.state.value.subtitleTracks
@@ -51,10 +62,15 @@ private class SlowEngine : com.ks.utility.playbackengine.player.PlayerEngine by 
 class ContractTest {
     private class Setup(val scope: TestScope, policy: ResumePolicy, outside: List<ExternalSubtitle>) {
         val engine = SlowEngine()
+        var kept = SoundSettings()
+        private val store = object : SoundStore {
+            override fun load() = kept
+            override fun save(settings: SoundSettings) { kept = settings }
+        }
         val reports = mutableListOf<Triple<String, Long, Long>>()
         val holder = PlayerStateHolder(
             engine, scope.backgroundScope, null, null, { EpisodeSettings() }, null, { policy },
-            { item, at, length -> reports += Triple(item, at, length) }, { flowOf(outside) }, { scope.testScheduler.currentTime },
+            { item, at, length -> reports += Triple(item, at, length) }, { flowOf(outside) }, store, { scope.testScheduler.currentTime },
         )
         val ui get() = holder.state.value
         val calls get() = engine.fake.calls
@@ -160,6 +176,34 @@ class ContractTest {
         pass(60_000); assertEquals(2, reports.size, "nothing more while paused")
         send(PlayerEvent.Background); assertEquals(3, reports.size)
         at(14_000); send(PlayerEvent.Close); assertEquals(14_000, reports.last().second)
+    }
+
+    @Test fun autoIsCinemaForVideosAndMusicForSongsAndEachKindKeepsItsChoice() = player {
+        open(0); arrive()
+        assertEquals(SoundMode.Auto, ui.sound!!.mode)
+        assertEquals(SoundMode.Cinema, ui.sound!!.playing)
+        assertNotNull(engine.videoChain); assertNotNull(engine.musicChain)
+        assertTrue(engine.videoChain != engine.musicChain)
+        engine.fake.state.value = engine.fake.state.value.copy(hasVideo = true)
+        send(PlayerEvent.SelectSound(SoundMode.Night))
+        assertEquals(SoundSettings(video = SoundMode.Night), kept)
+        send(PlayerEvent.SelectSound(SoundMode.Original))
+        assertNull(engine.videoChain, "Original leaves the sound alone")
+        engine.fake.state.value = engine.fake.state.value.copy(hasVideo = false, positionMs = 2_000)
+        scope.runCurrent()
+        assertTrue(ui.sound!!.music)
+        send(PlayerEvent.SelectSound(SoundMode.Vocals))
+        assertEquals(SoundSettings(video = SoundMode.Original, music = SoundMode.Vocals), kept)
+    }
+
+    @Test fun theLevelsAreKeptAndComparingEndsOnLeaving() = player {
+        open(0); arrive()
+        send(PlayerEvent.SetBass(14))
+        assertEquals(10, kept.bass)
+        send(PlayerEvent.CompareSound(true))
+        assertTrue(ui.sound!!.comparing)
+        send(PlayerEvent.Close)
+        assertEquals("compare false", calls.last { it.startsWith("compare") })
     }
 
     @Test fun anOutsideSubtitleBecomesATrackWhenChosen() = player(outside = listOf(ExternalSubtitle("file:///film.hi.srt", "hi"))) {

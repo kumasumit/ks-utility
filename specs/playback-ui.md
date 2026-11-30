@@ -53,6 +53,7 @@ The checked file is `kotlin/playback-ui/api/desktop/playback-ui.api`; `apiCheck`
 | `PlaybackMarks`, `PlaybackMark`, `MarkKind`, `MarkSource` | The app's intro, recap and credits marks |
 | `ResumePolicy`, `ResumeChoice`, `ProgressListener` | Resume or start over, and where positions are kept |
 | `ExternalSubtitle` | A subtitle file from outside the video |
+| `SoundStore`, `SoundSettings`, `SoundState`, `SoundMode` | The Sound panel; the app keeps the choices (the holder's `sound` parameter) |
 | `markKindOfChapter`, `marksFromChapters` | Marks from chapter names, English and Hindi |
 | `PlayerDebugLog`, `redactForLog` | An opt-in log without addresses or keys |
 | Test kit: `navigatorProblems`, `marksProblems`, `markProblems`, `FakeEngine` | Contract tests an app runs on its own data |
@@ -65,6 +66,7 @@ A replaced function stays at least one MINOR release, `@Deprecated` with its rep
 - **Speeds:** 0.25×, 0.5×, then 1× to 4× in steps of 0.25 (the engine's `playbackSpeeds`); both engines keep the pitch. The speed list also steps by 0.05.
 - **Track lists:** Off (subtitles) and every track, language first; equal names are numbered. Outside files are listed as "from file (.srt)" and loaded when chosen. The app remembers choices, from the state.
 - **Back** closes an open list or the keyboard help before anything else.
+- **Sound** ([audio effects](playback-audio-effects.md)): shown when the app gives a `SoundStore` and the engine has effects. Auto, then the two groups, bass and dialogue, and the output's name where the engine knows it. Holding OK (TV), a mode (phone or mouse) or Option (computer) plays Original while held; a held press chooses nothing. The panel says when passthrough or the desktop limits the modes. The custom equalizer has no screen here.
 - **Resume or start over:** asked only from 30 s in, unless both less than 2 minutes and less than 5% are left (then it starts from the beginning). Resume has the focus. The sound is muted and playback paused until answered. A choice already made (`ResumeChoice`) or the policy asks nothing. Without a known length the question appears once the engine has it.
 - **Position:** reported every 10 s of playing, on pause, when the item changes, on `Close` and on `Background`; not while the question is up. The app sends `Background`: the screen cannot see the app's lifecycle without another library.
 - **Skip intro, Skip recap:** while inside the mark; fades after 8 s unused and returns with the controls; Back hides it. "Skip automatically" skips once.
@@ -88,4 +90,4 @@ Desktop tests on the Mac: the episode rules, the state holder with a stand-in en
 
 Where it differs from the mockups: the computer's bar has a back arrow in the title strip (the drawing has none), and shows its keyboard help only when asked.
 
-Not done or not checked: no app uses it; no DEV build screenshots on a TV, phone or Mac yet (the pictures are drawn by the tests, with a plain colour for the video); the Sound button and panel; nothing was run on a phone or TV (focus, gestures, touch); the pictures are not compared with approved ones; menus are not driven by tests; the engine writes nothing to the debug log itself (U19); first frame, seek, memory and idle CPU are not measured (U20); Picture-in-Picture and background play stay in the apps.
+Not done or not checked: no app uses it; no DEV build screenshots on a TV, phone or Mac yet (the pictures are drawn by the tests, with a plain colour for the video); a held touch on a mode (phone) is not tested; whether the modes sound better (the owner's by-ear test); nothing was run on a phone or TV (focus, gestures, touch); the pictures are not compared with approved ones; menus are not driven by tests; the engine writes nothing to the debug log itself (U19); first frame, seek, memory and idle CPU are not measured (U20); Picture-in-Picture and background play stay in the apps.

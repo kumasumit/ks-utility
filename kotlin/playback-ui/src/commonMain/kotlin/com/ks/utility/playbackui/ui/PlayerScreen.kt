@@ -250,7 +250,10 @@ private fun Player(
     /** Back: what is on top goes first; a list closes before the player is left. */
     fun back() {
         when {
-            menu != null -> menu = null
+            menu != null -> {
+                if (menu == Menu.Sound) send(PlayerEvent.CompareSound(false))
+                menu = null
+            }
             help -> help = false
             question -> send(PlayerEvent.Close)
             card != null -> send(PlayerEvent.WatchCredits)
@@ -287,6 +290,11 @@ private fun Player(
 
     /** Keys while a list or a question is up: only Back, and on a computer Space, are the player's. */
     fun handleModal(event: KeyEvent): Boolean {
+        // A computer: Option held in the Sound panel compares with the original.
+        if (menu == Menu.Sound && form == PlayerFormFactor.Desktop && event.key in setOf(Key.AltLeft, Key.AltRight)) {
+            send(PlayerEvent.CompareSound(event.type == KeyEventType.KeyDown))
+            return true
+        }
         if (event.type != KeyEventType.KeyDown) return false
         val action = actionForKey(event.key, event.isShiftPressed, tvControlsShown = true)
         if (action == PlayerAction.Back) { back(); return true }
@@ -406,7 +414,12 @@ private fun Player(
                 resume != null -> ResumeQuestion(resume, current?.title ?: playback.media?.title.orEmpty(), current?.detail, send, offerFocus)
                 state.askStillWatching -> StillWatching(current, send, offerFocus)
             }
-            menu?.let { MenuPanel(it, state, config, send) { menu = null } }
+            menu?.let {
+                MenuPanel(it, state, config, send) {
+                    if (menu == Menu.Sound) send(PlayerEvent.CompareSound(false))
+                    menu = null
+                }
+            }
         }
     }
 }

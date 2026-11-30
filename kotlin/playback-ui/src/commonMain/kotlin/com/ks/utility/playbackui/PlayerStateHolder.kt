@@ -1,5 +1,8 @@
 package com.ks.utility.playbackui
 
+import com.ks.utility.playbackengine.audio.AudioSupport
+import com.ks.utility.playbackengine.audio.CONTROL_MAX
+import com.ks.utility.playbackengine.audio.MediaKind
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.PlayerEngine
@@ -30,6 +33,7 @@ public class PlayerStateHolder internal constructor(
     private val resumePolicy: () -> ResumePolicy,
     progress: ProgressListener?,
     private val subtitles: ((itemId: String) -> Flow<List<ExternalSubtitle>>)?,
+    sound: SoundStore?,
     private val now: () -> Long,
 ) {
     public constructor(
@@ -45,13 +49,18 @@ public class PlayerStateHolder internal constructor(
         progress: ProgressListener? = null,
         /** Subtitle files from outside the video, for one item (the id [marks] gets). */
         subtitles: ((itemId: String) -> Flow<List<ExternalSubtitle>>)? = null,
-    ) : this(engine, scope, navigator, marks, settings, debugLog, resumePolicy, progress, subtitles, monotonic())
+        /** Where the app keeps the sound choices; without it there is no Sound button. */
+        sound: SoundStore? = null,
+    ) : this(engine, scope, navigator, marks, settings, debugLog, resumePolicy, progress, subtitles, sound, monotonic())
 
     private val controller = PlayerController(engine, now)
     private val logic = EpisodeLogic(settings)
     private val uiState = MutableStateFlow(PlayerUiState(engine.state.value, navigator?.episodes?.value))
     public val state: StateFlow<PlayerUiState> = uiState
 
+    private val soundStore = sound?.takeIf { engine.audioSupport != AudioSupport.None }
+    private var soundSettings = soundStore?.load()
+    private var comparing = false
     private val reporter = ProgressReporter(progress)
     private var outside: List<ExternalSubtitle> = emptyList()
     private var subtitlesJob: Job? = null
@@ -72,6 +81,7 @@ public class PlayerStateHolder internal constructor(
     private val owner = scope
 
     init {
+        applySound()
         scope.launch { engine.state.collect { refresh() } }
         navigator?.let { n -> scope.launch { n.episodes.collect { refresh() } } }
         // The countdown moves while nothing else does.
@@ -132,6 +142,41 @@ public class PlayerStateHolder internal constructor(
         }
     }
 
+    private fun applySound() {
+        val s = soundSettings ?: return
+        engine.setAudioEffects(s.chain(MediaKind.Video), s.chain(MediaKind.Music))
+    }
+
+    private fun changeSound(change: (SoundSettings) -> SoundSettings) {
+        val s = soundSettings ?: return
+        val next = change(s)
+        if (next == s) return
+        soundSettings = next
+        soundStore?.save(next)
+        applySound()
+    }
+
+    private fun compare(held: Boolean) {
+        if (soundSettings == null || held == comparing) return
+        comparing = held
+        engine.compareOriginal(held)
+    }
+
+    /** Known to be music: a second has played and there is no picture. */
+    private fun isMusic(): Boolean = engine.state.value.let { it.status == PlaybackStatus.Playing && !it.hasVideo && it.positionMs >= 1_000 }
+
+    private fun soundState(): SoundState? {
+        val s = soundSettings ?: return null
+        val playback = engine.state.value
+        val music = isMusic()
+        val kind = if (music) MediaKind.Music else MediaKind.Video
+        return SoundState(
+            mode = if (music) s.music else s.video, playing = s.playing(kind), music = music, bass = s.bass, dialogue = s.dialogue,
+            output = playback.audioOutput, toneOnly = engine.audioSupport == AudioSupport.Equalizer,
+            passthrough = playback.audioPassthrough, comparing = comparing,
+        )
+    }
+
     private fun dropSaved() {
         val s = saved ?: return
         saved = null
@@ -149,9 +194,15 @@ public class PlayerStateHolder internal constructor(
     public fun onEvent(event: PlayerEvent) {
         debugLog?.takeUnless { event is PlayerEvent.UserInput }?.add("event ${event::class.simpleName}")
         if (event == PlayerEvent.Background || event == PlayerEvent.Close) {
+            compare(false)
             reporter.report()
             // Leaving with the question up leaves the sound as it was.
             if (event == PlayerEvent.Close) dropSaved()
+            return
+        }
+        if (event is PlayerEvent.CompareSound) {
+            compare(event.held)
+            refresh()
             return
         }
         if (saved?.prompt != null) {
@@ -189,6 +240,9 @@ public class PlayerStateHolder internal constructor(
             is PlayerEvent.SelectSubtitleTrack -> engine.selectSubtitleTrack(event.id)
             is PlayerEvent.PlayEpisode -> navigator?.play(event.id)
             PlayerEvent.Retry -> engine.state.value.media?.let { engine.open(it, lastPosition) }
+            is PlayerEvent.SelectSound -> changeSound { if (isMusic()) it.copy(music = event.mode) else it.copy(video = event.mode) }
+            is PlayerEvent.SetBass -> changeSound { it.copy(bass = event.level.coerceIn(0, CONTROL_MAX)) }
+            is PlayerEvent.SetDialogue -> changeSound { it.copy(dialogue = event.level.coerceIn(0, CONTROL_MAX)) }
             is PlayerEvent.SelectOutsideSubtitle -> outside.firstOrNull { it.uri == event.uri }?.let { file ->
                 loading = file to engine.state.value.subtitleTracks.map { it.id }.toSet()
                 engine.addSubtitle(file.uri)
@@ -253,6 +307,7 @@ public class PlayerStateHolder internal constructor(
         uiState.value = PlayerUiState(
             engine.state.value, episodes, logic.skippable.takeUnless { waiting }, logic.card.takeUnless { waiting }, logic.asking,
             resume = saved?.prompt, marks = itemMarks,
+            sound = soundState(),
             outsideSubtitles = outside.filter { file -> file !in loaded.values }, loadedSubtitles = loaded.toMap(),
         )
         if (actions.isNotEmpty()) perform(actions)

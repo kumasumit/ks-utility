@@ -146,6 +146,9 @@ private fun ControlsScope.TvControls() {
 /** The TV's buttons name what is chosen: the audio, the subtitles, the speed. */
 @Composable
 private fun ControlsScope.Chips() {
+    state.sound?.takeIf { config.soundMenu }?.let {
+        Chip(stringResource(it.playing.title), PlayerIcons.Effects, stringResource(Res.string.player_sound)) { open(Menu.Sound) }
+    }
     if (config.trackMenus && playback.audioTracks.size > 1) {
         val name = audioChoices(state).firstOrNull { it.selected }?.name ?: stringResource(Res.string.player_audio)
         Chip(name.substringBefore(" · "), PlayerIcons.Volume, stringResource(Res.string.player_audio)) { open(Menu.Audio) }
@@ -209,6 +212,7 @@ private fun ControlsScope.PhoneControls() {
             }
             slots.top(this, state)
             slots.extras(this, state)
+            if (config.soundMenu && state.sound != null) PlayerControlButton(PlayerIcons.Effects, stringResource(Res.string.player_sound), { open(Menu.Sound) })
             if (config.trackMenus && playback.audioTracks.size > 1) PlayerControlButton(PlayerIcons.Volume, stringResource(Res.string.player_audio), { open(Menu.Audio) })
             if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })
             if (config.speedMenu) {
@@ -270,6 +274,7 @@ private fun ControlsScope.DesktopControls() {
                 }
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
                 Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (config.soundMenu && state.sound != null) PlayerControlButton(PlayerIcons.Effects, stringResource(Res.string.player_sound), { open(Menu.Sound) })
                     if (config.trackMenus && playback.audioTracks.size > 1) {
                         val name = audioChoices(state).firstOrNull { it.selected }?.name?.substringBefore(" · ") ?: stringResource(Res.string.player_audio)
                         Pill(name, { open(Menu.Audio) }, label = stringResource(Res.string.player_audio), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 10.dp)
