@@ -59,6 +59,8 @@ class VlcEngineIntegrationTest {
             engine.open(mediaRefOf(media!!))
             engine.await("playing") { it.status == PlaybackStatus.Playing && it.durationMs > 0 && it.hasVideo }
             val s = engine.await("two audio tracks") { it.audioTracks.size == 2 }
+            // The languages the file states (the test media tags them English and Hindi).
+            engine.await("the tracks' languages") { state -> state.audioTracks.map { it.language } == listOf("eng", "hin") }
             assertTrue(s.durationMs >= 20_000, "duration ${s.durationMs}")
             assertTrue(engine.frames.width > 0 && engine.frames.height > 0)
 

@@ -497,8 +497,9 @@ class VlcPlayerEngine private constructor(
                         },
                     )
                     if (refreshTracks && vlcState in PLAYING_STATES) {
-                        val audio = tracks(l, l.libvlc_audio_get_track_description(mp))
-                        val subs = tracks(l, l.libvlc_video_get_spu_description(mp))
+                        val languages = trackLanguages(l, mp)
+                        val audio = tracks(l, l.libvlc_audio_get_track_description(mp), languages)
+                        val subs = tracks(l, l.libvlc_video_get_spu_description(mp), languages)
                         next = next.copy(
                             audioTracks = audio,
                             subtitleTracks = subs,
@@ -534,8 +535,28 @@ class VlcPlayerEngine private constructor(
         return out
     }
 
+    /** The language the file states for each track, by track id; a track description has none. */
+    private fun trackLanguages(l: LibVlc, mp: Pointer): Map<Int, String> {
+        val media = l.libvlc_media_player_get_media(mp) ?: return emptyMap()
+        try {
+            val ref = com.sun.jna.ptr.PointerByReference()
+            val count = l.libvlc_media_tracks_get(media, ref)
+            val tracks = ref.value ?: return emptyMap()
+            val out = (0 until count).mapNotNull { i ->
+                val track = tracks.getPointer(i.toLong() * Native.POINTER_SIZE)
+                val language = track.getPointer(TRACK_LANGUAGE_OFFSET)?.getString(0, "UTF-8")?.trim()
+                language?.takeIf { it.isNotEmpty() && it != "und" }?.let { track.getInt(TRACK_ID_OFFSET) to it }
+            }.toMap()
+            l.libvlc_media_tracks_release(tracks, count)
+            return out
+        } finally {
+            // get_media hands over a reference of its own.
+            l.libvlc_media_release(media)
+        }
+    }
+
     /** Reads a `libvlc_track_description_t` list (id, name, next) and frees it; skips "Disable" (-1). */
-    private fun tracks(l: LibVlc, list: Pointer?): List<Track> {
+    private fun tracks(l: LibVlc, list: Pointer?, languages: Map<Int, String>): List<Track> {
         list ?: return emptyList()
         val out = mutableListOf<Track>()
         var p: Pointer? = list
@@ -543,7 +564,7 @@ class VlcPlayerEngine private constructor(
         while (p != null) {
             val id = p.getInt(0)
             val name = p.getPointer(ptr)?.getString(0, "UTF-8")
-            if (id >= 0) out += Track(id, name)
+            if (id >= 0) out += Track(id, name, languages[id])
             p = p.getPointer(ptr * 2)
         }
         l.libvlc_track_description_list_release(list)
@@ -590,8 +611,13 @@ class VlcPlayerEngine private constructor(
         internal fun of(vlc: LoadedVlc, openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS) = VlcPlayerEngine(vlc, emptyList(), null, null, openTimeoutMs)
 
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx", "smi", "txt")
-        /** libvlc_media_track_t: i_codec, i_original_fourcc, i_id, then i_type (4 bytes each). */
+        /**
+         * libvlc_media_track_t: i_codec, i_original_fourcc, i_id, i_type, i_profile, i_level (4
+         * bytes each), a pointer, i_bitrate (4 bytes, padded to 8), then psz_language.
+         */
+        private const val TRACK_ID_OFFSET = 8L
         private const val TRACK_TYPE_OFFSET = 12L
+        private const val TRACK_LANGUAGE_OFFSET = 40L
         private const val TRACK_TEXT = 2
     }
 }

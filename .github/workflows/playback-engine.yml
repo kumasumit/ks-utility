@@ -67,7 +67,8 @@ jobs:
         run: |
           which ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
           ffmpeg -v error -y -f lavfi -i testsrc2=s=1280x720:r=30:d=70 -f lavfi -i sine=f=440:d=70 -f lavfi -i sine=f=880:d=70 \
-            -map 0 -map 1 -map 2 -c:v libx264 -pix_fmt yuv420p -g 30 -c:a aac "$RUNNER_TEMP/two-audio.mp4"
+            -map 0 -map 1 -map 2 -c:v libx264 -pix_fmt yuv420p -g 30 -c:a aac \
+            -metadata:s:a:0 language=eng -metadata:s:a:1 language=hin "$RUNNER_TEMP/two-audio.mp4"
           mkdir -p "$RUNNER_TEMP/hls"
           ffmpeg -v error -y -i "$RUNNER_TEMP/two-audio.mp4" -map 0:v -map 0:a:0 -c copy -f hls -hls_time 4 -hls_playlist_type vod "$RUNNER_TEMP/hls/index.m3u8"
           printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=10000\ntitle=Intro\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=10000\nEND=70000\ntitle=Story\n' > "$RUNNER_TEMP/chapters.txt"
