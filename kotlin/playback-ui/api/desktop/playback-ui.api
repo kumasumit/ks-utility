@@ -269,6 +269,14 @@ public final class com/ks/utility/playbackui/PlayerEvent$Previous : com/ks/utili
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ks/utility/playbackui/PlayerEvent$ResetEqualizer : com/ks/utility/playbackui/PlayerEvent {
+	public static final field $stable I
+	public static final field INSTANCE Lcom/ks/utility/playbackui/PlayerEvent$ResetEqualizer;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ks/utility/playbackui/PlayerEvent$Resume : com/ks/utility/playbackui/PlayerEvent {
 	public static final field $stable I
 	public static final field INSTANCE Lcom/ks/utility/playbackui/PlayerEvent$Resume;

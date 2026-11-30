@@ -216,6 +216,9 @@ class ContractTest {
         assertEquals(kept.equalizer, ui.sound!!.equalizer)
         assertEquals(12f, engine.videoChain!!.bandsDb.first())
         assertEquals(-5f, engine.videoChain!!.bandsDb.last())
+        send(PlayerEvent.ResetEqualizer)
+        assertEquals(List(10) { 0 }, kept.equalizer)
+        assertEquals(0f, engine.videoChain!!.bandsDb.first())
     }
 
     @Test fun theLevelsAreKeptAndComparingEndsOnLeaving() = player {

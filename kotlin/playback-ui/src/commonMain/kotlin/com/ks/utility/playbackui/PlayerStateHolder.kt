@@ -246,6 +246,7 @@ public class PlayerStateHolder internal constructor(
             is PlayerEvent.SelectSound -> changeSound { if (isMusic()) it.copy(music = event.mode) else it.copy(video = event.mode) }
             is PlayerEvent.SetBass -> changeSound { it.copy(bass = event.level.coerceIn(0, CONTROL_MAX)) }
             is PlayerEvent.SetDialogue -> changeSound { it.copy(dialogue = event.level.coerceIn(0, CONTROL_MAX)) }
+            PlayerEvent.ResetEqualizer -> changeSound { it.copy(equalizer = List(it.bands().size) { 0 }) }
             is PlayerEvent.SetBand -> changeSound { s ->
                 val bands = s.bands().toMutableList()
                 if (event.band in bands.indices) bands[event.band] = event.db.coerceIn(-BAND_LIMIT, BAND_LIMIT)

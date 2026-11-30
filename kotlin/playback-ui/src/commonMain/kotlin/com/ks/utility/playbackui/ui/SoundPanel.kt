@@ -162,10 +162,10 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
         }
         if (equalizer) {
             Equalizer(sound, focus, send)
-            Pill(
-                stringResource(Res.string.player_back), { showEqualizer(false) }, Modifier.padding(start = 12.px, top = 8.px),
-                height = 48.px, fontSize = 17.text,
-            )
+            Row(Modifier.padding(start = 12.px, top = 8.px), horizontalArrangement = Arrangement.spacedBy(12.px)) {
+                Pill(stringResource(Res.string.player_back), { showEqualizer(false) }, height = 48.px, fontSize = 17.text)
+                Pill(stringResource(Res.string.sound_reset), { send(PlayerEvent.ResetEqualizer) }, height = 48.px, fontSize = 17.text)
+            }
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(16.px)) {
@@ -192,7 +192,7 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
             Level(stringResource(Res.string.sound_dialogue_level), sound.dialogue, levels, Modifier.weight(1f)) { send(PlayerEvent.SetDialogue(it)) }
         }
         Pill(
-            (if (sound.playing == SoundMode.Custom) "✓ " else "") + stringResource(Res.string.sound_custom),
+            (if (sound.playing == SoundMode.Custom) "✓ " else "") + stringResource(Res.string.sound_custom_row),
             { send(PlayerEvent.SelectSound(SoundMode.Custom)); showEqualizer(true) },
             // Where the shown mode has no line of its own, this one takes the focus.
             if (sound.playing == SoundMode.Custom) Modifier.focusRequester(focus) else Modifier,
