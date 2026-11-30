@@ -10,8 +10,8 @@ Common, generic utility functions for the KS-Suite apps. Part of KS-Suite; the s
 
 ## Layout
 - `kotlin/playback-engine/`: the playback engine (`com.ks:playback-engine`, packages `com.ks.utility.playbackengine`; `ffmpeg/` is an internal part), a Gradle build of its own with sample hosts and a public API check (`specs/playback-module.md`). Used by `ks-jaiplayer` and `ks-streamflix`; every engine fix is made here.
-- `kotlin/`: Gradle build of a plain Kotlin/JVM library (`com.ks:utility`, package `com.ks.utility`, no Android SDK). Kotlin version in `kotlin/gradle/libs.versions.toml`, kept in step with the apps.
-- `typescript/`: TypeScript source, exported from `typescript/src/index.ts` through the root `package.json`.
+- `kotlin/`: Gradle build of plain Kotlin/JVM libraries, one module per helper (`utility-app-update`, `utility-lang`, the internal `utility-json`) and the `com.ks:utility` wrapper over them (package `com.ks.utility`, no Android SDK; `specs/plan-modules.md`). Each module records its public API in `api/` (`updateKotlinAbi`). Kotlin version in `kotlin/gradle/libs.versions.toml`, kept in step with the apps.
+- `typescript/`: TypeScript source, exported through the root `package.json`: all of it from `typescript/src/index.ts`, and a subpath per helper.
 - `rust/`: crate `ks-utility`, no dependencies.
 - `lang/`: shared English and Hindi catalogue (`lang/common/`) and the Hindi term list (`lang/hindi-terms.json`, kept equal to the table in `specs/hindi-style.md`). `typescript/tools/lang.mjs` is the language-file check and Android converter every app runs (`specs/usage.md`).
 - Every KS-Suite app supports English and Hindi through this repository, and may ship more languages translated with its own tools, no outside service (`specs/languages.md`, `specs/translating.md`).

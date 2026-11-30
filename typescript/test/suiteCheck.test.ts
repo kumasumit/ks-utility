@@ -176,3 +176,16 @@ test("a Tauri app may pin a ks-utility dev commit in a DEV build only", () => {
   write(root, "shared/src-tauri/Cargo.toml", '[package]\nname = "a"\nversion = "0.0.0"\n[dependencies]\nks-utility = { git = "https://github.com/kumasumit/ks-utility", branch = "dev" }\n');
   assert.ok(suiteCheck(root, { newest, langTool, allowDev: true, devCommit: sha }).some((p: string) => /branch dev/.test(p)), "never a branch");
 });
+
+test("an app depends on ks-utility's published modules only, and on no other app", () => {
+  const root = goodApp();
+  write(root, "gradle/libs.versions.toml", '[libraries]\na = { module = "com.ks:utility" }\nb = { module = "com.ks:utility-app-update" }\nc = { module = "com.ks:utility-lang" }\nd = { module = "com.ks:playback-engine" }\n');
+  write(root, ".gitmodules", '[submodule "ks-utility"]\n\tpath = ks-utility\n\turl = https://github.com/kumasumit/ks-utility.git\n');
+  assert.deepEqual(check(root), []);
+  write(root, "shared/build.gradle.kts", 'dependencies { implementation("com.ks:utility-json") }\n');
+  write(root, ".gitmodules", '[submodule "p"]\n\tpath = p\n\turl = https://github.com/kumasumit/ks-jaiplayer.git\n');
+  const problems = check(root);
+  assert.equal(problems.length, 2, problems.join(" | "));
+  assert.match(problems.join(" | "), /com\.ks:utility-json is not a module apps use/);
+  assert.match(problems.join(" | "), /ks-jaiplayer is another app's repository/);
+});

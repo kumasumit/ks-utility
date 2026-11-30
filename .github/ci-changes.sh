@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Which of ci.yml's jobs a change needs: changed file paths on standard input, one per line;
+# prints kotlin=<modules>, rust=<true|false> and typescript=<true|false>.
+set -euo pipefail
+json=false update=false lang=false rust=false typescript=false
+while IFS= read -r f; do
+  case "$f" in
+    .github/workflows/ci.yml | .github/ci-changes.sh) json=true update=true lang=true rust=true typescript=true ;;
+    kotlin/playback-engine/*) ;;
+    kotlin/utility-app-update/*) update=true ;;
+    kotlin/utility-lang/src/test/resources/*) lang=true typescript=true ;; # shared with the TypeScript tests
+    kotlin/utility-lang/*) lang=true ;;
+    kotlin/*) json=true update=true lang=true ;; # utility-json, the wrapper and the build itself
+    rust/*) rust=true ;;
+    lang/*) lang=true typescript=true ;; # the shared catalogue: both languages' tests read it
+    typescript/* | package.json | .github/* | specs/hindi-style.md) typescript=true ;;
+  esac
+done
+modules=()
+if $json; then modules+=(utility-json); update=true lang=true; fi
+if $update; then modules+=(utility-app-update); fi
+if $lang; then modules+=(utility-lang); fi
+if $update || $lang; then modules+=(utility); fi
+echo "kotlin=${modules[*]-}"
+echo "rust=$rust"
+echo "typescript=$typescript"

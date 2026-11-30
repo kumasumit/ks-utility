@@ -53,7 +53,10 @@ export const TAURI_DEFAULT_ICONS = new Set([
 /** The robot of Android Studio's launcher-icon template (ic_launcher_foreground.xml). */
 const ANDROID_ROBOT = "M31,63.928c0,0 6.4,-11 12.1,-13.1";
 
-const UPDATER = [/com\.ks\.utility\.appupdate/, /ks_utility::app_update/, /from\s+["']ks-utility["']/];
+const UPDATER = [/com\.ks\.utility\.appupdate/, /ks_utility::app_update/, /from\s+["']ks-utility(\/app-update)?["']/];
+
+/** The ks-utility modules an app may depend on (specs/plan-modules.md); utility-json is internal. */
+export const PUBLIC_MODULES = new Set(["utility", "utility-app-update", "utility-lang"]);
 
 function files(root) {
   const out = [];
@@ -197,6 +200,17 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   const sources = all.filter((f) => /\.(kt|rs|ts|tsx|mts)$/.test(f));
   if (!noUpdater && !sources.some((f) => UPDATER.some((re) => re.test(read(f))) && /app.?update|AppUpdate|appUpdate/i.test(read(f)))) {
     problems.push("no use of ks-utility's updater (com.ks.utility.appupdate, ks_utility::app_update or appUpdate from ks-utility)");
+  }
+
+  // Only ks-utility's published modules, and no other app's repository as a dependency
+  // (specs/plan-modules.md).
+  for (const f of deps) {
+    for (const m of read(f).matchAll(/["']com\.ks:(utility[\w-]*)/g)) {
+      if (!PUBLIC_MODULES.has(m[1])) problems.push(`${rel(f)}: com.ks:${m[1]} is not a module apps use (com.ks:${[...PUBLIC_MODULES].join(", com.ks:")})`);
+    }
+  }
+  for (const m of read(join(root, ".gitmodules")).matchAll(/url\s*=\s*\S*kumasumit\/(ks-[\w-]+?)(?:\.git)?\/?\s*$/gm)) {
+    if (m[1] !== "ks-utility") problems.push(`.gitmodules: ${m[1]} is another app's repository; no app depends on another app (shared code lives in ks-utility)`);
   }
 
   // 7. The ks-utility pin is the newest tag.

@@ -1,0 +1,103 @@
+name: CI
+
+# The helpers' tests, only for what a change touches (specs/plan-modules.md): each Kotlin module
+# with the ones that use it and the com.ks:utility wrapper, Rust, and TypeScript with the
+# language files. The playback engine has its own workflow (playback-engine.yml).
+on:
+  push:
+    branches: [dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kotlin: ${{ steps.what.outputs.kotlin }}
+      rust: ${{ steps.what.outputs.rust }}
+      typescript: ${{ steps.what.outputs.typescript }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: what
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Without a commit to compare with (a manual run, a new or rewritten branch): everything.
+          if git cat-file -e "$BEFORE^{commit}" 2> /dev/null; then
+            changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")"
+          else
+            changed=.github/workflows/ci.yml
+          fi
+          printf '%s\n' "$changed" | bash .github/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
+
+  kotlin:
+    name: Kotlin
+    needs: changes
+    if: needs.changes.outputs.kotlin != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+      - name: Tests and public API of the changed modules
+        env:
+          MODULES: ${{ needs.changes.outputs.kotlin }}
+        run: |
+          tasks=()
+          for m in $MODULES; do
+            tasks+=(":$m:build")
+            [ "$m" = utility ] || tasks+=(":$m:checkKotlinAbi")
+          done
+          kotlin/playback-engine/gradlew -p kotlin "${tasks[@]}"
+
+  rust:
+    name: Rust
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test --manifest-path rust/Cargo.toml
+
+  typescript:
+    name: TypeScript and language files
+    needs: changes
+    if: needs.changes.outputs.typescript == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - run: npm test
+      - run: npm run check:lang

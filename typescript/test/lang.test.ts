@@ -342,7 +342,7 @@ test("more languages: resource folders", () => {
   assert.equal(resourceFolder("zh-Hans", "compose"), null);
 });
 
-/** The numbers the Kotlin `Translator` is checked against (kotlin/src/test/resources). */
+/** The numbers the Kotlin `Translator` is checked against (kotlin/utility-lang/src/test/resources). */
 const VECTOR_LANGUAGES = "en hi bn mr gu pa ta te kn ml ur es fr de pt pt-PT it nl ru uk pl ar ja zh ko tr id vi".split(" ");
 const VECTOR_NUMBERS = ["0", "1", "2", "3", "4", "5", "10", "11", "12", "14", "21", "22", "25", "100", "101", "102", "111", "999", "1000", "1234", "12345", "123456", "1234567", "1000000", "2000000", "1000001", "0.5", "1.5", "2.5", "1.0001", "0.9996", "0.0005", "-1", "-2.5", "-1234567.5", "1234.5678"];
 
@@ -359,7 +359,7 @@ function intlVectors() {
 }
 
 test("the Kotlin translator's expected values are what Intl says", () => {
-  const file = new URL("kotlin/src/test/resources/intl-vectors.json", root);
+  const file = new URL("kotlin/utility-lang/src/test/resources/intl-vectors.json", root);
   const now = JSON.stringify(intlVectors(), null, 1) + "\n";
   if (process.env.UPDATE_VECTORS) writeFileSync(file, now);
   assert.equal(readFileSync(file, "utf8"), now, "run UPDATE_VECTORS=1 npm test after a Node update, then fix the Kotlin rules");

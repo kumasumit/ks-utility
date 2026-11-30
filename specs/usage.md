@@ -19,14 +19,22 @@ Every app pins one version tag of this repository (`vMAJOR.MINOR.PATCH`). Lock f
 ## Kotlin apps
 
 - Clone with `git clone --recurse-submodules`, or run `git submodule update --init` in an existing clone. CI checks out with `submodules: true`.
-- `kotlin/` is a plain Kotlin/JVM Gradle build with group `com.ks` and name `utility`. Because the app includes it with `includeBuild`, Gradle builds it from source and substitutes it for `com.ks:utility`; the dependency has no version.
+- `kotlin/` is a plain Kotlin/JVM Gradle build with group `com.ks` and one module per helper ([One module per helper](plan-modules.md)). Because the app includes it with `includeBuild`, Gradle builds it from source and substitutes it for the coordinates below; the dependencies have no version.
+- From `v0.21.0` an app depends on `com.ks:utility` (every helper, as before) or only on the modules it uses:
+
+  | Module | Holds |
+  |---|---|
+  | `com.ks:utility` | No code: exposes the two below |
+  | `com.ks:utility-app-update` | The updater, `com.ks.utility.appupdate` |
+  | `com.ks:utility-lang` | Languages, `com.ks.utility.lang` |
+  | `com.ks:utility-json` | Internal to the helpers; apps don't name it |
 - The Kotlin version in `kotlin/gradle/libs.versions.toml` is kept in step with the apps.
 - `kotlin/settings.gradle.kts` resolves plugins and dependencies from Maven Central, the Gradle plugin portal and, from `v0.18.3`, Google's mirror of Maven Central (`maven-central.storage-download.googleapis.com/maven2/`), a second source for GitHub runners that Central intermittently does not answer. An app's own settings may add the same mirror; they cannot change an included build's plugin repositories.
 - To move to a newer tag: `git -C ks-utility fetch --tags && git -C ks-utility checkout <tag>`, then commit the changed `ks-utility` entry in the app (it records the tag's commit).
 
 ## ks-download-manager
 
-- npm reads the `package.json` in this repository's root, which exports `typescript/src/index.ts` as TypeScript source. The app's bundler compiles it.
+- npm reads the `package.json` in this repository's root, which exports TypeScript source: everything from `ks-utility`, or from `v0.21.0` one helper from `ks-utility/app-update`, `ks-utility/lang` or `ks-utility/format`. The app's bundler compiles it.
 - Cargo finds the `ks-utility` crate in `rust/` by its package name.
 - To move to a newer tag: change the tag in `package.json` and both `Cargo.toml` files, run `npm install` and `cargo check`, check that both lock files name the tag's commit, and commit both lock files.
 

@@ -1,13 +1,13 @@
 ---
 type: Plan
 title: One module per helper
-description: "Approved plan, not yet implemented: split ks-utility's Kotlin helpers into one module each, add per-helper exports in TypeScript, so apps take only what they use."
+description: "Approved plan, implemented for v0.21.0: split ks-utility's Kotlin helpers into one module each, add per-helper exports in TypeScript, so apps take only what they use."
 tags: [plan, modules, layout, size]
 ---
 
 # One module per helper
 
-**Status:** approved by the owner, 2026-11-29 (gate 1). Implementation has not started: it comes after StreamFlix phase 1's release and the playback-engine switch, in a later ks-utility release ([Timing](#timing)). Made by Claude Opus 5.5 · medium effort, 2026-11-29, in the KS-Suite orchestrator session.
+**Status:** approved by the owner, 2026-11-29 (gate 1). Implemented on `dev` on 2026-11-30, for `v0.21.0`: the owner moved it into that release ("add these two in the same release"), which replaces the [Timing](#timing) below. Not yet tried in an app's DEV build. Made by Claude Opus 5.5 · medium effort, 2026-11-29, in the KS-Suite orchestrator session.
 
 Goal: each helper is its own module (or export); an app declares only what it uses, and a heavy helper can never reach an app that does not ask for it.
 
@@ -89,14 +89,21 @@ After the playback-engine switch and Streamflix phase 1's release, in a later ks
 | A layout change inside ks-utility | `git mv` keeps history; packages and API unchanged |
 | An app breaks on the new layout | The wrapper keeps the old coordinates; a DEV build proves it before the tag |
 | Little size saving now | Stated plainly above; the rule protects future size |
-| More build files to look after | Two small modules and a wrapper; new helpers follow the same template |
+| More build files to look after | Three small modules and a wrapper; new helpers follow the same template |
 
 ## For the owner to approve
 
 The decisions M1 to M7, the rules, and the timing.
+
+## As built
+
+- The root project is named `ks-utility-kotlin`, so it does not clash with the `:utility` module's coordinates.
+- The API check is the one built into Kotlin's Gradle plugin (`abiValidation`; `checkKotlinAbi`, `updateKotlinAbi`, files in each module's `api/`), so apps load no further plugin.
+- `.github/workflows/ci.yml` tests what a change touches (`.github/ci-changes.sh`).
 
 ## Version history
 
 - 2026-11-29, Claude Opus 5.5 · medium: first draft.
 - 2026-11-29, Claude Opus 5.5 · medium: corrected from ks-utility's check: Rust's real modules, the `lang` → updater JSON dependency (now `utility-json`), `com.ks` coordinates with a `utility-` prefix, and the engine keeping `com.ks:playback-engine`.
 - 2026-11-29: approved by the owner ("Approve all three", relayed by the KS-Suite orchestrator session); status recorded in the ks-utility session.
+- 2026-11-30: implemented in the ks-utility session; timing changed by the owner.
