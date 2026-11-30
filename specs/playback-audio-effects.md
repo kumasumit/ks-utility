@@ -24,6 +24,8 @@ The sound modes of the shared player screen (its Sound panel; the suite's shared
 
 **Auto** (`automaticPreset`) is Cinema for videos and Music for songs. **Bass** and **Dialogue**, 0 to 10, add to any mode but Original. The ten-band custom equalizer stays in the engine.
 
+**On macOS and Windows** the shared screen offers only what an equalizer does well: Clear dialogue (its equalizer form), Music, Bass boost, Vocals, Original, the Bass and Dialogue levels and the custom equalizer. Cinema, Night mode and Loud and clear are shown on Android and Google TV only. **Auto there plays videos as Original**, since Cinema is not offered, and songs as Music.
+
 ## Equal loudness, no clipping
 
 - **Android and Google TV:** after the equalizer and dynamics the result is brought to the loudness of the input (K-weighted as in ITU-R BS.1770, over about 30 s, starting from the loudness expected of the mode), then the limiter holds peaks at -1 dBFS. Measured on a test signal, every mode on every output is within 1 LU of Original.

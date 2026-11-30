@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Audio effects](playback-audio-effects.md): the modes offered on the desktop, where Auto plays videos as Original (confirmed by the orchestrator).
 * **Update**: [Shared player screen](playback-ui.md): the desktop Sound panel offers only what its engine does well (the plan's U2e).
 * **Update**: [Shared player screen](playback-ui.md): an Android sample host, and what was checked on the Android TV emulator.
 * **Update**: [Shared player screen](playback-ui.md): the custom equalizer in the Sound panel; "near the end" for resume is less than 2 minutes or less than 5% (the orchestrator's answer).
