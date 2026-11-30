@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Creation**: [Progress](progress.md): the checkpoint after `v0.22.0`, with phase 2's list.
 * **Update**: [Release workflow](release-workflow.md) (on `dev`): a DEV build fails on the release's version check, allowing for its own DEV version.
 * **Update**: [Release workflow](release-workflow.md) (on `dev`): the Windows build makes the app image the version check reads; a DEV build warns when there is none (KS StreamFlix's `windows-v1.5.1` release).
 * **Update**: [Release workflow](release-workflow.md) "macOS runners" (on `dev`, for the next tag): one Mac job per Kotlin release, a named failure when no Mac runner comes, and the engine's Mac check left out of the release pull request.
