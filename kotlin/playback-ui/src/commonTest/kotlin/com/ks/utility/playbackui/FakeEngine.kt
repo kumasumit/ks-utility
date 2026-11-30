@@ -1,9 +1,9 @@
-package com.ks.jaiplayer
+package com.ks.utility.playbackui
 
-import com.ks.jaiplayer.player.MediaRef
-import com.ks.jaiplayer.player.PlaybackState
-import com.ks.jaiplayer.player.PlaybackStatus
-import com.ks.jaiplayer.player.PlayerEngine
+import com.ks.utility.playbackui.player.MediaRef
+import com.ks.utility.playbackui.player.PlaybackState
+import com.ks.utility.playbackui.player.PlaybackStatus
+import com.ks.utility.playbackui.player.PlayerEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** An engine that only records state, for testing the shared logic. */

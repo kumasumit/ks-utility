@@ -1,4 +1,4 @@
-package com.ks.jaiplayer.player
+package com.ks.utility.playbackui.player
 
 /**
  * A playback time as people read it on a player: `0:05`, `12:34`, `1:02:03`. Always Latin digits,

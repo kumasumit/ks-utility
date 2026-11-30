@@ -1,4 +1,4 @@
-package com.ks.jaiplayer.player
+package com.ks.utility.playbackui.player
 
 /**
  * What plays one after another: the episodes of a series, a folder or several files. A single

@@ -1,4 +1,4 @@
-package com.ks.jaiplayer.ui
+package com.ks.utility.playbackui.ui
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box

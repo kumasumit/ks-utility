@@ -1,8 +1,8 @@
-package com.ks.jaiplayer.player
+package com.ks.utility.playbackui.player
 
 /**
  * Everything the user can do to the player from a key or a remote. The desktop keyboard and the
- * TV remote map to the same actions (see [com.ks.jaiplayer.ui.actionForKey]).
+ * TV remote map to the same actions (see [com.ks.utility.playbackui.ui.actionForKey]).
  */
 enum class PlayerAction {
     TogglePlay,

@@ -1,12 +1,12 @@
-package com.ks.jaiplayer
+package com.ks.utility.playbackui
 
-import com.ks.jaiplayer.player.MediaRef
-import com.ks.jaiplayer.player.PlaybackState
-import com.ks.jaiplayer.player.PlaybackStatus
-import com.ks.jaiplayer.player.PlayerAction
-import com.ks.jaiplayer.player.PlayerController
-import com.ks.jaiplayer.player.Track
-import com.ks.jaiplayer.plugins.tracks.TracksPlugin
+import com.ks.utility.playbackui.player.MediaRef
+import com.ks.utility.playbackui.player.PlaybackState
+import com.ks.utility.playbackui.player.PlaybackStatus
+import com.ks.utility.playbackui.player.PlayerAction
+import com.ks.utility.playbackui.player.PlayerController
+import com.ks.utility.playbackui.player.Track
+import com.ks.utility.playbackui.plugins.tracks.TracksPlugin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

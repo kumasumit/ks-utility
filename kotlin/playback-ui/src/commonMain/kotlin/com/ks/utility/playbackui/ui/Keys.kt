@@ -1,11 +1,11 @@
-package com.ks.jaiplayer.ui
+package com.ks.utility.playbackui.ui
 
 import androidx.compose.ui.input.key.Key
-import com.ks.jaiplayer.player.PlayerAction
+import com.ks.utility.playbackui.player.PlayerAction
 
 /**
  * The one key map, shared by the desktop keyboard and the TV remote, so the same key does the
- * same thing everywhere. Plugins may bind other keys ([com.ks.jaiplayer.plugin.PluginContext.addKeyBinding]).
+ * same thing everywhere. Plugins may bind other keys ([com.ks.utility.playbackui.plugin.PluginContext.addKeyBinding]).
  *
  * On TV, while the controls bar is shown, the arrows and the centre button move focus and press
  * the focused control instead, so they are not mapped then ([tvControlsShown]).

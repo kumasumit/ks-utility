@@ -1,12 +1,12 @@
-package com.ks.jaiplayer.ui
+package com.ks.utility.playbackui.ui
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
-import com.ks.jaiplayer.player.PlaybackState
-import com.ks.jaiplayer.player.PlayerController
+import com.ks.utility.playbackui.player.PlaybackState
+import com.ks.utility.playbackui.player.PlayerController
 import kotlin.math.abs
 
 /** What a touch gesture on the video is doing, shown in the middle of the screen while it lasts. */
