@@ -20,7 +20,7 @@ Every app pins one version tag of this repository (`vMAJOR.MINOR.PATCH`). Lock f
 
 - Clone with `git clone --recurse-submodules`, or run `git submodule update --init` in an existing clone. CI checks out with `submodules: true`.
 - `kotlin/` is a plain Kotlin/JVM Gradle build with group `com.ks` and one module per helper ([One module per helper](plan-modules.md)). Because the app includes it with `includeBuild`, Gradle builds it from source and substitutes it for the coordinates below; the dependencies have no version.
-- From `v0.21.0` an app depends on `com.ks:utility` (every helper, as before) or only on the modules it uses:
+- From `v0.22.0` an app depends on `com.ks:utility` (every helper, as before) or only on the modules it uses:
 
   | Module | Holds |
   |---|---|
@@ -34,7 +34,7 @@ Every app pins one version tag of this repository (`vMAJOR.MINOR.PATCH`). Lock f
 
 ## ks-download-manager
 
-- npm reads the `package.json` in this repository's root, which exports TypeScript source: everything from `ks-utility`, or from `v0.21.0` one helper from `ks-utility/app-update`, `ks-utility/lang` or `ks-utility/format`. The app's bundler compiles it.
+- npm reads the `package.json` in this repository's root, which exports TypeScript source: everything from `ks-utility`, or from `v0.22.0` one helper from `ks-utility/app-update`, `ks-utility/lang` or `ks-utility/format`. The app's bundler compiles it.
 - Cargo finds the `ks-utility` crate in `rust/` by its package name.
 - To move to a newer tag: change the tag in `package.json` and both `Cargo.toml` files, run `npm install` and `cargo check`, check that both lock files name the tag's commit, and commit both lock files.
 
@@ -89,6 +89,7 @@ node <ks-utility>/typescript/tools/lang.mjs import-xliff <file> --lang <code> --
 | `v0.4.0` | the commit the tag names | The shared release workflow for the Kotlin apps ([spec](release-workflow.md)). Do not use: it names a signed APK `-UNSIGNED`, so the publish check stops every release |
 | `v0.4.1` | the commit the tag names | Fix: signed APK and AAB keep their release names; call `kotlin-app-release.yml@v0.4.1` |
 | `v0.4.2` | the commit the tag names | Docs: verify release attestations with `--signer-workflow`; the workflow is unchanged from `v0.4.1` |
+| `v0.21.0` | `da1b867`, tagged 2026-11-30 with the owner's approval of that commit | The playback engine (`kotlin/playback-engine`); faster DEV builds; macOS builds Apple silicon only (an Intel Mac now sees no newer version); Windows releases labelled Beta, with install, start and uninstall evidence; `known-limits`; the release checks read a Tauri app's dmg, and a Tauri DEV build on a dev pin uses dev's tools |
 | `v0.20.0` | the commit the tag names | Releases are drafted, verified on those exact files and published only after the owner's approval ([draft, verify, publish](release-workflow.md#draft-verify-publish)), with a [production rehearsal](release-workflow.md#production-rehearsal); a release never gets the DEV version and fails when a file reports it; ks-suite-check also checks production IDs, an msi's `upgradeUuid` and `ksDevVersion`; a DEV build may pin ks-utility's `dev`; the TypeScript and Rust updaters never give a phone the TV APK; approved Hindi audio terms and term descriptions |
 | `v0.19.0` | the commit the tag names | The owner's release rule in the shared workflows: DEV builds (manual run: `-PksVariant=dev`, `X.Y.Z-dev+<commit>`, files `<app>-dev-…`, kept 14 days, Android signed only with `DEV_KEYSTORE_*`), the `production` environment for the owner's approval, `SHA256SUMS` and the ks-utility version and signing in every release's notes; `isDevBuild`; patient Gradle network settings; at most one tag a day ([release workflow](release-workflow.md#dev-builds-approval-and-production)) |
 | `v0.18.4` | the commit the tag names | `ks-utility-bump.yml`: when `dev` moved during the tests, the pin commit goes on top of the new `dev` and is pushed again (up to three times); a Tauri app's lock files are staged only when changed ([release workflow](release-workflow.md#moving-to-the-newest-ks-utility)) |

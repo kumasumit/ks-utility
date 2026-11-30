@@ -1,13 +1,13 @@
 ---
 type: Plan
 title: One module per helper
-description: "Approved plan, implemented for v0.21.0: split ks-utility's Kotlin helpers into one module each, add per-helper exports in TypeScript, so apps take only what they use."
+description: "Approved plan, implemented for v0.22.0: split ks-utility's Kotlin helpers into one module each, add per-helper exports in TypeScript, so apps take only what they use."
 tags: [plan, modules, layout, size]
 ---
 
 # One module per helper
 
-**Status:** approved by the owner, 2026-11-29 (gate 1). Implemented on `dev` on 2026-11-30, for `v0.21.0`: the owner moved it into that release ("add these two in the same release"), which replaces the [Timing](#timing) below. Not yet tried in an app's DEV build. Made by Claude Opus 5.5 · medium effort, 2026-11-29, in the KS-Suite orchestrator session.
+**Status:** approved by the owner, 2026-11-29 (gate 1). Implemented on `dev` on 2026-11-30, for `v0.22.0`: the owner moved it into that release ("add these two in the same release"), which replaces the [Timing](#timing) below. Not yet tried in an app's DEV build. Made by Claude Opus 5.5 · medium effort, 2026-11-29, in the KS-Suite orchestrator session.
 
 Goal: each helper is its own module (or export); an app declares only what it uses, and a heavy helper can never reach an app that does not ask for it.
 

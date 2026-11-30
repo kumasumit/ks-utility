@@ -1,11 +1,12 @@
 # 2026-11-30
 
+* **Update**: [Usage](usage.md): `v0.21.0` tagged at `da1b867` with the owner's approval. What came after that commit (two desktop apps, Gradle properties, build secrets, one module per helper, the DEV loop, budgets, the engine fixes) is for `v0.22.0`; the specs say so.
 * **Update**: playback engine ([contract](playback-contract.md), [module](playback-module.md), [progress](playback-progress.md)): `stop()` frees frame buffers only once libVLC has stopped; desktop reads a stream's HDR information; a stream that does not start within 30 s is `Network` with the new field `timedOut`.
 * **Update**: [Release workflow](release-workflow.md) "Beta platforms and known limits" and "Tauri: release tools on a DEV pin" (new, drafted in the orchestrator session).
 * **Update**: [Release workflow](release-workflow.md): `gradle-properties` is for DEV builds only; "Build secrets" (new): the optional `TMDB_API_KEY`.
 * **Update**: [Release workflow](release-workflow.md) "Desktop shrinking and start-up" and "Measuring" (new, for the next tag): the suite's budgets' shared part: `kotlin/desktop/`, `typescript/tools/measure.sh`, and "Size budgets" (`size-budgets`). The libVLC plugin list is the engine's, unchanged.
 * **Update**: [Release workflow](release-workflow.md): the rest of the faster DEV loop for the next tag: the `platforms` input, the Tauri DEV cache action and "The local DEV loop" (`typescript/tools/dev-loop.sh`); [ks-suite-check](suite-check.md) also checks the ref of ks-utility's actions.
-* **Update**: [One module per helper](plan-modules.md) implemented on `dev` for `v0.21.0`, the owner's decision to include it; [Usage](usage.md): the modules and TypeScript subpaths; [ks-suite-check](suite-check.md): published modules only, and no app depends on another.
+* **Update**: [One module per helper](plan-modules.md) implemented on `dev` for `v0.22.0`, the owner's decision to include it; [Usage](usage.md): the modules and TypeScript subpaths; [ks-suite-check](suite-check.md): published modules only, and no app depends on another.
 * **Update**: [Release workflow](release-workflow.md) "Gradle properties" (new, for the next tag): the `gradle-properties` input; one `release.yml` can build one desktop app by default and several on request. Asked for by `ks-streamflix`.
 * **Update**: [Release workflow](release-workflow.md) "Two desktop apps from one tag" (new, for the next tag): the `desktop-apps` input builds, drafts and verifies each app by itself; [App updates](app-update.md): `forDesktopApp` (Kotlin, TypeScript). Asked for by `ks-streamflix` (phase 2, train 2A).
 

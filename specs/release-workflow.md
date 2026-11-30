@@ -53,7 +53,7 @@ jobs:
 | `platform` | Rehearsal only (from `v0.10.0`): which platform to build, `all`, `android`, `google-tv`, `mac` or `windows`, as that platform's tag would. A tag run takes it from the tag | `all` |
 | `app-name` | Repository name, the prefix of every file name | required |
 | `display-name` | The app's name, used for the release title | required |
-| `platforms` | From `v0.21.0`, DEV builds only: several platforms at once, e.g. `mac android`, instead of `platform`; a release and a production rehearsal refuse it or ignore it (a tag decides) | none |
+| `platforms` | From `v0.22.0`, DEV builds only: several platforms at once, e.g. `mac android`, instead of `platform`; a release and a production rehearsal refuse it or ignore it (a tag decides) | none |
 | `android-module` | Gradle path of the phone app module; a TV-only app (`ks-tv-launcher`) builds its TV app here | none |
 | `mac-intel` | Retired in `v0.21.0` ([Apple silicon only](#macos-apple-silicon-only)): `true` fails the run. Declared only so a caller passing `false` still works, until no app passes it | false |
 | `play-build-type` | Build type the AABs come from, for Google Play: no in-app updater and no `REQUEST_INSTALL_PACKAGES`, which Play forbids. The APKs stay the release build, with the updater, for GitHub | none (the AAB is the release build) |
@@ -61,11 +61,11 @@ jobs:
 | `android-file-name` | APK/AAB name without extension, for an app whose installed copies look for a fixed name (`ks-tv-launcher`: `app-release`) | `<app>-v<version>` |
 | `mac-module` | Gradle path of the Compose Desktop module packaged for macOS | none |
 | `windows-module` | Gradle path of the Compose Desktop module packaged for Windows | none |
-| `desktop-apps` | From `v0.21.0`: two or more desktop apps from one tag, instead of `mac-module` and `windows-module` ([Two desktop apps from one tag](#two-desktop-apps-from-one-tag)) | none |
-| `gradle-properties` | From `v0.21.0`, DEV builds only: Gradle properties for every Gradle call ([Gradle properties](#gradle-properties)) | none |
+| `desktop-apps` | From `v0.22.0`: two or more desktop apps from one tag, instead of `mac-module` and `windows-module` ([Two desktop apps from one tag](#two-desktop-apps-from-one-tag)) | none |
+| `gradle-properties` | From `v0.22.0`, DEV builds only: Gradle properties for every Gradle call ([Gradle properties](#gradle-properties)) | none |
 | `test-tasks` | Gradle tasks run before the Android build | `testDebugUnitTest` |
 | `desktop-test-tasks` | Gradle tasks run on macOS and Windows before packaging | none |
-| `size-budgets` | From `v0.21.0`: the app's size budget file ([Size budgets](#size-budgets)) | none |
+| `size-budgets` | From `v0.22.0`: the app's size budget file ([Size budgets](#size-budgets)) | none |
 | `node` | Set up Node, which the language-file tools need | `true` |
 | `require-main` | A tag release must point at a commit on `main` ([release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md)) | `true` |
 
@@ -95,7 +95,7 @@ These match the asset rules of [App updates](app-update.md), so an app finds its
 With `desktop-apps`, each app's `.dmg` and `.msi` carry its `file-infix` after the version: `<app>-v<version>-server-macos-arm64.dmg`, `<app>-v<version>-server-windows-x64.msi`; the app whose infix is empty has the names above. DEV files alike (`<app>-dev-<version>-dev+<commit>-server-…`).
 
 ## Two desktop apps from one tag
-From `v0.21.0`. A repository that ships two desktop programs (`ks-streamflix`: its server and its client) lists them in `desktop-apps`, and gives no `mac-module` or `windows-module`:
+From `v0.22.0`. A repository that ships two desktop programs (`ks-streamflix`: its server and its client) lists them in `desktop-apps`, and gives no `mac-module` or `windows-module`:
 
 ```yaml
     with:
@@ -147,14 +147,14 @@ Suite rule: a platform is released as **Beta** until the owner has tested the ap
 From `v0.21.0`. The Tauri release checks (`release-version.mjs`, `release-verify.mjs`) read the version from the app inside the `.dmg` (`Contents/Info.plist` of the `.app`), not a `Contents/app` path. A Tauri DEV build whose `ks-utility` pin is a `dev` commit, with callers at `@dev`, runs the tools from `ks-utility`'s `dev` branch, so a tools fix can be tried in a DEV build before it is tagged. A production release always runs the tools of the pinned tag.
 
 ## Gradle properties
-From `v0.21.0`, for DEV builds only. `gradle-properties` holds `name=value` words, separated by spaces or line breaks; each becomes `-Pname=value` on every Gradle call (tests and builds, every system). A release and a production rehearsal refuse a value that is not empty, so no flag reaches production this way. A value holds letters, digits and `_ . , : + / -`.
+From `v0.22.0`, for DEV builds only. `gradle-properties` holds `name=value` words, separated by spaces or line breaks; each becomes `-Pname=value` on every Gradle call (tests and builds, every system). A release and a production rehearsal refuse a value that is not empty, so no flag reaches production this way. A value holds letters, digits and `_ . , : + / -`.
 
 - Refused: `versionName`, `versionCode`, `ksVariant`, `ksDevVersion` (the workflow sets them); names starting `org.gradle.`, `systemProp.`, `android.`, `compose.` or `signing.`; names that look like a secret. The values are printed in the log and a notice.
 - With any property, a DEV build runs its tests itself: the app's CI built without them.
 - A caller that sets it from a dispatch input gives an empty value on a tag push, which has none.
 
 ## Build secrets
-From `v0.21.0`. An optional secret an app's build reads from the environment:
+From `v0.22.0`. An optional secret an app's build reads from the environment:
 
 | Secret | Variable the build reads |
 |---|---|
@@ -379,7 +379,7 @@ The Tauri apps build in their own jobs: the same `concurrency` applies, and each
 It keeps Cargo's registry and build output (`Swatinem/rust-cache`) and, on Windows, the tools the Tauri bundler downloads (WiX, NSIS). A release and a production rehearsal get no cache. As with the workflows, `@dev` is for a DEV build only.
 
 ## Size budgets
-From `v0.21.0` (the suite's [size, start-up and CPU budgets](https://github.com/kumasumit/ks-suite/blob/main/specs/performance-budgets.md), P2). With `size-budgets: specs/budgets.json`, the job "Size budgets" compares each release file with the app's recorded figure:
+From `v0.22.0` (the suite's [size, start-up and CPU budgets](https://github.com/kumasumit/ks-suite/blob/main/specs/performance-budgets.md), P2). With `size-budgets: specs/budgets.json`, the job "Size budgets" compares each release file with the app's recorded figure:
 
 ```json
 { "budgets": { "androidApk": 3258900, "googleTvApk": 3262997, "macosArm64Dmg": 83481235, "windowsMsi": 82351670 } }
@@ -388,7 +388,7 @@ From `v0.21.0` (the suite's [size, start-up and CPU budgets](https://github.com/
 With several desktop apps, the file infix goes before the key (`"server:macosArm64Dmg"`). A DEV build fails when a file is more than 5% over its figure; the fix is a smaller file, or a commit that says why and updates the figure. A release and a production rehearsal only report it. A file with no figure is named, never failed. Without the input nothing is checked: an app turns it on once its budgets are confirmed. Only APKs, dmgs and msis are judged, in the Kotlin workflow. A production rehearsal's signed APKs are encrypted as artifacts, so it measures the desktop files only.
 
 ## Desktop shrinking and start-up
-From `v0.21.0`, shared parts of the suite's [size, start-up and CPU budgets](https://github.com/kumasumit/ks-suite/blob/main/specs/performance-budgets.md) for Compose Desktop apps. An app takes each one itself, in DEV and production alike, and measures before and after.
+From `v0.22.0`, shared parts of the suite's [size, start-up and CPU budgets](https://github.com/kumasumit/ks-suite/blob/main/specs/performance-budgets.md) for Compose Desktop apps. An app takes each one itself, in DEV and production alike, and measures before and after.
 
 | File | What an app does with it |
 |---|---|
@@ -400,10 +400,10 @@ From `v0.21.0`, shared parts of the suite's [size, start-up and CPU budgets](htt
 - The Java modules (`modules(...)`) differ per app and stay in its build file. The libVLC plugin list is the playback engine's (`VlcPluginPolicy`); cutting it further waits for the measurements and tests with each app's formats.
 
 ## Measuring
-From `v0.21.0`: `typescript/tools/measure.sh` prints, as JSON, an app's cold start (`cold-start`) and CPU use (`cpu`) on an Android device or Google TV, a Mac process's CPU use (`mac-cpu`) and file sizes (`size`). Time to the first window or frame on the desktop is the app's own to measure (it needs the app's marks).
+From `v0.22.0`: `typescript/tools/measure.sh` prints, as JSON, an app's cold start (`cold-start`) and CPU use (`cpu`) on an Android device or Google TV, a Mac process's CPU use (`mac-cpu`) and file sizes (`size`). Time to the first window or frame on the desktop is the app's own to measure (it needs the app's marks).
 
 ## The local DEV loop
-From `v0.21.0`: `typescript/tools/dev-loop.sh`, the inner loop of the suite's [Fast DEV loop](https://github.com/kumasumit/ks-suite/blob/main/specs/dev-loop.md), made from KS JaiPlayer's script. It tests what changed, builds the DEV variant on the Mac and installs it on the Mac, phone and Google TV; `--ci` installs a CI DEV build after checking `SHA256SUMS`. An app adds two files:
+From `v0.22.0`: `typescript/tools/dev-loop.sh`, the inner loop of the suite's [Fast DEV loop](https://github.com/kumasumit/ks-suite/blob/main/specs/dev-loop.md), made from KS JaiPlayer's script. It tests what changed, builds the DEV variant on the Mac and installs it on the Mac, phone and Google TV; `--ci` installs a CI DEV build after checking `SHA256SUMS`. An app adds two files:
 
 ```bash
 #!/usr/bin/env bash
