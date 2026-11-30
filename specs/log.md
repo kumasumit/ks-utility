@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Shared player screen](playback-ui.md): Android's Back goes to the screen once per press (it closed the whole player on a phone); `activity-compose` noted in [dependencies](dependencies.md); what was checked on a Pixel 11 and the emulators.
 * **Update**: [Shared player screen](playback-ui.md): the subtitle list as the owner's proposal B (U2f), language-only track names, and the two lists public for the apps' pages.
 * **Update**: [Audio effects](playback-audio-effects.md): the modes offered on the desktop, where Auto plays videos as Original (confirmed by the orchestrator).
 * **Update**: [Shared player screen](playback-ui.md): the desktop Sound panel offers only what its engine does well (the plan's U2e).

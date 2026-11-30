@@ -49,6 +49,10 @@ kotlin {
             implementation(libs.compose.material3)
             implementation(libs.compose.resources)
         }
+        androidMain.dependencies {
+            // Android's Back. Compose already brings this library with it.
+            implementation("androidx.activity:activity-compose:1.8.2")
+        }
         commonTest.dependencies {
             implementation(project(":playback-ui-testkit"))
             implementation(kotlin("test"))

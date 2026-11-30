@@ -269,6 +269,12 @@ private fun Player(
         }
     }
 
+    // A Back key that is down and already acted on. Newer Android also runs its own Back for that
+    // same press, which must then do nothing.
+    var keyBack by remember { mutableStateOf(false) }
+    // Android's own Back: the gesture, or the button where no key reaches the screen.
+    PlatformBackHandler { if (keyBack) keyBack = false else { send(PlayerEvent.UserInput); back() } }
+
     fun handle(event: KeyEvent, tvControlsShown: Boolean): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val action = actionForKey(event.key, event.isShiftPressed, tvControlsShown)
@@ -312,6 +318,11 @@ private fun Player(
             // Desktop: keys always drive the player, whatever has focus. TV: while the controls
             // or an offered button are shown, the remote moves focus between them first.
             .onPreviewKeyEvent {
+                // Back acts when pressed; its release is taken too, or older Android runs its own Back.
+                if (it.key == Key.Back) {
+                    keyBack = it.type == KeyEventType.KeyDown
+                    if (!keyBack) return@onPreviewKeyEvent true
+                }
                 val enterOnButton = form == PlayerFormFactor.Desktop && (controlFocused || offerFocused) &&
                     it.key in setOf(Key.Enter, Key.NumPadEnter)
                 when {

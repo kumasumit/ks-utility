@@ -95,9 +95,9 @@ class ScreenTest {
             frames(8)
         }
 
-        fun key(key: Key, type: KeyEventType) {
+        /** Whether the screen took the key. */
+        fun key(key: Key, type: KeyEventType): Boolean =
             scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, type))
-        }
 
         val actions get() = events.filter { it != PlayerEvent.UserInput }
         override fun close() = scene.close()
@@ -160,6 +160,18 @@ class ScreenTest {
                 assertEquals(emptyList<PlayerEvent>(), s.actions, "the first Back closes the list on $form")
                 repeat(2) { s.press(back) }
                 assertEquals<PlayerEvent?>(PlayerEvent.Close, s.actions.firstOrNull(), "$form")
+            }
+        }
+    }
+
+    @Test fun bothHalvesOfBackAreTakenSoAndroidAddsNoBackOfItsOwn() {
+        for (form in listOf(PlayerFormFactor.Tv, PlayerFormFactor.Phone)) {
+            Screen(form, state, Menu.Subtitles).use { s ->
+                s.frames(40)
+                assertTrue(s.key(Key.Back, KeyEventType.KeyDown), "$form")
+                s.frames(8)
+                assertTrue(s.key(Key.Back, KeyEventType.KeyUp), "$form")
+                assertEquals(emptyList<PlayerEvent>(), s.actions, "$form")
             }
         }
     }

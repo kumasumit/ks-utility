@@ -17,4 +17,4 @@ tags: [dependencies, policy]
 `kotlin/playback-engine` (the owner, 2026-11-29) uses what playback needs: Media3, Compose Multiplatform, kotlinx-coroutines and JNA, builds FFmpeg's AC-3 and E-AC-3 decoders from pinned source, and bundles libVLC for desktop hosts from a pinned download ([licences](playback-licences.md)). Nothing else in this repository may use them, but the shared player screen below. A new dependency of the engine still needs the owner's approval.
 
 ## The shared player screen
-`kotlin/playback-ui` (the owner's approval of the shared player screen plan, 2026-11-30) uses the engine and Compose Multiplatform: runtime, UI, foundation, Material 3 and resources; its tests use the coroutines test library. A new dependency needs the owner's approval.
+`kotlin/playback-ui` (the owner's approval of the shared player screen plan, 2026-11-30) uses the engine and Compose Multiplatform: runtime, UI, foundation, Material 3 and resources, and on Android `activity-compose` (already part of Compose there) for Back; its tests use the coroutines test library. A new dependency needs the owner's approval.
