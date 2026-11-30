@@ -1,6 +1,6 @@
 # 2026-11-30
 
-* **Update**: [Usage](usage.md): `v0.21.0` tagged at `da1b867` with the owner's approval. What came after that commit (two desktop apps, Gradle properties, build secrets, one module per helper, the DEV loop, budgets, the engine fixes) is for `v0.22.0`; the specs say so.
+* **Update**: [Usage](usage.md): `v0.21.0` tagged at `da1b867` with the owner's approval ("Yes, tag da1b867" in the ks-utility session; "da1b867 now" in the orchestrator session, as it relayed). No release pull request records it: `main` fast-forwarded to the commit while `dev` was already ahead. What came after that commit (two desktop apps, Gradle properties, build secrets, one module per helper, the DEV loop, budgets, the engine fixes) is for `v0.22.0`; the specs say so.
 * **Update**: playback engine ([contract](playback-contract.md), [module](playback-module.md), [progress](playback-progress.md)): `stop()` frees frame buffers only once libVLC has stopped; desktop reads a stream's HDR information; a stream that does not start within 30 s is `Network` with the new field `timedOut`.
 * **Update**: [Release workflow](release-workflow.md) "Beta platforms and known limits" and "Tauri: release tools on a DEV pin" (new, drafted in the orchestrator session).
 * **Update**: [Release workflow](release-workflow.md): `gradle-properties` is for DEV builds only; "Build secrets" (new): the optional `TMDB_API_KEY`.
