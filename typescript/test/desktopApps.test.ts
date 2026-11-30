@@ -165,13 +165,17 @@ test("the draft holds exactly each app's files, and the notes name them", { skip
 test("gradle-properties become -P words; the workflow's own, signing and secrets are refused", () => {
   const dir = mkdtempSync(join(tmpdir(), "ks-props-"));
   const out = join(dir, "out");
-  const run = (PROPERTIES: string) => {
+  const run = (PROPERTIES: string, PROD = "false") => {
     writeFileSync(out, "");
-    const r = bash(block("gradle-properties"), { PROPERTIES, GITHUB_OUTPUT: out }, dir);
+    const r = bash(block("gradle-properties"), { PROPERTIES, PROD, GITHUB_OUTPUT: out }, dir);
     return { status: r.status, log: r.stdout, args: readFileSync(out, "utf8") };
   };
   assert.equal(run("").args, "args=\n");
   assert.equal(run("streamflix.trains=A\r\n  app.flag=x,y empty=\n").args, "args=-Pstreamflix.trains=A -Papp.flag=x,y -Pempty=\n");
+  // A release and a production rehearsal take none.
+  assert.equal(run(" \n ", "true").status, 0);
+  assert.notEqual(run("streamflix.trains=A", "true").status, 0);
+  assert.notEqual(run("streamflix.trains=A", "").status, 0, "anything but a DEV build");
   for (const bad of ["noequals", "a=$(id)", "a=*", "a='b'", "versionName=1", "ksVariant=prod", "org.gradle.dependency.verification=off", "systemProp.x=1", "android.injected.signing.store.file=x", "compose.desktop.mac.sign=false", "signing.keyId=1", "tmdb.apiKey=1", "MY_TOKEN=1"]) assert.notEqual(run(bad).status, 0, bad);
 });
 
@@ -190,6 +194,30 @@ test("a DEV build may choose several platforms; a release and a production rehea
   assert.match(run({ REHEARSE_PLATFORMS: "mac android" }).stdout, /^true false true false$/m);
   assert.match(run({ REHEARSE_PLATFORMS: "mac", release: "true" }).stdout, /^true true true false$/m);
   for (const bad of [{ REHEARSE_PLATFORMS: "linux" }, { REHEARSE_PLATFORMS: "mac", PRODUCTION_COMMIT: "abc" }, { REHEARSE_PLATFORMS: "mac", platform: "windows" }]) assert.notEqual(run(bad).status, 0);
+});
+
+test("the TMDB key reaches only the three build steps, never a pull request, a script or a cache", () => {
+  const steps = workflow.split(/^(?=      - )/m).filter((s) => s.includes("secrets.TMDB_API_KEY"));
+  assert.deepEqual(steps.map((s) => /name: (.*)/.exec(s)![1]), ["Build release APK and AAB", "Build the dmg", "Build the msi"]);
+  for (const s of steps) {
+    assert.match(s, /TMDB_API_KEY: \$\{\{ \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\) && secrets\.TMDB_API_KEY \|\| '' \}\}/);
+    assert.match(s, /\$\{TMDB_API_KEY:\+--no-build-cache --no-configuration-cache\}/);
+  }
+  assert.equal(workflow.match(/secrets\.TMDB_API_KEY/g)!.length, 3);
+  // The only use of the value in a script is the test of whether there is one.
+  assert.doesNotMatch(workflow.replace(/\$\{TMDB_API_KEY:\+[^}]*\}/g, ""), /\$\{?TMDB_API_KEY/);
+});
+
+test("an empty desktop-apps beside the module inputs builds the one app", { skip: !hasJq }, () => {
+  const step = workflow.split(/^(?=      - )/m).find((s) => s.startsWith("      - name: Desktop apps\n"))!;
+  const script = step.slice(step.indexOf("run: |\n") + 7).split("\n").filter((l) => l.startsWith("          ")).map((l) => l.slice(10)).join("\n");
+  const out = join(mkdtempSync(join(tmpdir(), "ks-one-")), "out");
+  writeFileSync(out, "");
+  const r = bash(script, { DESKTOP_APPS: "", NAME: "KS App", MAC_MODULE: ":desktop:mac", WINDOWS_MODULE: "", GITHUB_OUTPUT: out });
+  assert.equal(r.status, 0, r.stderr);
+  const text = readFileSync(out, "utf8");
+  assert.doesNotMatch(text, /^apps=/m);
+  assert.deepEqual(JSON.parse(/^modules=(.*)$/m.exec(text)![1]), [{ name: "KS App", "file-infix": "", "mac-module": ":desktop:mac", "windows-module": "" }]);
 });
 
 test("every script of the release workflow is valid bash", () => {

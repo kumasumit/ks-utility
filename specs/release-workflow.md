@@ -62,7 +62,7 @@ jobs:
 | `mac-module` | Gradle path of the Compose Desktop module packaged for macOS | none |
 | `windows-module` | Gradle path of the Compose Desktop module packaged for Windows | none |
 | `desktop-apps` | From `v0.21.0`: two or more desktop apps from one tag, instead of `mac-module` and `windows-module` ([Two desktop apps from one tag](#two-desktop-apps-from-one-tag)) | none |
-| `gradle-properties` | From `v0.21.0`: Gradle properties for every Gradle call ([Gradle properties](#gradle-properties)) | none |
+| `gradle-properties` | From `v0.21.0`, DEV builds only: Gradle properties for every Gradle call ([Gradle properties](#gradle-properties)) | none |
 | `test-tasks` | Gradle tasks run before the Android build | `testDebugUnitTest` |
 | `desktop-test-tasks` | Gradle tasks run on macOS and Windows before packaging | none |
 | `size-budgets` | From `v0.21.0`: the app's size budget file ([Size budgets](#size-budgets)) | none |
@@ -133,12 +133,42 @@ A caller may build one app by default and several only on request, from the same
       gradle-properties: ${{ inputs.trains == 'A' && 'streamflix.trains=A' || '' }}
 ```
 
+## Beta platforms and known limits
+
+Suite rule: a platform is released as **Beta** until the owner has tested the app by hand on real hardware ([KS-Suite release cycle](https://github.com/kumasumit/ks-suite/blob/dev/specs/release-cycle.md), "Windows releases as beta"). The owner still approves each release.
+
+- **`beta-platforms`** (Kotlin: `android google-tv mac windows`; Tauri: `mac windows chrome`), space-separated, default `windows`. Each named platform gets one line in the release notes, "**Windows: Beta**, accepted on automated checks (build, tests, install, start, uninstall), not yet tried by hand on real hardware". With `desktop-apps` there is one line per app. An unknown name stops the run.
+- **Leaving Windows out** (`beta-platforms: ""`, or a list without `windows`) is accepted only when the app's `specs/progress.md` records the owner's hands-on pass on a real Windows PC; `ks-suite-check` checks this.
+- **`known-limits`** (Kotlin workflow, from `v0.21.0`): one limit per line, placed under "Known limits" in the release notes. A line starting `windows: `, `mac: `, `android: ` or `google-tv: ` appears only in a release that includes that platform, with the prefix removed. StreamFlix, for example, lists software-only video conversion and no Quick Sync on Windows.
+- The landing page shows the same Beta label as the release notes.
+
+## Tauri: release tools on a DEV pin
+
+From `v0.21.0`. The Tauri release checks (`release-version.mjs`, `release-verify.mjs`) read the version from the app inside the `.dmg` (`Contents/Info.plist` of the `.app`), not a `Contents/app` path. A Tauri DEV build whose `ks-utility` pin is a `dev` commit, with callers at `@dev`, runs the tools from `ks-utility`'s `dev` branch, so a tools fix can be tried in a DEV build before it is tagged. A production release always runs the tools of the pinned tag.
+
 ## Gradle properties
-From `v0.21.0`. `gradle-properties` holds `name=value` words, separated by spaces or line breaks; each becomes `-Pname=value` on every Gradle call (tests and builds, every system). A value holds letters, digits and `_ . , : + / -`.
+From `v0.21.0`, for DEV builds only. `gradle-properties` holds `name=value` words, separated by spaces or line breaks; each becomes `-Pname=value` on every Gradle call (tests and builds, every system). A release and a production rehearsal refuse a value that is not empty, so no flag reaches production this way. A value holds letters, digits and `_ . , : + / -`.
 
 - Refused: `versionName`, `versionCode`, `ksVariant`, `ksDevVersion` (the workflow sets them); names starting `org.gradle.`, `systemProp.`, `android.`, `compose.` or `signing.`; names that look like a secret. The values are printed in the log and a notice.
 - With any property, a DEV build runs its tests itself: the app's CI built without them.
-- A release takes what the tagged `release.yml` gives; a tag push has no dispatch inputs.
+- A caller that sets it from a dispatch input gives an empty value on a tag push, which has none.
+
+## Build secrets
+From `v0.21.0`. An optional secret an app's build reads from the environment:
+
+| Secret | Variable the build reads |
+|---|---|
+| `TMDB_API_KEY` | `TMDB_API_KEY` (`ks-streamflix`, which ships its own TMDB key) |
+
+```yaml
+    secrets:
+      TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+```
+
+- Set only in the steps that build the APKs, AABs, dmgs and msis, and only for a tag push or a manual run: never in tests, verification or a pull request. The workflow never prints it.
+- A build that holds it runs with `--no-build-cache --no-configuration-cache`, so no cache that a later run or a pull request reads holds it. Such a DEV build is slower.
+- The app declares the variable as an input of the task that uses it (`providers.environmentVariable("TMDB_API_KEY")`), so an earlier test run without it does not leave the task up to date; it writes it into nothing but the app itself.
+- A key the app ships can be read out of the installer by anyone who has it.
 
 ## Tauri apps
 From `v0.14.0`. An app's `release.yml` calls `tauri-app-release-check.yml` first, then runs its own build jobs, each uploading its release files as artifacts, then calls `tauri-app-release-publish.yml`:

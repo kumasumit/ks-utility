@@ -102,6 +102,7 @@ on:
         default: ""
       gradle-properties:
         description: >-
+          DEV builds only (a release or production rehearsal refuses a value that is not empty).
           Gradle properties for every Gradle call of this workflow, as name=value, separated by
           spaces or line breaks (e.g. streamflix.trains=A). Printed in the log: never a secret.
           With any, a DEV build runs its tests itself (specs/release-workflow.md, "Gradle
@@ -173,6 +174,9 @@ on:
       DEV_KEY_ALIAS:
         required: false
       DEV_KEY_PASSWORD:
+        required: false
+      # Read by an app's build from the environment (specs/release-workflow.md, "Build secrets").
+      TMDB_API_KEY:
         required: false
 
 # Read-only by default. Only the draft, publish and discard jobs ask for write access, which the
@@ -380,8 +384,12 @@ jobs:
         id: props
         env:
           PROPERTIES: ${{ inputs.gradle-properties }}
+          PROD: ${{ steps.variant.outputs.prod }}
         run: |
           # gradle-properties script: begin
+          if [ "$PROD" != false ] && [ -n "$(tr -d '[:space:]' <<< "$PROPERTIES")" ]; then
+            echo "::error::gradle-properties is for DEV builds only: a release and a production rehearsal build the app as its own files say."; exit 1
+          fi
           args=()
           set -f
           for p in $(tr -d '\r' <<< "$PROPERTIES"); do
@@ -805,6 +813,7 @@ jobs:
           PLAY: ${{ inputs.play-build-type }}
           DEV_NAME: ${{ needs.version.outputs.dev_name }}
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+          TMDB_API_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.TMDB_API_KEY || '' }}
         run: |
           # The APK is always the release build (GitHub, with the in-app updater); the AAB is the
           # Google Play build when play-build-type is set.
@@ -813,7 +822,7 @@ jobs:
           [ -z "$MODULE" ] || tasks+=("$MODULE:assembleRelease" "$MODULE:$bundle")
           [ -z "$TV_MODULE" ] || tasks+=("$TV_MODULE:assembleRelease" "$TV_MODULE:$bundle")
           ./gradlew "${tasks[@]}" \
-            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS
+            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
 
       - name: Find the outputs
         id: out
@@ -1011,10 +1020,11 @@ jobs:
           APPS: ${{ needs.version.outputs.modules }}
           DEV_NAME: ${{ needs.version.outputs.dev_name }}
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+          TMDB_API_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.TMDB_API_KEY || '' }}
         run: |
           tasks=()
           while IFS= read -r module; do tasks+=("$module:packageReleaseDmg"); done < <(jq -r '.[] | ."mac-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
-          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS
+          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
       - name: Collect
         env:
           APPS: ${{ needs.version.outputs.modules }}
@@ -1135,10 +1145,11 @@ jobs:
           APPS: ${{ needs.version.outputs.modules }}
           DEV_NAME: ${{ needs.version.outputs.dev_name }}
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+          TMDB_API_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.TMDB_API_KEY || '' }}
         run: |
           tasks=()
           while IFS= read -r module; do tasks+=("$module:packageReleaseMsi"); done < <(jq -r '.[] | ."windows-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
-          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS
+          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
       - name: Collect
         env:
           APPS: ${{ needs.version.outputs.modules }}

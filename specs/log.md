@@ -1,5 +1,7 @@
 # 2026-11-30
 
+* **Update**: [Release workflow](release-workflow.md) "Beta platforms and known limits" and "Tauri: release tools on a DEV pin" (new, drafted in the orchestrator session).
+* **Update**: [Release workflow](release-workflow.md): `gradle-properties` is for DEV builds only; "Build secrets" (new): the optional `TMDB_API_KEY`.
 * **Update**: [Release workflow](release-workflow.md) "Desktop shrinking and start-up" and "Measuring" (new, for the next tag): the suite's budgets' shared part: `kotlin/desktop/`, `typescript/tools/measure.sh`, and "Size budgets" (`size-budgets`). The libVLC plugin list is the engine's, unchanged.
 * **Update**: [Release workflow](release-workflow.md): the rest of the faster DEV loop for the next tag: the `platforms` input, the Tauri DEV cache action and "The local DEV loop" (`typescript/tools/dev-loop.sh`); [ks-suite-check](suite-check.md) also checks the ref of ks-utility's actions.
 * **Update**: [One module per helper](plan-modules.md) implemented on `dev` for `v0.21.0`, the owner's decision to include it; [Usage](usage.md): the modules and TypeScript subpaths; [ks-suite-check](suite-check.md): published modules only, and no app depends on another.
