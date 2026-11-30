@@ -355,13 +355,18 @@ function intlVectors() {
     plural[lang] = VECTOR_NUMBERS.map((n) => pr.select(Number(n)));
     format[lang] = VECTOR_NUMBERS.map((n) => nf.format(Number(n)));
   }
-  return { note: "Generated from Intl by typescript/test/lang.test.ts (UPDATE_VECTORS=1 npm test). Do not edit.", numbers: VECTOR_NUMBERS, plural, format };
+  return { note: "Generated from Intl by typescript/test/lang.test.ts (UPDATE_VECTORS=1 npm test). Do not edit.", cldr: process.versions.cldr, numbers: VECTOR_NUMBERS, plural, format };
 }
 
-test("the Kotlin translator's expected values are what Intl says", () => {
+test("the Kotlin translator's expected values are what Intl says", (t) => {
   const file = new URL("kotlin/utility-lang/src/test/resources/intl-vectors.json", root);
   const now = JSON.stringify(intlVectors(), null, 1) + "\n";
   if (process.env.UPDATE_VECTORS) writeFileSync(file, now);
+  // Intl's words come from the CLDR data this Node was built with (Homebrew's differs from
+  // nodejs.org's of the same version), so only the same data can be compared. The Kotlin tests
+  // check the Kotlin rules against the recorded values everywhere.
+  const cldr = JSON.parse(readFileSync(file, "utf8")).cldr;
+  if (cldr !== process.versions.cldr) return t.skip(`the values were made with CLDR ${cldr}; this Node has ${process.versions.cldr}`);
   assert.equal(readFileSync(file, "utf8"), now, "run UPDATE_VECTORS=1 npm test after a Node update, then fix the Kotlin rules");
 });
 

@@ -357,6 +357,21 @@ From `v0.21.0` (the suite's [size, start-up and CPU budgets](https://github.com/
 
 With several desktop apps, the file infix goes before the key (`"server:macosArm64Dmg"`). A DEV build fails when a file is more than 5% over its figure; the fix is a smaller file, or a commit that says why and updates the figure. A release and a production rehearsal only report it. A file with no figure is named, never failed. Without the input nothing is checked: an app turns it on once its budgets are confirmed. Only APKs, dmgs and msis are judged, in the Kotlin workflow. A production rehearsal's signed APKs are encrypted as artifacts, so it measures the desktop files only.
 
+## Desktop shrinking and start-up
+From `v0.21.0`, shared parts of the suite's [size, start-up and CPU budgets](https://github.com/kumasumit/ks-suite/blob/main/specs/performance-budgets.md) for Compose Desktop apps. An app takes each one itself, in DEV and production alike, and measures before and after.
+
+| File | What an app does with it |
+|---|---|
+| `kotlin/desktop/proguard-desktop.pro` | `buildTypes.release.proguard { isEnabled.set(true); obfuscate.set(false); configurationFiles.from(rootProject.file("ks-utility/kotlin/desktop/proguard-desktop.pro")) }`, with its own rules in its own file |
+| `kotlin/desktop/class-sharing.gradle.kts` | `apply(from = rootProject.file("ks-utility/kotlin/desktop/class-sharing.gradle.kts"))` in each desktop module: writes the runtime's class-data-sharing archive, so the app starts faster and the installer is larger |
+
+- Measured on a small Compose app on the owner's Mac (2026-11-30, JDK 17): start to exit 222 ms with the archive, 238 ms without (median of 11); the archive is 11.8 MB before compression. A real app's gain and installer size are to be measured; take it only where the gain is worth the size.
+- Tried on macOS only; Windows has not run it.
+- The Java modules (`modules(...)`) differ per app and stay in its build file. The libVLC plugin list is the playback engine's (`VlcPluginPolicy`); cutting it further waits for the measurements and tests with each app's formats.
+
+## Measuring
+From `v0.21.0`: `typescript/tools/measure.sh` prints, as JSON, an app's cold start (`cold-start`) and CPU use (`cpu`) on an Android device or Google TV, a Mac process's CPU use (`mac-cpu`) and file sizes (`size`). Time to the first window or frame on the desktop is the app's own to measure (it needs the app's marks).
+
 ## The local DEV loop
 From `v0.21.0`: `typescript/tools/dev-loop.sh`, the inner loop of the suite's [Fast DEV loop](https://github.com/kumasumit/ks-suite/blob/main/specs/dev-loop.md), made from KS JaiPlayer's script. It tests what changed, builds the DEV variant on the Mac and installs it on the Mac, phone and Google TV; `--ci` installs a CI DEV build after checking `SHA256SUMS`. An app adds two files:
 

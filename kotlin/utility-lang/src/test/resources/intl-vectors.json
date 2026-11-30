@@ -1,5 +1,6 @@
 {
  "note": "Generated from Intl by typescript/test/lang.test.ts (UPDATE_VECTORS=1 npm test). Do not edit.",
+ "cldr": "49.0",
  "numbers": [
   "0",
   "1",
