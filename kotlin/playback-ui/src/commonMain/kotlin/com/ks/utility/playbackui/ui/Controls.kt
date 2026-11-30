@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.ks.utility.playbackui.ui
 
 import androidx.compose.foundation.background
@@ -7,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -63,6 +69,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.SEEK_STEP_MS
@@ -77,10 +85,10 @@ import com.ks.utility.playbackui.player.PlayerController
 import com.ks.utility.playbackui.player.formatPlaybackTime
 import com.ks.utility.playbackui.player.formatSpeed
 import com.ks.utility.playbackui.resources.*
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
-import kotlinx.coroutines.delay
 
 /** What the control layouts share. */
 internal class ControlsScope(
@@ -151,7 +159,10 @@ private fun ControlsScope.TvControls() {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
                 Transport(Modifier, small = 72, smallIcon = 32, large = 88, largeIcon = 38, gap = 20, largeFilled = false)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.px), verticalAlignment = Alignment.CenterVertically) { Chips() }
+                FlowRow(
+                    Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(12.px, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(12.px),
+                ) { Chips() }
             }
         }
     }
@@ -163,16 +174,53 @@ private fun ControlsScope.Chips() {
     state.sound?.takeIf { config.soundMenu }?.let {
         Chip(stringResource(it.playing.title), PlayerIcons.Effects, stringResource(Res.string.player_sound), opener(Menu.Sound)) { open(Menu.Sound) }
     }
-    if (config.trackMenus && playback.audioTracks.size > 1) {
-        val name = audioName(state) ?: stringResource(Res.string.player_audio)
-        Chip(name, PlayerIcons.Volume, stringResource(Res.string.player_audio), opener(Menu.Audio)) { open(Menu.Audio) }
-    }
+    if (config.trackMenus) AudioButton(opener(Menu.Audio), height = 56.px, fontSize = 20.text, padding = 20.px, icon = PlayerIcons.Volume)
     if (hasSubtitles()) {
         Chip(subtitleName(state), PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), opener(Menu.Subtitles)) { open(Menu.Subtitles) }
     }
     if (config.speedMenu) Chip(formatSpeed(playback.speed), null, stringResource(Res.string.player_speed), opener(Menu.Speed)) { open(Menu.Speed) }
     if (config.episodeMenu && list != null) {
         Chip(null, PlayerIcons.Episodes, stringResource(Res.string.player_episodes), opener(Menu.Episodes)) { open(Menu.Episodes) }
+    }
+}
+
+/**
+ * The audio button, always there: "Audio · Hindi" and how many tracks there are. With one it is
+ * faded, and still opens the list that shows it.
+ */
+@Composable
+private fun ControlsScope.AudioButton(
+    modifier: Modifier, height: Dp, fontSize: TextUnit, padding: Dp, icon: ImageVector? = null, corner: Dp = 100.dp,
+    background: Color = Overlay.button,
+) {
+    val count = playback.audioTracks.size
+    val audio = stringResource(Res.string.player_audio)
+    val text = audioName(state)?.let { "$audio · $it" } ?: audio
+    val tracks = if (count > 0) pluralStringResource(Res.plurals.player_track_count, count, count.toString()) else null
+    Pill(
+        text, { if (count > 0) open(Menu.Audio) }, modifier, icon = icon, label = listOfNotNull(text, tracks).joinToString(", "),
+        height = height, fontSize = fontSize, corner = corner, background = background, weight = FontWeight.Medium, padding = padding,
+        badge = tracks, dimmed = count < 2,
+    )
+}
+
+/** A phone's audio, subtitles and sound, each named, wrapping when the line is full. */
+@Composable
+private fun ControlsScope.PhoneChoices(modifier: Modifier, side: Alignment.Horizontal) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp, side), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (config.trackMenus) AudioButton(Modifier, height = 40.dp, fontSize = 13.text, padding = 12.dp)
+        if (hasSubtitles()) {
+            val subtitles = stringResource(Res.string.player_subtitles)
+            val count = listedSubtitles(state).size
+            Pill(
+                subtitles, { open(Menu.Subtitles) }, label = subtitles, height = 40.dp, fontSize = 13.text, weight = FontWeight.Medium,
+                padding = 12.dp, badge = count.takeIf { it > 0 }?.toString(),
+            )
+        }
+        if (config.soundMenu && state.sound != null) {
+            val sound = stringResource(Res.string.player_sound)
+            Pill(sound, { open(Menu.Sound) }, label = sound, height = 40.dp, fontSize = 13.text, weight = FontWeight.Medium, padding = 12.dp)
+        }
     }
 }
 
@@ -235,7 +283,8 @@ private const val CATCH_UP_WAIT_MS = 3_000L
 private fun ControlsScope.PhoneControls() {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Held upright, the title has a line of its own under the buttons and the play buttons sit closer.
-        val upright = maxWidth < UPRIGHT_BELOW
+        val wide = maxWidth
+        val upright = wide < UPRIGHT_BELOW
         val name: @Composable (Modifier) -> Unit = { m ->
             Column(m) {
                 Text(title, color = Color.White, fontSize = 16.text, fontWeight = FontWeight.SemiBold, maxLines = if (upright) 2 else 1, overflow = TextOverflow.Ellipsis)
@@ -249,15 +298,17 @@ private fun ControlsScope.PhoneControls() {
             if (upright) Spacer(Modifier.weight(1f)) else name(Modifier.weight(1f).padding(start = 4.dp))
             slots.top(this, state)
             slots.extras(this, state)
-            if (config.soundMenu && state.sound != null) PlayerControlButton(PlayerIcons.Effects, stringResource(Res.string.player_sound), { open(Menu.Sound) })
-            if (config.trackMenus && playback.audioTracks.size > 1) PlayerControlButton(PlayerIcons.Volume, stringResource(Res.string.player_audio), { open(Menu.Audio) })
-            if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })
+            // Held upright they have a line of their own below the title.
+            if (!upright) PhoneChoices(Modifier.widthIn(max = wide * 0.6f), Alignment.End)
             if (config.speedMenu) {
                 Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 48.dp, fontSize = 15.text, background = Color.Transparent, padding = 10.dp)
             }
             if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, stringResource(Res.string.player_episodes), { open(Menu.Episodes) })
         }
-        if (upright) name(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 4.dp))
+        if (upright) {
+            name(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 4.dp))
+            PhoneChoices(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp), Alignment.Start)
+        }
         if (config.gestures) {
             Text(stringResource(Res.string.player_double_tap), Modifier.padding(start = 24.dp, top = 12.dp), color = Overlay.softer, fontSize = 12.text)
         }
@@ -319,10 +370,7 @@ private fun ControlsScope.DesktopControls() {
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
                 Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (config.soundMenu && state.sound != null) PlayerControlButton(PlayerIcons.Effects, stringResource(Res.string.player_sound), { open(Menu.Sound) })
-                    if (config.trackMenus && playback.audioTracks.size > 1) {
-                        val name = audioName(state) ?: stringResource(Res.string.player_audio)
-                        Pill(name, { open(Menu.Audio) }, label = stringResource(Res.string.player_audio), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 10.dp)
-                    }
+                    if (config.trackMenus) AudioButton(Modifier, height = 40.dp, fontSize = 14.text, padding = 10.dp, corner = 8.dp, background = Color.Transparent)
                     if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })
                     if (config.speedMenu) {
                         Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 8.dp)

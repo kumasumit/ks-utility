@@ -445,6 +445,38 @@ class ScreenTest {
         }
     }
 
+    @Test fun theAudioButtonIsThereWithOneTrackAndOpensTheList() {
+        val one = state.copy(playback = playing.copy(audioTracks = listOf(Track(7, language = "en")), audioTrackId = 7))
+        // A tap on it opens the list, which pauses.
+        Screen(PlayerFormFactor.Phone, one, pause = true).use { s ->
+            s.frames(40)
+            s.drag(Offset(470f, 32f)); s.frames(30)
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.TogglePlay), s.actions)
+        }
+        // The pictures: many buttons on an upright phone, in both languages, must stay on the screen.
+        val before = Locale.getDefault()
+        try {
+            for (language in listOf("en", "hi")) {
+                Locale.setDefault(Locale.forLanguageTag(language))
+                for ((name, shown) in listOf("one" to one, "two" to state)) {
+                    draw("audio-$name-$language", PlayerFormFactor.Phone, shown)
+                    draw("audio-$name-$language", PlayerFormFactor.Tv, shown)
+                    draw("audio-$name-$language", PlayerFormFactor.Desktop, shown)
+                    ImageComposeScene(360, 780, Density(1f)) {
+                        ThemedPlayer(shown, {}, PlayerConfig(PlayerFormFactor.Phone, reduceMotion = true, episodeMenu = true), PlayerSlots(video = { m, _ -> Box(m.background(Color(0xFF45546A))) }, extras = { PlayerControlButton(PlayerIcons.Settings, "App", {}) }), Modifier.fillMaxSize())
+                    }.let { scene ->
+                        var time = 0L
+                        repeat(30) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+                        File("build/screens").apply { mkdirs() }.resolve("phone-upright-audio-$name-$language.png").writeBytes(checkNotNull(scene.render(time).encodeToData(EncodedImageFormat.PNG)).bytes)
+                        scene.close()
+                    }
+                }
+            }
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
     @Test fun resumeHasTheFocusSoOkResumes() {
         for (form in listOf(PlayerFormFactor.Tv, PlayerFormFactor.Desktop)) {
             Screen(form, state.copy(resume = ResumePrompt(754_000, 2_080_000))).use { s ->

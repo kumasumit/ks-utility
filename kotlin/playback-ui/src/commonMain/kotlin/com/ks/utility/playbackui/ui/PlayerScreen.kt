@@ -494,7 +494,7 @@ private fun Player(
         hint?.takeUnless { level is GestureHint.Brightness || level is GestureHint.Volume }?.let {
             // A long press lasts, so its badge stays above the middle buttons.
             // Held upright, below the title, which has lines of its own there.
-            val place = if (it == GestureHint.Fast) Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 168.dp else 64.dp)
+            val place = if (it == GestureHint.Fast) Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 250.dp else 64.dp)
             else Modifier.align(Alignment.Center)
             GestureHintBadge(it, place)
         }

@@ -1,5 +1,7 @@
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -125,11 +127,21 @@ internal fun Pill(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, label: String? = null,
     height: Dp, fontSize: androidx.compose.ui.unit.TextUnit, corner: Dp = 100.dp, background: Color = Overlay.button,
     weight: FontWeight = FontWeight.SemiBold, padding: Dp = 24.px,
+    /** A count in a small pill after the words. */
+    badge: String? = null,
+    /** Faded: there is nothing to choose between, though it can still be opened. */
+    dimmed: Boolean = false,
 ) {
     Pressable(onClick, modifier.defaultMinSize(minWidth = height, minHeight = height), corner, background, label = label) {
-        Row(Modifier.padding(horizontal = padding), horizontalArrangement = Arrangement.spacedBy(10.px), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.alpha(if (dimmed) 0.55f else 1f).padding(horizontal = padding), horizontalArrangement = Arrangement.spacedBy(10.px), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) Icon(icon, null, Modifier.size(24.px))
-            Text(text, fontSize = fontSize, fontWeight = weight, maxLines = 1)
+            Text(text, Modifier.weight(1f, fill = false), fontSize = fontSize, fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            badge?.let {
+                Text(
+                    it, Modifier.clip(RoundedCornerShape(10.px)).background(LocalContentColor.current.copy(alpha = 0.16f)).padding(horizontal = 7.px, vertical = 2.px),
+                    fontSize = fontSize * 0.8f, maxLines = 1,
+                )
+            }
         }
     }
 }
