@@ -14,7 +14,8 @@ tags: [progress]
   - [Release workflow](release-workflow.md): one Mac job per Kotlin release (build, then verify the dmg), a named "macOS runner" failure when none comes, and the engine's Mac check left out of the release pull request (`ce3e477`).
   - The Windows build makes the app image the version check reads (`5f4f96f`).
   - A DEV build fails on the release's version check, allowing for its own DEV version (`5b01922`).
-- **Not yet verified:** none of these three has run in an app's build. Try them in a DEV build with the app pinned at the `dev` commit and its caller at `@dev`.
+- **Checked:** CI, and the Playback engine check on all three systems at `5b01922` (run 46473333804, the Mac job on its runner).
+- **Not yet verified:** the release workflow's changes have not run in an app's build. Try them in a DEV build with the app pinned at the `dev` commit and its caller at `@dev`.
 
 ## Phase 2
 
