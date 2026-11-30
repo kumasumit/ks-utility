@@ -357,7 +357,7 @@ class ScreenTest {
 
     @Test fun aPanelPausesPlaybackAndClosingItPlaysOn() {
         val paused = state.copy(playback = playing.copy(status = PlaybackStatus.Paused))
-        for (menu in listOf(Menu.Audio, Menu.Subtitles, Menu.Speed, Menu.Sound)) {
+        for (menu in listOf(Menu.Audio, Menu.Subtitles, Menu.Speed)) {
             Screen(PlayerFormFactor.Tv, state, menu, pause = true).use { s ->
                 s.frames(30)
                 assertEquals(listOf<PlayerEvent>(PlayerEvent.TogglePlay), s.actions, "$menu opens")
@@ -385,17 +385,17 @@ class ScreenTest {
             s.drag(Offset(20f, 200f)); s.frames(30)
             assertEquals(listOf<PlayerEvent>(PlayerEvent.TogglePlay, PlayerEvent.TogglePlay), s.actions)
         }
-        // Another video by then, the list of episodes, and an app that switched it off: left alone.
+        // Another video by then, the list of episodes, the Sound panel, and an app that switched it off: left alone.
         Screen(PlayerFormFactor.Tv, state, Menu.Audio, pause = true).use { s ->
             s.frames(30)
             s.shown = paused.copy(playback = paused.playback.copy(media = MediaRef("file:///e5.mkv", "e5.mkv")))
             s.press(Key.Back); s.frames(30)
             assertEquals(1, s.actions.size, "${s.actions}")
         }
-        for ((menu, on) in listOf(Menu.Episodes to true, Menu.Audio to false)) {
+        for ((menu, on) in listOf(Menu.Episodes to true, Menu.Sound to true, Menu.Audio to false)) {
             Screen(PlayerFormFactor.Tv, state, menu, pause = on).use { s ->
-                s.frames(30)
-                assertEquals(emptyList<PlayerEvent>(), s.actions, "$menu, $on")
+                s.frames(30); s.press(Key.Back); s.frames(30)
+                assertFalse(PlayerEvent.TogglePlay in s.actions, "$menu, $on: ${s.actions}")
             }
         }
     }

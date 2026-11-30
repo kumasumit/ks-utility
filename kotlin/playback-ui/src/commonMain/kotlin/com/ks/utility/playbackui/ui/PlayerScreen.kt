@@ -228,7 +228,8 @@ private fun Player(
     val showControls = controlsShown && !modal && !config.inPictureInPicture && card == null
 
     PauseWhilePanelOpen(
-        open = config.pauseWhilePanelOpen && menu != null && menu != Menu.Episodes, question = question,
+        // The Sound panel plays on: its modes are judged by ear.
+        open = config.pauseWhilePanelOpen && menu in setOf(Menu.Audio, Menu.Subtitles, Menu.Speed), question = question,
         playback = { latest.playback }, toggle = { send(PlayerEvent.TogglePlay) },
     )
 

@@ -61,8 +61,9 @@ public class PlayerConfig(
     public val titleBarInset: Dp = 0.dp,
     public val brightness: BrightnessControl? = null,
     /**
-     * Playback pauses while the audio, subtitle, speed or sound panel is open, and goes on when
-     * it closes if it was playing before. The screen does this with [PlayerEvent.TogglePlay].
+     * Playback pauses while the audio, subtitle or speed panel is open, and goes on when it
+     * closes if it was playing before. The screen does this with [PlayerEvent.TogglePlay]. The
+     * Sound panel does not pause: its modes are judged by ear.
      */
     public val pauseWhilePanelOpen: Boolean = true,
 )
