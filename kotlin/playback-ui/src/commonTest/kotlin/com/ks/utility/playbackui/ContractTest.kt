@@ -9,7 +9,10 @@ import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.Track
 import com.ks.utility.playbackengine.player.playbackSpeeds
 import com.ks.utility.playbackui.testkit.FakeEngine
-import com.ks.utility.playbackui.ui.subtitleFileExtension
+import com.ks.utility.playbackui.ui.SubtitleLine
+import com.ks.utility.playbackui.ui.letterJump
+import com.ks.utility.playbackui.ui.spokenLanguage
+import com.ks.utility.playbackui.ui.subtitleLines
 import com.ks.utility.playbackui.ui.trackNames
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -93,13 +96,43 @@ class ContractTest {
         assertEquals(listOf(0.25f, 0.5f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f, 3.25f, 3.5f, 3.75f, 4f), playbackSpeeds)
     }
 
-    @Test fun tracksAreNamedLanguageFirstAndNeverAlike() {
-        val names = trackNames(listOf("hin" to null, "en" to "SDH", "en" to "English", "hin" to "Hindi", null to "Commentary", null to null, "und" to null)) { "Track $it" }
+    @Test fun tracksAreNamedByLanguageOnlyAndNumberedWhenShared() {
+        val names = trackNames(listOf("hin", "en", "hi", "ta", null, "und")) { "Track $it" }
         assertEquals(names.size, names.toSet().size, names.toString())
-        assertTrue(names[1].endsWith(" · SDH"), names.toString())
-        assertTrue(names[0].endsWith("(1)") && names[3].endsWith("(2)"), names.toString())
-        assertEquals(listOf("Commentary", "Track 6", "Track 7"), names.takeLast(3))
-        assertEquals("srt", subtitleFileExtension("file:///a/b.en.SRT?x=1"))
+        assertTrue(names[0].endsWith(" 1") && names[2].endsWith(" 2") && names[0].dropLast(2) == names[2].dropLast(2), names.toString())
+        assertFalse(names[1].last().isDigit())
+        assertEquals(listOf("Track 5", "Track 6"), names.takeLast(2))
+    }
+
+    private val many = listOf("zh", "ar", "hi", "zh", "en", "da", "hi", "zh", "de", null).mapIndexed { i, code -> "t$i" to code }
+
+    private fun lines(open: Set<String> = emptySet()) = subtitleLines(many, listOf("hi", "en"), open) { "Track $it" }
+
+    private fun SubtitleLine.name() = when (this) {
+        SubtitleLine.Off -> "off"
+        is SubtitleLine.Heading -> if (yours) "yours" else "all"
+        is SubtitleLine.One -> if (under) "- $id" else id
+        is SubtitleLine.Several -> "$name x$count"
+    }
+
+    @Test fun offThenYourLanguagesThenEveryOtherAToZWithOneLineEach() {
+        val chinese = spokenLanguage("zh")!!
+        // In the interface's language: Arabic, Chinese, Danish, German; unnamed tracks last.
+        assertEquals(listOf("off", "yours", "t2", "t6", "t4", "all", "t1", "$chinese x3", "t5", "t8", "t9"), lines().map { it.name() })
+        assertEquals(listOf("off", "yours", "t2", "t6", "t4", "all", "t1", "$chinese x3", "- t0", "- t3", "- t7", "t5", "t8", "t9"), lines(setOf(chinese)).map { it.name() })
+        // Without any of the viewer's languages there is nothing to set the others apart from.
+        assertTrue(subtitleLines(listOf("a" to "da", "b" to "de"), listOf("hi"), emptySet()) { "" }.none { it is SubtitleLine.Heading })
+    }
+
+    @Test fun leftAndRightJumpALetter() {
+        val l = lines()
+        // From the top and the viewer's own lines, Right goes to the first of all languages.
+        assertEquals(6, letterJump(l, 0, forward = true))
+        assertEquals(6, letterJump(l, 3, forward = true))
+        assertEquals(7, letterJump(l, 6, forward = true))
+        assertEquals(8, letterJump(l, 7, forward = true))
+        assertEquals(7, letterJump(l, 8, forward = false))
+        assertEquals(null, letterJump(l, 6, forward = false))
     }
 
     @Test fun whichSavedPositionsAreAskedAbout() {

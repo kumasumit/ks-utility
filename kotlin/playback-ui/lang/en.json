@@ -64,7 +64,6 @@
   "player.introEnds": "Intro ends {time}",
   "player.recapEnds": "Recap ends {time}",
   "player.doubleTap": "Double-tap a side: ±10 s",
-  "player.fromFile": "from file (.{extension})",
   "player.back": "Back",
   "player.keyboard": "Keyboard",
   "player.keyPlay": "Play / pause",
@@ -111,5 +110,12 @@
   "sound.khz": "{value} kHz",
   "sound.auto.descriptionTone": "Auto: Original for videos, Music for songs",
   "sound.reset": "Reset",
-  "sound.customRow": "Custom equalizer…"
+  "sound.customRow": "Custom equalizer…",
+  "player.yourLanguages": "Your languages",
+  "player.allLanguages": "All languages",
+  "player.trackCount": {
+    "one": "{count} track",
+    "other": "{count} tracks"
+  },
+  "player.listHint": "A to Z · ▲▼ move · ◀▶ jump a letter"
 }

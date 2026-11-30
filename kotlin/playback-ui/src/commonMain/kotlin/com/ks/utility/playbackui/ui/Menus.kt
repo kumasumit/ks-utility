@@ -33,10 +33,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import com.ks.utility.playbackui.PlayerFormFactor
+import androidx.compose.ui.unit.dp
 import com.ks.utility.playbackengine.player.MAX_SPEED
 import com.ks.utility.playbackengine.player.MIN_SPEED
 import com.ks.utility.playbackengine.player.playbackSpeeds
-import com.ks.utility.playbackui.ExternalSubtitle
 import com.ks.utility.playbackui.PlayerConfig
 import com.ks.utility.playbackui.PlayerEvent
 import com.ks.utility.playbackui.PlayerUiState
@@ -49,45 +50,44 @@ import org.jetbrains.compose.resources.stringResource
 internal enum class Menu { Speed, Audio, Subtitles, Episodes, Sound }
 
 /** One line of a list: what it says, a quieter note after it, whether it is the one in use. */
-internal data class Choice(val name: String, val note: String? = null, val selected: Boolean, val event: PlayerEvent)
+internal data class Choice(val name: String, val selected: Boolean, val event: PlayerEvent)
 
-@Composable
-private fun unnamedTrack(): (Int) -> String {
-    val pattern = stringResource(Res.string.player_track, "%n%")
-    return { pattern.replace("%n%", it.toString()) }
+private const val TRACK = "track:"
+private const val FILE = "file:"
+
+/** The subtitle tracks as the list takes them: the engine's, then the outside files not loaded yet. */
+internal fun listedSubtitles(state: PlayerUiState): List<ListedTrack> =
+    state.playback.subtitleTracks.map { t ->
+        // A loaded outside file is named as the app names it.
+        ListedTrack(TRACK + t.id, state.loadedSubtitles[t.id]?.language ?: t.language)
+    } + state.outsideSubtitles.map { ListedTrack(FILE + it.uri, it.language) }
+
+internal fun selectedSubtitle(state: PlayerUiState): String? = state.playback.subtitleTrackId?.let { TRACK + it }
+
+/** The event a line of the subtitle list stands for. */
+internal fun subtitleEvent(id: String?): PlayerEvent = when {
+    id == null -> PlayerEvent.SelectSubtitleTrack(null)
+    id.startsWith(FILE) -> PlayerEvent.SelectOutsideSubtitle(id.removePrefix(FILE))
+    else -> PlayerEvent.SelectSubtitleTrack(id.removePrefix(TRACK).toInt())
 }
 
-internal fun subtitleFileExtension(uri: String): String = uri.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()
+internal fun listedAudio(state: PlayerUiState): List<ListedTrack> = state.playback.audioTracks.map { ListedTrack(it.id.toString(), it.language) }
 
-/** The audio tracks, as the list and the button name them. */
+/** What the audio button says: the chosen track's name. */
 @Composable
-internal fun audioChoices(state: PlayerUiState): List<Choice> {
+internal fun audioName(state: PlayerUiState): String? {
     val tracks = state.playback.audioTracks
-    val names = trackNames(tracks.map { it.language to it.name }, unnamedTrack())
-    return tracks.mapIndexed { i, t -> Choice(names[i], selected = t.id == state.playback.audioTrackId, event = PlayerEvent.SelectAudioTrack(t.id)) }
+    val names = trackNames(tracks.map { it.language }, unnamedTrack())
+    return names.getOrNull(tracks.indexOfFirst { it.id == state.playback.audioTrackId })
 }
 
-/** Off, then every subtitle track, then the outside files not loaded yet. */
+/** What the subtitle button says: the chosen track's name, or Off. */
 @Composable
-internal fun subtitleChoices(state: PlayerUiState): List<Choice> {
-    val tracks = state.playback.subtitleTracks
-    val outside: List<Pair<Int?, ExternalSubtitle>> =
-        tracks.mapNotNull { t -> state.loadedSubtitles[t.id]?.let { t.id to it } } + state.outsideSubtitles.map { null to it }
-    val inside = tracks.filter { it.id !in state.loadedSubtitles }
-    // Named together, so that no two lines read the same.
-    val names = trackNames(inside.map { it.language to it.name } + outside.map { it.second.language to it.second.label }, unnamedTrack())
-    val off = Choice(stringResource(Res.string.player_subtitles_off), selected = state.playback.subtitleTrackId == null, event = PlayerEvent.SelectSubtitleTrack(null))
-    val own = inside.mapIndexed { i, t -> Choice(names[i], selected = t.id == state.playback.subtitleTrackId, event = PlayerEvent.SelectSubtitleTrack(t.id)) }
-    val files = outside.mapIndexed { i, (id, file) ->
-        val extension = subtitleFileExtension(file.uri)
-        Choice(
-            names[inside.size + i],
-            note = if (extension.isEmpty()) null else stringResource(Res.string.player_from_file, extension),
-            selected = id != null && id == state.playback.subtitleTrackId,
-            event = if (id != null) PlayerEvent.SelectSubtitleTrack(id) else PlayerEvent.SelectOutsideSubtitle(file.uri),
-        )
-    }
-    return listOf(off) + own + files
+internal fun subtitleName(state: PlayerUiState): String {
+    val tracks = listedSubtitles(state)
+    val names = trackNames(tracks.map { it.language }, unnamedTrack())
+    val selected = selectedSubtitle(state)
+    return names.getOrNull(tracks.indexOfFirst { it.id == selected }) ?: stringResource(Res.string.player_subtitles_off)
 }
 
 /** The list that is open, over a dimmed picture: speeds at the left, the others at the right. */
@@ -102,15 +102,29 @@ internal fun BoxScope.MenuPanel(
         state.sound?.let { SoundPanel(it, equalizer, showEqualizer, send) }
         return
     }
+    if (menu == Menu.Audio || menu == Menu.Subtitles) {
+        // A phone is low: the list takes nearly all of its height.
+        val phone = config.formFactor == PlayerFormFactor.Phone
+        val side = Modifier.align(Alignment.CenterEnd)
+            .padding(horizontal = if (phone) 8.dp else 40.px, vertical = if (phone) 8.dp else 32.px)
+            .width(if (phone) 420.dp else 540.px).fillMaxHeight()
+        if (menu == Menu.Audio) {
+            AudioPanel(listedAudio(state), state.playback.audioTrackId?.toString(), { send(PlayerEvent.SelectAudioTrack(it.toInt())); close() }, side)
+        } else {
+            SubtitlePanel(
+                listedSubtitles(state), selectedSubtitle(state), { send(subtitleEvent(it)); close() }, config.subtitleLanguages, side,
+                add = if (config.addSubtitle) ({ send(PlayerEvent.AddSubtitle); close() }) else null,
+            )
+        }
+        return
+    }
     val speed = state.playback.speed
     val choices = when (menu) {
         Menu.Speed -> playbackSpeeds.map {
             val normal = if (it == 1f) "  ·  ${stringResource(Res.string.player_speed_normal)}" else ""
             Choice(formatSpeed(it) + normal, selected = kotlin.math.abs(speed - it) < 0.001f, event = PlayerEvent.SetSpeed(it))
         }
-        Menu.Audio -> audioChoices(state)
-        Menu.Subtitles -> subtitleChoices(state)
-        Menu.Sound -> emptyList()
+        Menu.Audio, Menu.Subtitles, Menu.Sound -> emptyList()
         Menu.Episodes -> state.episodes?.let { list ->
             list.items.mapIndexed { i, item -> Choice("${i + 1}.  ${item.title}", selected = i == list.index, event = PlayerEvent.PlayEpisode(item.id)) }
         }.orEmpty()
@@ -166,12 +180,6 @@ internal fun BoxScope.MenuPanel(
                 }
             }
         }
-        if (menu == Menu.Subtitles && config.addSubtitle) {
-            Row2(Choice(stringResource(Res.string.player_subtitle_add), selected = false, event = PlayerEvent.AddSubtitle), Modifier) {
-                send(PlayerEvent.AddSubtitle)
-                close()
-            }
-        }
     }
 }
 
@@ -182,7 +190,6 @@ private fun Row2(choice: Choice, modifier: Modifier, onClick: () -> Unit) {
         val colour = if (choice.selected && normal) Overlay.accentText(MaterialTheme.colorScheme.primary) else LocalContentColor.current
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.px), verticalAlignment = Alignment.CenterVertically) {
             Text(choice.name, color = colour, fontSize = 21.text, fontWeight = FontWeight.Medium, maxLines = 1)
-            choice.note?.let { Text("  · $it", color = if (normal) Overlay.faint else colour, fontSize = 16.text, maxLines = 1) }
             Spacer(Modifier.weight(1f))
             if (choice.selected) Text("✓", color = colour, fontSize = 21.text)
         }

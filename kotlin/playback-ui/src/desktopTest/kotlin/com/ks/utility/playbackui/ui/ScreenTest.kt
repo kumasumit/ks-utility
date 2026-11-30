@@ -74,7 +74,7 @@ class ScreenTest {
         private var time = 0L
         val scene = ImageComposeScene(size.first, size.second, Density(size.third)) {
             ThemedPlayer(
-                state, { events += it }, PlayerConfig(form, reduceMotion = true, fullScreenButton = true),
+                state, { events += it }, PlayerConfig(form, reduceMotion = true, fullScreenButton = true, subtitleLanguages = listOf("hi", "en")),
                 PlayerSlots(
                     video = { m, _ -> Box(m.background(Color(0xFF45546A))) },
                     extras = { PlayerControlButton(PlayerIcons.Settings, "App", {}) },
@@ -207,6 +207,37 @@ class ScreenTest {
             s.frames(40)
             s.key(Key.AltLeft, KeyEventType.KeyDown); s.key(Key.AltLeft, KeyEventType.KeyUp)
             assertEquals(listOf<PlayerEvent>(PlayerEvent.CompareSound(true), PlayerEvent.CompareSound(false)), s.actions)
+        }
+    }
+
+    private val many = playing.copy(
+        subtitleTracks = listOf("hi", "hi", "en", "en", "ar", "zh", "zh", "zh", "da", "nl", "fi", "fr", "de", "el", "he", "hu", "id", "it", "ja", "ko", "ms", "no", "pl", "pt")
+            .mapIndexed { i, code -> Track(100 + i, language = code) },
+        subtitleTrackId = 100,
+    )
+
+    @Test fun theGroupedSubtitleListDrawsAndMovesByLetter() {
+        val before = Locale.getDefault()
+        Locale.setDefault(Locale.ENGLISH)
+        try {
+            val long = state.copy(playback = many, outsideSubtitles = emptyList())
+            for (form in PlayerFormFactor.entries) draw("subtitles-many", form, long, Menu.Subtitles)
+            Screen(PlayerFormFactor.Tv, long, Menu.Subtitles).use { s ->
+                s.frames(40)
+                // Right: the first of all languages (Arabic). Right again: Chinese, which opens.
+                s.press(Key.DirectionRight); s.press(Key.DirectionCenter)
+                assertEquals(listOf<PlayerEvent>(PlayerEvent.SelectSubtitleTrack(104)), s.actions)
+            }
+            Screen(PlayerFormFactor.Tv, long, Menu.Subtitles).use { s ->
+                s.frames(40)
+                s.press(Key.DirectionRight); s.press(Key.DirectionRight)
+                s.press(Key.DirectionCenter)
+                assertEquals(emptyList<PlayerEvent>(), s.actions, "a language with several tracks opens, choosing nothing")
+                s.press(Key.DirectionDown); s.press(Key.DirectionCenter)
+                assertEquals(listOf<PlayerEvent>(PlayerEvent.SelectSubtitleTrack(105)), s.actions)
+            }
+        } finally {
+            Locale.setDefault(before)
         }
     }
 

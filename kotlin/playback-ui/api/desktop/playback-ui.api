@@ -157,8 +157,8 @@ public abstract interface class com/ks/utility/playbackui/PlaybackMarks {
 
 public final class com/ks/utility/playbackui/PlayerConfig {
 	public static final field $stable I
-	public synthetic fun <init> (Lcom/ks/utility/playbackui/PlayerFormFactor;ZZZZZZZZZZZZFLcom/ks/utility/playbackui/BrightnessControl;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lcom/ks/utility/playbackui/PlayerFormFactor;ZZZZZZZZZZZZFLcom/ks/utility/playbackui/BrightnessControl;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackui/PlayerFormFactor;ZZZZZZZZLjava/util/List;ZZZZFLcom/ks/utility/playbackui/BrightnessControl;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackui/PlayerFormFactor;ZZZZZZZZLjava/util/List;ZZZZFLcom/ks/utility/playbackui/BrightnessControl;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAddSubtitle ()Z
 	public final fun getBrightness ()Lcom/ks/utility/playbackui/BrightnessControl;
 	public final fun getClock ()Z
@@ -171,6 +171,7 @@ public final class com/ks/utility/playbackui/PlayerConfig {
 	public final fun getReduceMotion ()Z
 	public final fun getSoundMenu ()Z
 	public final fun getSpeedMenu ()Z
+	public final fun getSubtitleLanguages ()Ljava/util/List;
 	public final fun getTitleBarInset-D9Ej5fM ()F
 	public final fun getTrackMenus ()Z
 	public final fun getVolumeControls ()Z
@@ -702,7 +703,27 @@ public final class com/ks/utility/playbackui/ui/ComposableSingletons$PlayerScree
 	public final fun getLambda$-1495703544$com_ks_playback_ui ()Lkotlin/jvm/functions/Function2;
 }
 
+public final class com/ks/utility/playbackui/ui/ListedTrack {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/playbackui/ui/ListedTrack;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackui/ui/ListedTrack;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/playbackui/ui/ListedTrack;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLanguage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ks/utility/playbackui/ui/PlayerScreenKt {
 	public static final fun PlayerScreen (Lcom/ks/utility/playbackui/PlayerUiState;Lkotlin/jvm/functions/Function1;Lcom/ks/utility/playbackui/PlayerConfig;Lcom/ks/utility/playbackui/PlayerSlots;Landroidx/compose/ui/Modifier;Lcom/ks/utility/playbackui/PlayerTheme;Landroidx/compose/runtime/Composer;II)V
+}
+
+public final class com/ks/utility/playbackui/ui/TrackListKt {
+	public static final fun PlayerAudioList (Ljava/util/List;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcom/ks/utility/playbackui/PlayerFormFactor;Landroidx/compose/ui/Modifier;Lcom/ks/utility/playbackui/PlayerTheme;Landroidx/compose/runtime/Composer;II)V
+	public static final fun PlayerSubtitleList (Ljava/util/List;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcom/ks/utility/playbackui/PlayerFormFactor;Landroidx/compose/ui/Modifier;Ljava/util/List;Lcom/ks/utility/playbackui/PlayerTheme;Landroidx/compose/runtime/Composer;II)V
 }
 

@@ -44,6 +44,11 @@ public class PlayerConfig(
     /** Shows the full screen button (desktop); the app answers [PlayerEvent.ToggleFullScreen]. */
     public val fullScreenButton: Boolean = false,
     public val fullScreen: Boolean = false,
+    /**
+     * The viewer's languages, first in the subtitle list (the app's language for this profile
+     * and English); empty for the interface's language and English.
+     */
+    public val subtitleLanguages: List<String> = emptyList(),
     /** The Sound button; it shows when the holder was given a [SoundStore]. */
     public val soundMenu: Boolean = true,
     /** The time of day, and when playback will end, at the top. */

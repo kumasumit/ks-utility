@@ -150,12 +150,11 @@ private fun ControlsScope.Chips() {
         Chip(stringResource(it.playing.title), PlayerIcons.Effects, stringResource(Res.string.player_sound)) { open(Menu.Sound) }
     }
     if (config.trackMenus && playback.audioTracks.size > 1) {
-        val name = audioChoices(state).firstOrNull { it.selected }?.name ?: stringResource(Res.string.player_audio)
-        Chip(name.substringBefore(" · "), PlayerIcons.Volume, stringResource(Res.string.player_audio)) { open(Menu.Audio) }
+        val name = audioName(state) ?: stringResource(Res.string.player_audio)
+        Chip(name, PlayerIcons.Volume, stringResource(Res.string.player_audio)) { open(Menu.Audio) }
     }
     if (hasSubtitles()) {
-        val name = subtitleChoices(state).firstOrNull { it.selected }?.name ?: stringResource(Res.string.player_subtitles)
-        Chip(name.substringBefore(" · "), PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles)) { open(Menu.Subtitles) }
+        Chip(subtitleName(state), PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles)) { open(Menu.Subtitles) }
     }
     if (config.speedMenu) Chip(formatSpeed(playback.speed), null, stringResource(Res.string.player_speed)) { open(Menu.Speed) }
     if (config.episodeMenu && list != null) Chip(null, PlayerIcons.Episodes, stringResource(Res.string.player_episodes)) { open(Menu.Episodes) }
@@ -276,7 +275,7 @@ private fun ControlsScope.DesktopControls() {
                 Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (config.soundMenu && state.sound != null) PlayerControlButton(PlayerIcons.Effects, stringResource(Res.string.player_sound), { open(Menu.Sound) })
                     if (config.trackMenus && playback.audioTracks.size > 1) {
-                        val name = audioChoices(state).firstOrNull { it.selected }?.name?.substringBefore(" · ") ?: stringResource(Res.string.player_audio)
+                        val name = audioName(state) ?: stringResource(Res.string.player_audio)
                         Pill(name, { open(Menu.Audio) }, label = stringResource(Res.string.player_audio), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 10.dp)
                     }
                     if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })

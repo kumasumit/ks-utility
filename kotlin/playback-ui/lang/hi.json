@@ -64,7 +64,6 @@
   "player.introEnds": "इंट्रो {time} पर खत्म होगा",
   "player.recapEnds": "पिछली कहानी {time} पर खत्म होगी",
   "player.doubleTap": "किसी किनारे पर दो बार टैप करें: ±10 सेकंड",
-  "player.fromFile": "फ़ाइल से (.{extension})",
   "player.back": "वापस",
   "player.keyboard": "कीबोर्ड",
   "player.keyPlay": "चलाएं / रोकें",
@@ -111,5 +110,12 @@
   "sound.khz": "{value} kHz",
   "sound.auto.descriptionTone": "ऑटो: वीडियो के लिए ओरिजिनल, गानों के लिए संगीत",
   "sound.reset": "रीसेट",
-  "sound.customRow": "अपना इक्वलाइज़र…"
+  "sound.customRow": "अपना इक्वलाइज़र…",
+  "player.yourLanguages": "आपकी भाषाएं",
+  "player.allLanguages": "सभी भाषाएं",
+  "player.trackCount": {
+    "one": "{count} ट्रैक",
+    "other": "{count} ट्रैक"
+  },
+  "player.listHint": "A से Z · ▲▼ ऊपर-नीचे · ◀▶ अगला अक्षर"
 }
