@@ -1,6 +1,6 @@
 # 2026-11-30
 
-* **Update**: [Shared player screen](playback-ui.md): playback pauses while the audio, subtitle, speed or sound panel is open and plays on afterwards, on by default (U2h).
+* **Update**: [Shared player screen](playback-ui.md): playback pauses while the audio, subtitle or speed panel is open and plays on afterwards, on by default; the Sound panel keeps playing (U2h).
 * **Update**: [Shared player screen](playback-ui.md): the phone's seek bar ends where it is let go (the video's sideways gesture also seeked, so it jumped back), is taller and readable on white; the dimming covers the cutout side; the 2× badge clears a long title (StreamFlix's tests).
 * **Update**: [Shared player screen](playback-ui.md): on TV and desktop, lines under each other stand 10 apart, so a focused line's ring no longer runs into the next one (the owner's TV test of StreamFlix).
 * **Update**: [Release workflow](release-workflow.md): a DEV build uploads each system's files before its tests (a red test still fails the run); AABs are built only with the new `build-aab` input.
