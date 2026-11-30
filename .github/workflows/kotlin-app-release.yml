@@ -96,6 +96,14 @@ on:
           "own-files-since" (specs/release-workflow.md, "Two desktop apps from one tag").
         type: string
         default: ""
+      gradle-properties:
+        description: >-
+          Gradle properties for every Gradle call of this workflow, as name=value, separated by
+          spaces or line breaks (e.g. streamflix.trains=A). Printed in the log: never a secret.
+          With any, a DEV build runs its tests itself (specs/release-workflow.md, "Gradle
+          properties").
+        type: string
+        default: ""
       test-tasks:
         description: "Gradle tasks run before the Android build (e.g. testDebugUnitTest, or :shared:allTests)."
         type: string
@@ -196,6 +204,8 @@ jobs:
       modules: ${{ steps.desktop.outputs.modules }}
       apps: ${{ steps.desktop.outputs.apps }}
       tools_ref: ${{ steps.suite.outputs.ref }}
+      # The checked gradle-properties, as -Pname=value words.
+      gradle_args: ${{ steps.props.outputs.args }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -337,11 +347,36 @@ jobs:
             echo "draft_tag=ks-rehearsal-$GITHUB_RUN_ID"
           fi >> "$GITHUB_OUTPUT"
 
+      # The app's own Gradle properties. Names the workflow sets itself, and names that could
+      # change signing, verification or Gradle's own behaviour, are refused.
+      - name: Gradle properties
+        id: props
+        env:
+          PROPERTIES: ${{ inputs.gradle-properties }}
+        run: |
+          # gradle-properties script: begin
+          args=()
+          set -f
+          for p in $(tr -d '\r' <<< "$PROPERTIES"); do
+            [[ "$p" =~ ^[A-Za-z][A-Za-z0-9_.-]*=[A-Za-z0-9_.,:+/-]*$ ]] || { echo "::error::gradle-properties: '$p' is not name=value (letters, digits and _ . , : + / -)."; exit 1; }
+            name="${p%%=*}"
+            lower="$(tr '[:upper:]' '[:lower:]' <<< "$name")"
+            case "$lower" in
+              versionname|versioncode|ksvariant|ksdevversion) echo "::error::gradle-properties: the workflow sets $name itself."; exit 1 ;;
+              org.gradle.*|systemprop.*|android.*|compose.*|signing.*) echo "::error::gradle-properties: $name belongs to Gradle, Android, Compose or signing; set it in the app's own build files."; exit 1 ;;
+              *password*|*secret*|*token*|*apikey*|*api_key*|*keystore*) echo "::error::gradle-properties: $name looks like a secret; this input is printed in the log."; exit 1 ;;
+            esac
+            args+=("-P$p")
+          done
+          echo "args=${args[*]-}" >> "$GITHUB_OUTPUT"
+          [ "${#args[@]}" = 0 ] || echo "::notice::Gradle properties: ${args[*]#-P}"
+          # gradle-properties script: end
+
       # A DEV build only: did the app's CI already pass for exactly this commit? Any doubt (no
       # such run, still running, an unreadable answer) and the DEV build runs its tests itself.
       - name: CI of this commit
         id: ci
-        if: steps.variant.outputs.prod != 'true' && inputs.ci-workflow != '' && inputs.ci-tested != ''
+        if: steps.variant.outputs.prod != 'true' && inputs.ci-workflow != '' && inputs.ci-tested != '' && inputs.gradle-properties == ''
         env:
           GH_TOKEN: ${{ github.token }}
           CI: ${{ inputs.ci-workflow }}
@@ -728,7 +763,9 @@ jobs:
 
       - name: Tests
         if: inputs.test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'android'))
-        run: ./gradlew ${{ inputs.test-tasks }}
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: ./gradlew ${{ inputs.test-tasks }} $KS_PROPS
 
       - name: Build release APK and AAB
         env:
@@ -740,6 +777,7 @@ jobs:
           TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
           PLAY: ${{ inputs.play-build-type }}
           DEV_NAME: ${{ needs.version.outputs.dev_name }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: |
           # The APK is always the release build (GitHub, with the in-app updater); the AAB is the
           # Google Play build when play-build-type is set.
@@ -748,7 +786,7 @@ jobs:
           [ -z "$MODULE" ] || tasks+=("$MODULE:assembleRelease" "$MODULE:$bundle")
           [ -z "$TV_MODULE" ] || tasks+=("$TV_MODULE:assembleRelease" "$TV_MODULE:$bundle")
           ./gradlew "${tasks[@]}" \
-            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"}
+            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS
 
       - name: Find the outputs
         id: out
@@ -936,17 +974,20 @@ jobs:
           key: ks-native-mac-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
       - name: Tests
         if: inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'mac'))
-        run: ./gradlew ${{ inputs.desktop-test-tasks }}
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS
       # Not signed with a Developer ID yet: the dmg is ad-hoc signed, and the first open needs
       # System Settings › Privacy & Security › Open Anyway.
       - name: Build the dmg
         env:
           APPS: ${{ needs.version.outputs.modules }}
           DEV_NAME: ${{ needs.version.outputs.dev_name }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: |
           tasks=()
           while IFS= read -r module; do tasks+=("$module:packageReleaseDmg"); done < <(jq -r '.[] | ."mac-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
-          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"}
+          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS
       - name: Collect
         env:
           APPS: ${{ needs.version.outputs.modules }}
@@ -1058,16 +1099,19 @@ jobs:
           key: ks-native-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
       - name: Tests
         if: inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'windows'))
-        run: ./gradlew ${{ inputs.desktop-test-tasks }}
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS
       # Not Authenticode-signed yet: SmartScreen warns on first run (More info › Run anyway).
       - name: Build the msi
         env:
           APPS: ${{ needs.version.outputs.modules }}
           DEV_NAME: ${{ needs.version.outputs.dev_name }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: |
           tasks=()
           while IFS= read -r module; do tasks+=("$module:packageReleaseMsi"); done < <(jq -r '.[] | ."windows-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
-          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"}
+          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS
       - name: Collect
         env:
           APPS: ${{ needs.version.outputs.modules }}

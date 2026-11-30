@@ -162,6 +162,26 @@ test("the draft holds exactly each app's files, and the notes name them", { skip
   assert.deepEqual(beta.stdout.match(/\*\*Windows: Beta\*\* \([^)]*\)/g), ["**Windows: Beta** (KS App Server)", "**Windows: Beta** (KS App)"]);
 });
 
+test("gradle-properties become -P words; the workflow's own, signing and secrets are refused", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-props-"));
+  const out = join(dir, "out");
+  const run = (PROPERTIES: string) => {
+    writeFileSync(out, "");
+    const r = bash(block("gradle-properties"), { PROPERTIES, GITHUB_OUTPUT: out }, dir);
+    return { status: r.status, log: r.stdout, args: readFileSync(out, "utf8") };
+  };
+  assert.equal(run("").args, "args=\n");
+  assert.equal(run("streamflix.trains=A\r\n  app.flag=x,y empty=\n").args, "args=-Pstreamflix.trains=A -Papp.flag=x,y -Pempty=\n");
+  for (const bad of ["noequals", "a=$(id)", "a=*", "a='b'", "versionName=1", "ksVariant=prod", "org.gradle.dependency.verification=off", "systemProp.x=1", "android.injected.signing.store.file=x", "compose.desktop.mac.sign=false", "signing.keyId=1", "tmdb.apiKey=1", "MY_TOKEN=1"]) assert.notEqual(run(bad).status, 0, bad);
+});
+
+test("every Gradle call of the release workflow gets the checked properties", () => {
+  const calls = workflow.match(/\.\/gradlew (?:[^\n]*\\\n)*[^\n]*/g)!;
+  assert.equal(calls.length, 6);
+  for (const c of calls) assert.match(c, /\$KS_PROPS/);
+  assert.equal(workflow.match(/KS_PROPS: \$\{\{ needs\.version\.outputs\.gradle_args \}\}/g)!.length, 6);
+});
+
 test("every script of the release workflow is valid bash", () => {
   const lines = workflow.split("\n");
   let checked = 0;

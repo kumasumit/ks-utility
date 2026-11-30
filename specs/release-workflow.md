@@ -61,6 +61,7 @@ jobs:
 | `mac-module` | Gradle path of the Compose Desktop module packaged for macOS | none |
 | `windows-module` | Gradle path of the Compose Desktop module packaged for Windows | none |
 | `desktop-apps` | From `v0.21.0`: two or more desktop apps from one tag, instead of `mac-module` and `windows-module` ([Two desktop apps from one tag](#two-desktop-apps-from-one-tag)) | none |
+| `gradle-properties` | From `v0.21.0`: Gradle properties for every Gradle call ([Gradle properties](#gradle-properties)) | none |
 | `test-tasks` | Gradle tasks run before the Android build | `testDebugUnitTest` |
 | `desktop-test-tasks` | Gradle tasks run on macOS and Windows before packaging | none |
 | `node` | Set up Node, which the language-file tools need | `true` |
@@ -120,6 +121,22 @@ From `v0.21.0`. A repository that ships two desktop programs (`ks-streamflix`: i
 - **Verification**, each app by itself: its previous release is the newest one with its own file (the new app's first release has none; a release made before there were several apps holds the former app's files only); the updater, given only that app's files ([App updates](app-update.md), `forDesktopApp`), must pick its file; name and bundle ID must be the listed ones; each file is installed, started and, on Windows, uninstalled.
 - **Older copies.** Copies of the former app installed before its updater took only its own file take the largest installer of a release. The verification therefore requires the former app's file to be the one they pick, until `own-files-since` names a published release; after that it only notes it.
 - Not checked: an app's own updater code, and the two apps installed at the same time.
+
+A caller may build one app by default and several only on request, from the same `release.yml`: an empty `desktop-apps` counts as not given. A GitHub expression `a && '' || b` always gives `b`, so write the condition for the side that has a value:
+
+```yaml
+      mac-module: ${{ inputs.trains != 'A' && ':desktop:mac' || '' }}
+      windows-module: ${{ inputs.trains != 'A' && ':desktop:windows' || '' }}
+      desktop-apps: ${{ inputs.trains == 'A' && '[{...}, {...}]' || '' }}
+      gradle-properties: ${{ inputs.trains == 'A' && 'streamflix.trains=A' || '' }}
+```
+
+## Gradle properties
+From `v0.21.0`. `gradle-properties` holds `name=value` words, separated by spaces or line breaks; each becomes `-Pname=value` on every Gradle call (tests and builds, every system). A value holds letters, digits and `_ . , : + / -`.
+
+- Refused: `versionName`, `versionCode`, `ksVariant`, `ksDevVersion` (the workflow sets them); names starting `org.gradle.`, `systemProp.`, `android.`, `compose.` or `signing.`; names that look like a secret. The values are printed in the log and a notice.
+- With any property, a DEV build runs its tests itself: the app's CI built without them.
+- A release takes what the tagged `release.yml` gives; a tag push has no dispatch inputs.
 
 ## Tauri apps
 From `v0.14.0`. An app's `release.yml` calls `tauri-app-release-check.yml` first, then runs its own build jobs, each uploading its release files as artifacts, then calls `tauri-app-release-publish.yml`:

@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Release workflow](release-workflow.md) "Gradle properties" (new, for the next tag): the `gradle-properties` input; one `release.yml` can build one desktop app by default and several on request. Asked for by `ks-streamflix`.
 * **Update**: [Release workflow](release-workflow.md) "Two desktop apps from one tag" (new, for the next tag): the `desktop-apps` input builds, drafts and verifies each app by itself; [App updates](app-update.md): `forDesktopApp` (Kotlin, TypeScript). Asked for by `ks-streamflix` (phase 2, train 2A).
 
 # 2026-11-29
