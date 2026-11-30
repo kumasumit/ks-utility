@@ -65,6 +65,8 @@ data class PlaybackState(
     val timedOut: Boolean = false,
     /** The file's chapters in order; empty when it states none, or the engine cannot read them (Android). */
     val chapters: List<Chapter> = emptyList(),
+    /** Where the sound comes out, for the sound modes' tuning; null where it is not known (desktop). */
+    val audioOutput: com.ks.utility.playbackengine.audio.AudioOutput? = null,
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.Playing
     val canSeek: Boolean get() = durationMs > 0

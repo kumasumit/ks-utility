@@ -51,6 +51,12 @@ interface PlayerEngine {
      */
     fun setAudioEffects(video: AudioChain?, music: AudioChain?) {}
 
+    /**
+     * While [held], the sound is heard without the effects, so the difference can be judged at
+     * once; releasing brings them back. Does nothing where the engine has no effects.
+     */
+    fun compareOriginal(held: Boolean) {}
+
     /** Stops playback and forgets the media; the engine can open another file afterwards. */
     fun stop()
 

@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Audio effects](playback-audio-effects.md): loudness-matched modes (not met on desktop), compare, tuning per output, Auto, measured tests and the by-ear list (the shared screen plan's U2c and U2d).
 * **Update**: [Shared player screen](playback-ui.md): built to the approved mockups; speeds, track lists, Back, resume or start over and position reports (the plan's U2a and U2b).
 * **Creation**: [Shared player screen](playback-ui.md): `kotlin/playback-ui` made from KS JaiPlayer's screen (the owner's approved plan), untagged, used by no app. [ks-suite-check](suite-check.md): ks-utility itself fails on an app's package. [Dependencies](dependencies.md): the screen's Compose libraries.
 * **Update**: playback engine: `PlaybackState.chapters` (name and start), read on desktop; Android gives none.

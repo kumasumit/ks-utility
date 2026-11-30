@@ -21,7 +21,7 @@ Every engine fix is made here: time to first frame, seek, buffering, decoding, t
 | Control | `play`, `pause`, `seekTo`, `setSpeed` (0.25–4, `playbackSpeeds`), `setVolume`, `setMuted`, `stop`, `release` |
 | Tracks | `selectAudioTrack`, `selectSubtitleTrack(id or null)`, `addSubtitle(uri)` (a file or an http(s) URL) |
 | Audio presets | `setAudioEffects(video, music)` with `AudioSettings(...).chain(MediaKind)`; what the engine can apply: `audioSupport` ([Audio effects](playback-audio-effects.md)) |
-| State | `state: StateFlow<PlaybackState>`: `status` (`Idle`, `Opening`, `Playing`, `Paused`, `Ended`, `Error`), `positionMs`, `durationMs`, `buffering`, `error`, `timedOut`, `chapters` (desktop; empty on Android), `audioNotice`, `audioPassthrough`, tracks, `speed`, `volume`, `muted`, `hasVideo` |
+| State | `state: StateFlow<PlaybackState>`: `status` (`Idle`, `Opening`, `Playing`, `Paused`, `Ended`, `Error`), `positionMs`, `durationMs`, `buffering`, `error`, `timedOut`, `audioOutput` (Android), `chapters` (desktop; empty on Android), `audioNotice`, `audioPassthrough`, tracks, `speed`, `volume`, `muted`, `hasVideo` |
 | Picture | `VideoSurface(engine, modifier, fill)`, a Compose composable the host places in its own screen |
 | Media session (Android) | `ExoPlayerEngine.player`, the Media3 player underneath |
 

@@ -60,6 +60,33 @@ data class AudioChain(
 ) {
     /** The largest boost of the equalizer's whole curve: the headroom it needs to avoid clipping. */
     val peakBoostDb: Float get() = equalizerPeakDb(bandsDb)
+
+    /** How much louder (below 0: quieter) the tone alone makes ordinary sound with its headroom taken off. */
+    internal val loudnessChangeDb: Float get() = equalizerLoudnessDb(bandsDb) - peakBoostDb
+
+    /** Changes more than the tone: dynamics or the centre channel. */
+    internal val needsProcessing: Boolean get() = dynamics != Dynamics.None || centerDb != 0f
+
+    /**
+     * This chain for the speakers it is heard on; null when [channels] go to HDMI untouched, as
+     * surround sound does unless the mode needs processing. Unknown outputs change nothing.
+     */
+    fun tunedFor(output: AudioOutput?, channels: Int = 2): AudioChain? = when (output) {
+        null -> this
+        // Small speakers cannot sound the deepest bands: what is asked of them there moves up.
+        AudioOutput.PhoneSpeaker -> copy(bandsDb = shaped(floatArrayOf(0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f), extra = mapOf(3 to bandsDb[1] * 0.4f, 6 to 1f)), width = 1f)
+        AudioOutput.TvSpeakers -> copy(bandsDb = shaped(floatArrayOf(0.3f, 0.6f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f), extra = mapOf(6 to 0.5f)))
+        // Headphones need no widening past a little, and no louder centre.
+        AudioOutput.Headphones -> copy(width = 1f + (width - 1f) * 0.5f, centerDb = centerDb * 0.5f)
+        AudioOutput.Bluetooth -> copy(bandsDb = shaped(floatArrayOf(0.8f, 0.9f, 1f, 1f, 1f, 1f, 1f, 1f, 0.8f, 0.7f)), width = 1f + (width - 1f) * 0.5f)
+        // A good system needs a gentler hand.
+        AudioOutput.Hdmi -> if (channels >= 6 && !needsProcessing) null else copy(bandsDb = bandsDb.map { it * 0.75f }, width = 1f + (width - 1f) * 0.5f)
+    }
+
+    /** Boosts scaled by [boosts] (cuts stay), plus [extra] dB on some bands. */
+    private fun shaped(boosts: FloatArray, extra: Map<Int, Float> = emptyMap()): List<Float> = bandsDb.mapIndexed { i, db ->
+        ((if (db > 0) db * boosts[i] else db) + maxOf(extra[i] ?: 0f, 0f)).coerceIn(-BAND_MAX_DB, BAND_MAX_DB)
+    }
 }
 
 /**
@@ -76,6 +103,20 @@ const val BAND_MAX_DB = 12f
 
 /** Which kind of file plays: each kind keeps its own preset. */
 enum class MediaKind { Video, Music }
+
+/** What "Auto" stands for: Cinema for videos, Music for songs. */
+fun automaticPreset(kind: MediaKind): AudioPreset = if (kind == MediaKind.Video) AudioPreset.Cinema else AudioPreset.Music
+
+/** Where the sound comes out; each has its own tuning. */
+enum class AudioOutput {
+    TvSpeakers,
+    PhoneSpeaker,
+    Headphones,
+    Bluetooth,
+
+    /** A receiver, soundbar or television over HDMI. */
+    Hdmi,
+}
 
 /** The saved settings of the audio effects. */
 data class AudioSettings(
@@ -120,7 +161,7 @@ data class AudioSettings(
             AudioPreset.Dialogue to listOf(-5f, -4f, -2.5f, -1f, 0.5f, 2.5f, 4.5f, 3f, 0.5f, 0f),
             AudioPreset.LoudClear to listOf(1f, 2f, 1f, 0f, 0f, 1f, 2f, 1.5f, 1f, 0f),
             AudioPreset.Night to listOf(-6f, -5f, -3f, -1f, 0f, 1.5f, 3f, 1.5f, 0f, 0f),
-            AudioPreset.Vocal to listOf(-3f, -2f, -1f, 0f, 1f, 3f, 4f, 2.5f, 1f, 0f),
+            AudioPreset.Vocal to listOf(-3f, -3f, -2f, -0.5f, 2f, 4f, 4.5f, 2f, 0f, -1f),
         )
 
         // Dynamics, centre channel gain and stereo width per preset (Android and Google TV).

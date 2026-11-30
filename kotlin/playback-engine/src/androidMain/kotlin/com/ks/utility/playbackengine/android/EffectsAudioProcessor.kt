@@ -6,6 +6,7 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.ks.utility.playbackengine.audio.AudioChain
 import com.ks.utility.playbackengine.audio.AudioDsp
+import com.ks.utility.playbackengine.audio.AudioOutput
 import com.ks.utility.playbackengine.audio.toPcm16
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -20,13 +21,33 @@ import kotlin.concurrent.Volatile
 @UnstableApi
 internal class EffectsAudioProcessor : BaseAudioProcessor() {
     @Volatile private var chain: AudioChain? = null
+    @Volatile private var output: AudioOutput? = null
+    /** [chain] as it is heard: tuned for the output and the channels; null leaves the sound alone. */
+    @Volatile private var tuned: AudioChain? = null
+    @Volatile private var comparing = false
     @Volatile private var dsp: AudioDsp? = null
     private var isFloat = false
     private var work = FloatArray(0)
 
     fun setChain(value: AudioChain?) {
         chain = value
-        dsp?.set(value)
+        retune()
+    }
+
+    fun setOutput(value: AudioOutput?) {
+        output = value
+        retune()
+    }
+
+    fun compareOriginal(held: Boolean) {
+        comparing = held
+        dsp?.compareOriginal(held)
+    }
+
+    private fun retune() {
+        val channels = inputAudioFormat.channelCount.takeIf { it > 0 } ?: 2
+        tuned = chain?.tunedFor(output, channels)
+        dsp?.set(tuned)
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
@@ -39,11 +60,13 @@ internal class EffectsAudioProcessor : BaseAudioProcessor() {
     override fun onFlush() {
         val format = inputAudioFormat
         isFloat = format.encoding == C.ENCODING_PCM_FLOAT
+        tuned = chain?.tunedFor(output, format.channelCount)
         val current = dsp
         if (current != null && sameFormat == format) {
             current.reset()
+            current.set(tuned)
         } else {
-            dsp = AudioDsp(format.sampleRate, format.channelCount).also { it.set(chain) }
+            dsp = AudioDsp(format.sampleRate, format.channelCount).also { it.set(tuned); it.compareOriginal(comparing) }
             sameFormat = format
         }
     }
@@ -61,7 +84,7 @@ internal class EffectsAudioProcessor : BaseAudioProcessor() {
         if (size == 0) return
         val out = replaceOutputBuffer(size)
         val d = dsp
-        if (d == null || chain == null) {
+        if (d == null || tuned == null) {
             out.put(inputBuffer)
             out.flip()
             return

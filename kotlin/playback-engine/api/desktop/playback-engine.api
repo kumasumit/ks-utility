@@ -16,13 +16,23 @@ public final class com/ks/utility/playbackengine/audio/AudioChain {
 	public final fun getWidth ()F
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+	public final fun tunedFor (Lcom/ks/utility/playbackengine/audio/AudioOutput;I)Lcom/ks/utility/playbackengine/audio/AudioChain;
+	public static synthetic fun tunedFor$default (Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioOutput;IILjava/lang/Object;)Lcom/ks/utility/playbackengine/audio/AudioChain;
 }
 
 public final class com/ks/utility/playbackengine/audio/AudioDsp {
 	public static final field $stable I
 	public static final field CEILING F
+	public static final field FADE_MS F
 	public static final field LIMITER_RELEASE_MS F
+	public static final field MATCH_EVERY I
+	public static final field MATCH_SECONDS D
+	public static final field MAX_MATCH F
+	public static final field MIN_MATCH F
+	public static final field SILENT_POWER D
+	public static final field TYPICAL_POWER D
 	public fun <init> (II)V
+	public final fun compareOriginal (Z)V
 	public final fun process ([FI)V
 	public final fun reset ()V
 	public final fun set (Lcom/ks/utility/playbackengine/audio/AudioChain;)V
@@ -31,7 +41,19 @@ public final class com/ks/utility/playbackengine/audio/AudioDsp {
 public final class com/ks/utility/playbackengine/audio/AudioEffectsKt {
 	public static final field BAND_MAX_DB F
 	public static final field CONTROL_MAX I
+	public static final fun automaticPreset (Lcom/ks/utility/playbackengine/audio/MediaKind;)Lcom/ks/utility/playbackengine/audio/AudioPreset;
 	public static final fun getBAND_HZ ()Ljava/util/List;
+}
+
+public final class com/ks/utility/playbackengine/audio/AudioOutput : java/lang/Enum {
+	public static final field Bluetooth Lcom/ks/utility/playbackengine/audio/AudioOutput;
+	public static final field Hdmi Lcom/ks/utility/playbackengine/audio/AudioOutput;
+	public static final field Headphones Lcom/ks/utility/playbackengine/audio/AudioOutput;
+	public static final field PhoneSpeaker Lcom/ks/utility/playbackengine/audio/AudioOutput;
+	public static final field TvSpeakers Lcom/ks/utility/playbackengine/audio/AudioOutput;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/playbackengine/audio/AudioOutput;
+	public static fun values ()[Lcom/ks/utility/playbackengine/audio/AudioOutput;
 }
 
 public final class com/ks/utility/playbackengine/audio/AudioPreset : java/lang/Enum {
@@ -332,8 +354,8 @@ public final class com/ks/utility/playbackengine/player/PlaybackSpeedKt {
 public final class com/ks/utility/playbackengine/player/PlaybackState {
 	public static final field $stable I
 	public fun <init> ()V
-	public fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;)V
-	public synthetic fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lcom/ks/utility/playbackengine/player/PlaybackStatus;
 	public final fun component10 ()Ljava/util/List;
 	public final fun component11 ()Ljava/lang/Integer;
@@ -344,6 +366,7 @@ public final class com/ks/utility/playbackengine/player/PlaybackState {
 	public final fun component16 ()Z
 	public final fun component17 ()Z
 	public final fun component18 ()Ljava/util/List;
+	public final fun component19 ()Lcom/ks/utility/playbackengine/audio/AudioOutput;
 	public final fun component2 ()Lcom/ks/utility/playbackengine/player/MediaRef;
 	public final fun component3 ()J
 	public final fun component4 ()J
@@ -352,10 +375,11 @@ public final class com/ks/utility/playbackengine/player/PlaybackState {
 	public final fun component7 ()F
 	public final fun component8 ()Z
 	public final fun component9 ()Ljava/util/List;
-	public final fun copy (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;)Lcom/ks/utility/playbackengine/player/PlaybackState;
-	public static synthetic fun copy$default (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;ILjava/lang/Object;)Lcom/ks/utility/playbackengine/player/PlaybackState;
+	public final fun copy (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;)Lcom/ks/utility/playbackengine/player/PlaybackState;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ILjava/lang/Object;)Lcom/ks/utility/playbackengine/player/PlaybackState;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAudioNotice ()Lcom/ks/utility/playbackengine/player/AudioNotice;
+	public final fun getAudioOutput ()Lcom/ks/utility/playbackengine/audio/AudioOutput;
 	public final fun getAudioPassthrough ()Z
 	public final fun getAudioTrackId ()Ljava/lang/Integer;
 	public final fun getAudioTracks ()Ljava/util/List;
@@ -394,6 +418,7 @@ public final class com/ks/utility/playbackengine/player/PlaybackStatus : java/la
 public abstract interface class com/ks/utility/playbackengine/player/PlayerEngine {
 	public abstract fun addSubtitle (Ljava/lang/String;)V
 	public fun capabilities ()Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;
+	public fun compareOriginal (Z)V
 	public fun getAudioSupport ()Lcom/ks/utility/playbackengine/audio/AudioSupport;
 	public abstract fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun open (Lcom/ks/utility/playbackengine/player/MediaRef;J)V
@@ -413,6 +438,7 @@ public abstract interface class com/ks/utility/playbackengine/player/PlayerEngin
 
 public final class com/ks/utility/playbackengine/player/PlayerEngine$DefaultImpls {
 	public static fun capabilities (Lcom/ks/utility/playbackengine/player/PlayerEngine;)Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;
+	public static fun compareOriginal (Lcom/ks/utility/playbackengine/player/PlayerEngine;Z)V
 	public static fun getAudioSupport (Lcom/ks/utility/playbackengine/player/PlayerEngine;)Lcom/ks/utility/playbackengine/audio/AudioSupport;
 	public static synthetic fun open$default (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/player/MediaRef;JILjava/lang/Object;)V
 	public static fun setAudioEffects (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
@@ -573,6 +599,7 @@ public final class com/ks/utility/playbackengine/vlc/VlcPlayerEngine : com/ks/ut
 	public synthetic fun <init> (Lcom/ks/utility/playbackengine/vlc/LoadedVlc;Ljava/util/List;Ljava/lang/String;Lcom/ks/utility/playbackengine/vlc/NativeVideoOutput;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun addSubtitle (Ljava/lang/String;)V
 	public fun capabilities ()Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;
+	public fun compareOriginal (Z)V
 	public fun getAudioSupport ()Lcom/ks/utility/playbackengine/audio/AudioSupport;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getVlcVersion ()Ljava/lang/String;

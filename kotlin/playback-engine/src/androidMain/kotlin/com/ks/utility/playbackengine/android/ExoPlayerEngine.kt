@@ -30,7 +30,11 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import com.ks.utility.playbackengine.audio.AudioChain
+import com.ks.utility.playbackengine.audio.AudioOutput
 import com.ks.utility.playbackengine.audio.AudioSupport
 import com.ks.utility.playbackengine.ffmpeg.FfmpegAudioRenderer
 import com.ks.utility.playbackengine.ffmpeg.FfmpegLibrary
@@ -154,6 +158,18 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     private var videoEffects: AudioChain? = null
     private var musicEffects: AudioChain? = null
     private var passthrough = false
+    private var output: AudioOutput? = null
+    private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val outputsChanged = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = findOutput()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) = findOutput()
+    }
+
+    private fun findOutput() {
+        output = currentAudioOutput(context)
+        effects.setOutput(output)
+        refresh()
+    }
     private val audioFallback = AudioFallback<TrackGroup>()
     private var audioNotice: AudioNotice? = null
 
@@ -164,6 +180,8 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         musicEffects = music
         applyEffects()
     }
+
+    override fun compareOriginal(held: Boolean) = effects.compareOriginal(held)
 
     /** Music settings once the file is known to have no video; video settings otherwise. */
     private fun applyEffects() = effects.setChain(if (isAudioOnly()) musicEffects else videoEffects)
@@ -188,6 +206,8 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
                 }
             }
         })
+        // Called at once with the outputs there are, and again as they come and go.
+        audioManager?.registerAudioDeviceCallback(outputsChanged, null)
         scope.launch {
             while (isActive) {
                 if (player.isPlaying) refresh()
@@ -276,6 +296,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
                 subtitleTrackId = selectedOf(tracks, C.TRACK_TYPE_TEXT),
                 error = if (status == PlaybackStatus.Error) it.error else null,
                 audioPassthrough = passthrough,
+                audioOutput = output,
                 audioNotice = if (noSupportedAudio(tracks)) AudioNotice.NoAudio else audioNotice,
             )
         }
@@ -418,6 +439,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     }
 
     override fun release() {
+        audioManager?.unregisterAudioDeviceCallback(outputsChanged)
         scope.cancel()
         player.release()
     }

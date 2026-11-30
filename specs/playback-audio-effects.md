@@ -7,34 +7,40 @@ tags: [audio, equalizer, dialogue, plugin, android, google-tv, macos, windows]
 
 # Audio effects
 
-A built-in plugin (`AudioEffectsPlugin`, [Plugins](https://github.com/kumasumit/ks-jaiplayer/blob/dev/specs/plugins.md)) with a button in the player bar. It can be switched off in Settings › Plugins, and then the audio is never touched.
+The sound modes of the shared player screen (its Sound panel; the suite's shared player screen plan, U2c and U2d). An engine takes the resolved chains (`setAudioEffects(video, music)`); the choices are kept by each app. KS JaiPlayer's own panel, a built-in plugin, uses the same engine settings until it moves to the shared screen.
 
-## What the panel offers
+## The modes
 
-- **Audio effects on** (on by default; with the default preset Original nothing changes).
-- **Presets**, one remembered for videos and one for music; the panel shows the one for the file playing (music: no picture after a second of playback).
-- **Bass** and **Dialogue**, 0 to 10, on top of any preset except Original.
-- **Equalizer**, ten bands of ±12 dB, with the Custom preset.
-- **Reset to original**: both presets back to Original, the levels to 0 (the custom curve is kept).
-- Changes apply at once, without restarting playback, and are saved (`plugin.audio-effects.*` in the app's settings). On Google TV the panel is the side panel the remote moves through; the arrow keys move a level one step.
+| Group | Mode (`AudioPreset`) | Tone (equalizer) | Android and Google TV also |
+|---|---|---|---|
+| Movies and shows | Cinema | bass and the 2 kHz presence band | light compression, centre +3 dB, wider stereo |
+| | Clear dialogue (`Dialogue`) | bass down, 1 to 4 kHz up | light compression, centre +6 dB |
+| | Night mode | deep bass down, speech up | strong compression (quiet speech up, loud effects down), centre +4 dB |
+| | Loud and clear | gentle lift | compression with make-up gain |
+| Music | Music | warm bass, clear highs | slightly wider stereo |
+| | Bass boost | +4 to +6 dB below 125 Hz | |
+| | Vocals (`Vocal`) | 500 Hz to 4 kHz up, bass down | centre +3 dB |
+| | Original | none: the audio is not processed | |
 
-| Preset | Tone (equalizer) | Android and Google TV also |
-|---|---|---|
-| Original | none: the audio is not processed | |
-| Bass boost | +4 to +6 dB below 125 Hz | |
-| Music | warm bass, clear highs | slightly wider stereo |
-| Cinema | bass and the 2 kHz presence band | light compression, centre +3 dB, wider stereo |
-| Dialogue boost | bass down, 1 to 4 kHz up | light compression, centre +6 dB |
-| Loud and clear | gentle lift | compression with make-up gain, limiter |
-| Night mode | deep bass down, speech up | strong compression (quiet speech up, loud effects down), centre +4 dB |
-| Vocal boost | speech and singing range up | centre +3 dB |
-| Custom | the user's ten bands | |
+**Auto** (`automaticPreset`) is Cinema for videos and Music for songs. **Bass** and **Dialogue**, 0 to 10, add to any mode but Original. The ten-band custom equalizer stays in the engine.
 
-The Dialogue level adds speech-band gain, centre-channel gain (5.1 and 7.1) and, from 5, light compression. Every boost is paid for with headroom (the curve's highest boost is taken off before the equalizer), so dialogue enhancement does not just turn the volume up.
+## Equal loudness, no clipping
+
+- **Android and Google TV:** after the equalizer and dynamics the result is brought to the loudness of the input (K-weighted as in ITU-R BS.1770, over about 30 s, starting from the loudness expected of the mode), then the limiter holds peaks at -1 dBFS. Measured on a test signal, every mode on every output is within 1 LU of Original.
+- Because of this, **Loud and clear is not louder than Original** over time: it is denser, with quiet parts raised. A mode for quiet speakers that is meant to be louder conflicts with equal loudness; the by-ear test decides whether it stays.
+- **macOS and Windows: equal loudness is not met.** libVLC's equalizer has no limiter, so each mode's highest boost is taken off before it (nothing clips), which leaves the mode quieter than Original: about Bass boost 6.7, Vocals 3.4, Clear dialogue 3.3, Music 3.2, Cinema 2.9, Night 2.6, Loud and clear 1.1 dB (calculated from the curves). While comparing, Original is lowered by the same amount, so the comparison is fair. Meeting the target there needs the app's own audio processing in place of libVLC's.
+
+## Compare
+
+`PlayerEngine.compareOriginal(held)` plays the sound without the mode while held. Android fades between the two over 15 ms with no gap; libVLC changes its equalizer while playing.
+
+## Tuning per output
+
+Android reads where media sound goes (`PlaybackState.audioOutput`: TV speakers, phone speaker, headphones, Bluetooth, HDMI) and follows changes; before Android 13 it takes the connected outputs in Android's usual order. `AudioChain.tunedFor`: a phone speaker gets nothing in the deepest bands and the bass moved up; TV speakers less deep bass and more presence; headphones and Bluetooth half the widening; HDMI three quarters of the tone. Surround sound to HDMI passes untouched unless the mode changes dynamics or the centre (Music and Bass boost pass it through). The desktop engine does not know its output and tunes nothing.
 
 ## Per platform
 
-**Android and Google TV** (`EffectsAudioProcessor` running `AudioDsp`, in Media3's audio sink before its speed change): the equalizer (peaking filters on libVLC's bands), centre-channel gain, stereo width, a compressor and a peak limiter at -1 dBFS with instant attack and no look-ahead, so it adds no latency and never clips. 16-bit and float PCM; other formats pass unchanged. Original or effects off copies the samples bit for bit.
+**Android and Google TV** (`EffectsAudioProcessor` running `AudioDsp`, in Media3's audio sink before its speed change): the equalizer (peaking filters on libVLC's bands), centre-channel gain, stereo width, a compressor, loudness matching and a peak limiter at -1 dBFS with instant attack and no look-ahead, so it adds no latency and never clips. 16-bit and float PCM; other formats pass unchanged. Original or effects off copies the samples bit for bit.
 
 **Dolby and DTS passthrough** (a TV or receiver that decodes the sound itself): encoded audio never reaches the processor, so effects cannot apply. The panel says so and how to turn passthrough off (the device's sound settings). JaiPlayer never turns passthrough off by itself.
 
@@ -48,8 +54,24 @@ No new library, service or permission on any platform: Media3's audio processor 
 
 ## Tests
 
-Automated (`./gradlew desktopTest (in kotlin/playback-engine); the panel's tests are in KS JaiPlayer`):
-- `AudioEffectsTest`: presets resolve; Original and off give no processing; settings round trip; the DSP is bit-exact with no chain; a full-scale 60 Hz tone with maximum bass stays at or below -1 dBFS; Night mode narrows a 30× gap between quiet and loud by more than four times; centre gain touches only the centre channel.
-- `VlcEqualizerIntegrationTest` (bundled libVLC, sound captured with libVLC's memory output, nothing heard): libVLC's bands are `BAND_HZ`; a flat equalizer keeps the level; a +9 dB band with its headroom keeps the level; a change applies while playing; Original gives the original level back.
+Automated (`./gradlew desktopTest` in `kotlin/playback-engine`):
+- `AudioModesTest`, on generated signals, through the same processing Android uses: every mode on every output within 1 LU of Original and never above -1 dBFS; the strongest settings on a full-scale tone stay below the ceiling; Clear dialogue raises 1 to 4 kHz and the centre channel; Bass boost raises below 125 Hz; Vocals raises 1 to 3 kHz; Night mode narrows the loudness range by at least 6 LU; comparing returns the input sample for sample after the fade, without a click; surround to HDMI passes untouched unless needed; each output differs; the desktop's quieter modes stay within known bounds.
+- `VlcEqualizerIntegrationTest` (bundled libVLC, sound captured, nothing heard): libVLC's bands are `BAND_HZ`; the preamp keeps the level; a change applies while playing.
 
-By hand (the owner, per preset, on each platform): music with strong bass, a dialogue-heavy film, an action film, a quiet recording, stereo and 5.1 files; laptop or TV speakers, headphones, Bluetooth and HDMI. Listen for clipping, crackle and pumping; check that seeking, playback speed and lip sync stay right; on Google TV with a receiver, check the passthrough note.
+None of this says a mode sounds better. That is the owner's test.
+
+## By ear (the owner, before a release)
+
+On the TV, the Pixel and the Mac, with a film with dialogue, an action scene, a song with strong bass and a vocal song. For each mode, hold compare (OK on TV, the mode on the phone, Option on the Mac) and answer: can I hear it, and is it better for its purpose? A mode with no audible improvement is removed.
+
+| Mode | Listen for |
+|---|---|
+| Cinema | fuller sound, wider stage, voices still clear |
+| Clear dialogue | voices easier to follow over music and effects |
+| Night mode | whispers audible, explosions not startling, no pumping |
+| Loud and clear | quiet speakers easier to hear, no distortion |
+| Music | warmer bass, crisper highs, not harsh |
+| Bass boost | deeper bass without buzzing or crackle |
+| Vocals | the singer forward, instruments behind |
+
+Also: headphones, Bluetooth and HDMI or a soundbar; 5.1 files; seeking, playback speed and lip sync unchanged; with a receiver, the passthrough note.

@@ -79,6 +79,7 @@ class VlcPlayerEngine private constructor(
     private var wantedSpeed = 1f
     @Volatile private var videoEffects: AudioChain? = null
     @Volatile private var musicEffects: AudioChain? = null
+    @Volatile private var comparing = false
     /** The chain last given to libVLC; only touched on the libVLC thread. */
     private var appliedEffects: Any? = UNSET
     private var everPlayed = false
@@ -301,6 +302,11 @@ class VlcPlayerEngine private constructor(
         call { mp -> applyEffects(this, mp, audioOnly = isAudioOnly()) }
     }
 
+    override fun compareOriginal(held: Boolean) {
+        comparing = held
+        call { mp -> applyEffects(this, mp, audioOnly = isAudioOnly()) }
+    }
+
     /** Known to be music: a second has played and no video frame has come. */
     private fun isAudioOnly(): Boolean = _state.value.let { it.status == PlaybackStatus.Playing && !it.hasVideo && it.positionMs >= 1000 }
 
@@ -311,16 +317,22 @@ class VlcPlayerEngine private constructor(
      */
     private fun applyEffects(l: LibVlc, mp: Pointer, audioOnly: Boolean) {
         val chain = if (audioOnly) musicEffects else videoEffects
-        if (chain == appliedEffects) return
-        appliedEffects = chain
+        val wanted: Any? = if (comparing && chain != null) chain to "original" else chain
+        if (wanted == appliedEffects) return
+        appliedEffects = wanted
         if (chain == null) {
             l.libvlc_media_player_set_equalizer(mp, null)
             return
         }
         val eq = l.libvlc_audio_equalizer_new() ?: return
         try {
-            l.libvlc_audio_equalizer_set_preamp(eq, (VLC_UNITY_PREAMP_DB - chain.peakBoostDb).coerceIn(-20f, VLC_UNITY_PREAMP_DB))
-            chain.bandsDb.forEachIndexed { band, db -> l.libvlc_audio_equalizer_set_amp_at_index(eq, db.coerceIn(-20f, 20f), band) }
+            // A mode is played with its highest boost taken off, so nothing clips; that leaves it
+            // quieter than the original. Compared with it, the original is lowered by as much.
+            val preamp = if (comparing) VLC_UNITY_PREAMP_DB + chain.loudnessChangeDb else VLC_UNITY_PREAMP_DB - chain.peakBoostDb
+            l.libvlc_audio_equalizer_set_preamp(eq, preamp.coerceIn(-20f, VLC_UNITY_PREAMP_DB))
+            chain.bandsDb.forEachIndexed { band, db ->
+                l.libvlc_audio_equalizer_set_amp_at_index(eq, if (comparing) 0f else db.coerceIn(-20f, 20f), band)
+            }
             l.libvlc_media_player_set_equalizer(mp, eq)
         } finally {
             l.libvlc_audio_equalizer_release(eq)
