@@ -186,6 +186,8 @@ private fun Player(
     fun poke() { controlsShown = true; interaction++ }
     var menu by remember { mutableStateOf(initialMenu) }
     var appMenuOpen by remember { mutableStateOf(false) }
+    // A finger or button is down on the seek bar: the controls stay, and no gesture takes the touch.
+    var scrubbing by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(initialHelp) }
     // The custom equalizer, a page of the Sound panel.
     var equalizer by remember { mutableStateOf(initialEqualizer) }
@@ -199,8 +201,8 @@ private fun Player(
         if (scrollHintAt > 0) { delay(SCROLL_HINT_MS); if (fastSpeedBefore == null) hint = null }
     }
     val scroll = remember { DesktopScroll() }
-    LaunchedEffect(interaction, playback.isPlaying, appMenuOpen) {
-        if (playback.isPlaying && !appMenuOpen) {
+    LaunchedEffect(interaction, playback.isPlaying, appMenuOpen, scrubbing) {
+        if (playback.isPlaying && !appMenuOpen && !scrubbing) {
             delay(HIDE_AFTER_MS)
             controlsShown = false
         } else {
@@ -385,7 +387,7 @@ private fun Player(
             .then(
                 if (form == PlayerFormFactor.Phone && config.gestures && !modal) Modifier.phoneGestures(
                     state = { latest.playback }, onEvent = { send }, brightness = config.brightness,
-                    fill = { fill }, onFill = { fill = it }, onHint = { hint = it },
+                    fill = { fill }, onFill = { fill = it }, onHint = { hint = it }, taken = { scrubbing },
                 ) else Modifier,
             )
             .pointerInput(form, config.gestures, modal) {
@@ -397,7 +399,7 @@ private fun Player(
                         fastSpeedBefore?.let { send(PlayerEvent.SetSpeed(it)); fastSpeedBefore = null; hint = null }
                     },
                     onLongPress = {
-                        if (form == PlayerFormFactor.Phone && config.gestures && latest.playback.isPlaying && fastSpeedBefore == null) {
+                        if (form == PlayerFormFactor.Phone && config.gestures && !scrubbing && latest.playback.isPlaying && fastSpeedBefore == null) {
                             fastSpeedBefore = latest.playback.speed
                             send(PlayerEvent.SetSpeed(2f))
                             hint = GestureHint.Fast
@@ -405,6 +407,7 @@ private fun Player(
                     },
                     onDoubleTap = { offset ->
                         when {
+                            scrubbing -> Unit
                             form == PlayerFormFactor.Desktop -> send(PlayerEvent.ToggleFullScreen)
                             config.gestures -> send(PlayerEvent.SeekBy(if (offset.x < size.width / 2) -SEEK_STEP_MS else SEEK_STEP_MS))
                         }
@@ -421,7 +424,7 @@ private fun Player(
             form == PlayerFormFactor.Tv -> 250.px
             form == PlayerFormFactor.Desktop -> 150.px
             upright -> UPRIGHT_CONTROLS_HEIGHT
-            else -> 76.px
+            else -> 84.px
         }
         val covered = if (showControls) bar else 0.dp
         CompositionLocalProvider(LocalSubtitleBottomInset provides covered) {
@@ -446,13 +449,14 @@ private fun Player(
             CompositionLocalProvider(LocalMenuOpen provides { open: Boolean -> appMenuOpen = open; poke() }) {
                 ControlsScope(
                     state, send, config, slots, logo, playFocus, seekFocus, open = { returnTo = it; menu = it },
-                    opened = returnTo, openerFocus = openerFocus,
+                    opened = returnTo, openerFocus = openerFocus, scrubbing = { if (scrubbing != it) { scrubbing = it; poke() } },
                 ).Controls()
             }
         }
         hint?.let {
             // A long press lasts, so its badge stays above the middle buttons.
-            val place = if (it == GestureHint.Fast) Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 64.dp)
+            // Held upright, below the title, which has lines of its own there.
+            val place = if (it == GestureHint.Fast) Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 168.dp else 64.dp)
             else Modifier.align(Alignment.Center)
             GestureHintBadge(it, place)
         }

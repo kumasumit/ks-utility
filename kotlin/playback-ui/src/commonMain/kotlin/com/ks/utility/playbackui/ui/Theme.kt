@@ -30,6 +30,8 @@ internal object Overlay {
     val button = Color.White.copy(alpha = 0.12f)
     val track = Color.White.copy(alpha = 0.25f)
     val markOnTrack = Color.White.copy(alpha = 0.45f)
+    /** Round a phone's seek bar and thumb, over a bright picture. */
+    val edge = Color.Black.copy(alpha = 0.6f)
     /** Text and icons on a white, focused button. */
     val onFocus = Color(0xFF0D1117)
     val soft = Color(0xFFDDE3EA)

@@ -36,6 +36,8 @@ internal fun Modifier.phoneGestures(
     fill: () -> Boolean,
     onFill: (Boolean) -> Unit,
     onHint: (GestureHint?) -> Unit,
+    /** Whether something on the screen (the seek bar) has this touch for itself. */
+    taken: () -> Boolean = { false },
 ): Modifier = pointerInput(brightness) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -50,6 +52,8 @@ internal fun Modifier.phoneGestures(
         do {
             val event = awaitPointerEvent()
             val pressed = event.changes.filter { it.pressed }
+            // A drag a control has taken is not also one on the video.
+            if (mode == null && (taken() || event.changes.any { it.isConsumed && it.pressed && it.previousPosition != it.position })) mode = Mode.Ignore
             if (pressed.size >= 2 && (mode == null || mode == Mode.Pinch)) {
                 val d = (pressed[0].position - pressed[1].position).getDistance()
                 if (mode == null) { mode = Mode.Pinch; pinchStart = d }

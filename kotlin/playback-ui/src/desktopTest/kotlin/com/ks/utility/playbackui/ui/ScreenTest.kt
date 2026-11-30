@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
 import com.ks.utility.playbackengine.audio.AudioOutput
 import com.ks.utility.playbackengine.player.MediaRef
@@ -99,6 +102,18 @@ class ScreenTest {
         /** Whether the screen took the key. */
         fun key(key: Key, type: KeyEventType): Boolean =
             scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, type))
+
+        /** A finger: down at [from], along to [to] and, unless [hold], lifted there. */
+        fun drag(from: Offset, to: Offset = from, hold: Boolean = false) {
+            touch(PointerEventType.Press, from)
+            if (to != from) for (step in 1..10) touch(PointerEventType.Move, from + (to - from) * (step / 10f))
+            if (!hold) touch(PointerEventType.Release, to)
+        }
+
+        fun touch(type: PointerEventType, at: Offset) {
+            scene.sendPointerEvent(type, at, timeMillis = time / 1_000_000, type = PointerType.Touch)
+            frames(2)
+        }
 
         val actions get() = events.filter { it != PlayerEvent.UserInput }
         override fun close() = scene.close()
@@ -275,6 +290,60 @@ class ScreenTest {
                 assertEquals(panel, above[8], "$menu: the ring reaches the line above: ${above.map(Integer::toHexString)}")
                 assertTrue(above.drop(10).any { it != panel }, "$menu: the chosen line above was not found: ${above.map(Integer::toHexString)}")
             }
+        }
+    }
+
+    @Test fun onAPhoneTheSeekBarSeeksToWhereTheFingerLeavesIt() {
+        // The bar's row, and its ends: where the played part and the whole bar are drawn.
+        fun Screen.bar(): Triple<Float, Float, Float> {
+            val picture = Bitmap.makeFromImage(frames(30))
+            val accent = 0xFF4C8DFF.toInt()
+            val y = (picture.height - 1 downTo picture.height / 2).first { row -> (0 until picture.width).count { picture.getColor(it, row) == accent } > 100 }
+            return Triple(y.toFloat() - 2, 33f, picture.width - 33f)
+        }
+        fun Screen.seeks() = actions.filterIsInstance<PlayerEvent.SeekTo>().map { it.positionMs.toFloat() / playing.durationMs }
+        fun Screen.playedAt(x: Float, y: Float) = Bitmap.makeFromImage(frames(4)).getColor(x.toInt(), y.toInt() + 2) == 0xFF4C8DFF.toInt()
+
+        // A drag: it ends where it was released, and the thumb stays there while the position catches up.
+        Screen(PlayerFormFactor.Phone, state.copy(marks = emptyList())).use { s ->
+            val (y, left, right) = s.bar()
+            val at = { f: Float -> Offset(left + (right - left) * f, y) }
+            s.drag(at(754f / 2080), at(0.8f))
+            assertEquals(0.8f, s.seeks().last(), 0.02f, "${s.seeks()}")
+            assertTrue(s.seeks().all { it >= 0.33f }, "${s.seeks()}")
+            s.frames(20)
+            assertEquals(0.8f, s.seeks().last(), 0.02f, "a second seek followed: ${s.seeks()}")
+            assertTrue(s.playedAt(at(0.7f).x, y), "the bar sprang back")
+        }
+        // Backwards, and from anywhere on the bar.
+        Screen(PlayerFormFactor.Phone, state.copy(marks = emptyList())).use { s ->
+            val (y, left, right) = s.bar()
+            s.drag(Offset(left + (right - left) * 0.7f, y), Offset(left + (right - left) * 0.1f, y + 6))
+            assertEquals(0.1f, s.seeks().last(), 0.02f, "${s.seeks()}")
+        }
+        // A tap, a finger's width above the line.
+        Screen(PlayerFormFactor.Phone, state).use { s ->
+            val (y, left, right) = s.bar()
+            s.drag(Offset(left + (right - left) * 0.25f, y - 18))
+            assertEquals(0.25f, s.seeks().last(), 0.02f, "${s.seeks()}")
+        }
+        // Held longer than the controls stay: they stay, and holding is not the long press for 2×.
+        Screen(PlayerFormFactor.Phone, state).use { s ->
+            val (y, left, right) = s.bar()
+            val to = Offset(left + (right - left) * 0.6f, y)
+            s.drag(Offset(left + (right - left) * 0.4f, y), to, hold = true)
+            s.frames(800)
+            assertTrue(s.playedAt(left + (right - left) * 0.5f, y), "the controls went")
+            s.touch(PointerEventType.Release, to)
+            assertEquals(0.6f, s.seeks().last(), 0.02f, "${s.seeks()}")
+            assertTrue(s.actions.none { it is PlayerEvent.SetSpeed }, "${s.actions}")
+        }
+        // A drag on the picture still seeks from where playback is.
+        Screen(PlayerFormFactor.Phone, state).use { s ->
+            s.frames(30)
+            s.drag(Offset(300f, 130f), Offset(500f, 130f))
+            val moved = s.actions.filterIsInstance<PlayerEvent.SeekTo>().single().positionMs - playing.positionMs
+            assertTrue(moved in 15_000..25_000, "$moved")
         }
     }
 

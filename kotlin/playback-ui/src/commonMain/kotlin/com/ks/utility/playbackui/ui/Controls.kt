@@ -1,6 +1,8 @@
 package com.ks.utility.playbackui.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +53,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -73,9 +77,10 @@ import com.ks.utility.playbackui.player.PlayerController
 import com.ks.utility.playbackui.player.formatPlaybackTime
 import com.ks.utility.playbackui.player.formatSpeed
 import com.ks.utility.playbackui.resources.*
-import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 /** What the control layouts share. */
 internal class ControlsScope(
@@ -90,6 +95,8 @@ internal class ControlsScope(
     /** The list last opened from a button, and the focus its button answers to. */
     val opened: Menu? = null,
     val openerFocus: FocusRequester = FocusRequester(),
+    /** Told while a finger or button is down on the seek bar. */
+    val scrubbing: (Boolean) -> Unit = {},
 ) {
     fun opener(menu: Menu): Modifier = if (opened == menu) Modifier.focusRequester(openerFocus) else Modifier
 
@@ -101,7 +108,9 @@ internal class ControlsScope(
 
 @Composable
 internal fun ControlsScope.Controls() {
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+    // A phone's picture darkens to the screen's edges, past a camera cutout; the controls keep clear.
+    val dim = if (config.formFactor == PlayerFormFactor.Phone) Modifier.background(Overlay.dim.copy(alpha = 0.55f)) else Modifier
+    Box(Modifier.fillMaxSize().then(dim).windowInsetsPadding(WindowInsets.safeDrawing)) {
         when (config.formFactor) {
             PlayerFormFactor.Tv -> TvControls()
             PlayerFormFactor.Phone -> PhoneControls()
@@ -212,12 +221,19 @@ private fun ControlsScope.Transport(
 internal val UPRIGHT_BELOW = 600.dp
 
 /** Upright: where the play buttons stand above the seek bar, and how much of the bottom the controls then take. */
-private val UPRIGHT_BUTTONS_BOTTOM = 92.dp
-internal val UPRIGHT_CONTROLS_HEIGHT = 172.dp
+private val UPRIGHT_BUTTONS_BOTTOM = 100.dp
+internal val UPRIGHT_CONTROLS_HEIGHT = 180.dp
+
+/** How tall a phone's seek bar is to the finger. */
+private val TOUCH_HEIGHT = 48.dp
+
+/** A position this near the one asked for has caught up with it; one that never does is believed after a while. */
+private const val CAUGHT_UP_MS = 2_000L
+private const val CATCH_UP_WAIT_MS = 3_000L
 
 @Composable
 private fun ControlsScope.PhoneControls() {
-    BoxWithConstraints(Modifier.fillMaxSize().background(Overlay.dim.copy(alpha = 0.55f))) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         // Held upright, the title has a line of its own under the buttons and the play buttons sit closer.
         val upright = maxWidth < UPRIGHT_BELOW
         val name: @Composable (Modifier) -> Unit = { m ->
@@ -252,9 +268,9 @@ private fun ControlsScope.PhoneControls() {
             large = if (upright) 68 else 76, largeIcon = if (upright) 30 else 34, gap = if (upright) 12 else 28,
             largeFilled = true, ends = Color.Transparent, seconds = null,
         )
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 18.dp)) {
-            SeekBar(trackHeight = 4, thumb = 16)
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
+            SeekBar(trackHeight = 6, thumb = 18)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 13.text)
                 Text(remainingText(), color = Overlay.soft, fontSize = 13.text)
             }
@@ -355,11 +371,23 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
     // While the thumb is dragged the bar shows the drag position and the picture follows it
     // (engines coalesce the seeks); letting go seeks to the exact spot.
     var dragging by remember { mutableStateOf<Float?>(null) }
+    // Where it was let go, shown until the position gets there, so the thumb never springs back.
+    var released by remember(state.media) { mutableStateOf<Float?>(null) }
     var hover by remember { mutableStateOf<Float?>(null) }
     var focused by remember { mutableStateOf(false) }
     val duration = state.durationMs.coerceAtLeast(1)
-    val fraction = dragging ?: (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
-    val shownMs = dragging?.let { (it * duration).toLong() } ?: state.positionMs
+    val awaited = released?.takeIf { abs(state.positionMs - (it * duration).toLong()) > CAUGHT_UP_MS }
+    LaunchedEffect(released, awaited == null) {
+        if (released == null) return@LaunchedEffect
+        if (awaited != null) delay(CATCH_UP_WAIT_MS)
+        released = null
+    }
+    val asked = dragging ?: awaited
+    val fraction = asked ?: (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val shownMs = asked?.let { (it * duration).toLong() } ?: state.positionMs
+    val phone = form == PlayerFormFactor.Phone
+    // Controls going while the finger is down on the bar must not leave it held.
+    DisposableEffect(Unit) { onDispose { scrubbing(false) } }
     val timeOf = stringResource(Res.string.player_time_of, formatPlaybackTime(shownMs), formatPlaybackTime(state.durationMs))
     val accent = MaterialTheme.colorScheme.primary
     val marks = this.state.marks
@@ -370,17 +398,23 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
             value = fraction,
             onValueChange = {
                 dragging = it
+                released = null
                 send(PlayerEvent.SeekTo((it * duration).toLong()))
             },
             onValueChangeFinished = {
                 dragging?.let { send(PlayerEvent.SeekTo((it * duration).toLong())) }
+                released = dragging
                 dragging = null
             },
             enabled = state.canSeek,
             thumb = {
                 val size = (if (focused) thumb + 6 else thumb).px
                 Box(
-                    Modifier.size(size).drawBehind { if (focused) drawCircle(accent, radius = this.size.minDimension / 2 + 5.dp.toPx()) }
+                    Modifier.size(size).drawBehind {
+                        if (focused) drawCircle(accent, radius = this.size.minDimension / 2 + 5.dp.toPx())
+                        // A phone: a dark edge, so the white thumb shows on a white picture.
+                        if (phone) drawCircle(Overlay.edge, radius = this.size.minDimension / 2 + 2.dp.toPx())
+                    }
                         .clip(CircleShape).background(Color.White),
                 )
             },
@@ -388,17 +422,53 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
                 Box(
                     Modifier.fillMaxWidth().height(bar).drawBehind {
                         val round = CornerRadius(size.height / 2)
-                        drawRoundRect(Overlay.track, cornerRadius = round)
+                        if (phone) {
+                            val edge = 1.5.dp.toPx()
+                            drawRoundRect(Overlay.edge, Offset(-edge, -edge), Size(size.width + edge * 2, size.height + edge * 2), CornerRadius(size.height / 2 + edge))
+                        }
+                        drawRoundRect(if (phone) Overlay.markOnTrack else Overlay.track, cornerRadius = round)
                         for (mark in marks) {
                             val from = (mark.startMs.toFloat() / duration).coerceIn(0f, 1f)
                             val to = (mark.endMs.toFloat() / duration).coerceIn(0f, 1f)
-                            drawRect(Overlay.markOnTrack, Offset(size.width * from, 0f), Size(size.width * (to - from), size.height))
+                            drawRect(if (phone) Overlay.softer else Overlay.markOnTrack, Offset(size.width * from, 0f), Size(size.width * (to - from), size.height))
                         }
                         drawRoundRect(accent, size = Size(size.width * fraction, size.height), cornerRadius = round)
                     },
                 )
             },
-            modifier = Modifier.fillMaxWidth().height(maxOf(bar, (thumb + 8).px)).focusRequester(seekFocus).desktopNoFocus()
+            modifier = Modifier.fillMaxWidth().height(if (phone) TOUCH_HEIGHT else maxOf(bar, (thumb + 8).px))
+                // A finger is followed here, before the slider and the video's gestures see it: the
+                // thumb stays under it (the slider's own drag trails by the touch slop).
+                .pointerInput(phone, state.canSeek, duration) {
+                    if (!phone || !state.canSeek) return@pointerInput
+                    val half = thumb.dp.toPx() / 2
+                    fun follow(x: Float) {
+                        val at = ((x - half) / (size.width - half * 2)).coerceIn(0f, 1f)
+                        if (at == dragging) return
+                        dragging = at
+                        released = null
+                        send(PlayerEvent.SeekTo((at * duration).toLong()))
+                    }
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        scrubbing(true)
+                        try {
+                            down.consume()
+                            follow(down.position.x)
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val finger = event.changes.firstOrNull { it.id == down.id }
+                                if (finger != null) follow(finger.position.x)
+                                event.changes.forEach { it.consume() }
+                            } while (finger?.pressed == true)
+                            released = dragging
+                        } finally {
+                            dragging = null
+                            scrubbing(false)
+                        }
+                    }
+                }
+                .focusRequester(seekFocus).desktopNoFocus()
                 .onFocusChanged { focused = it.isFocused || it.hasFocus }
                 // Screen readers say the time ("1:23 of 40:00"), not a percentage.
                 .semantics { stateDescription = timeOf; contentDescription = timeOf }
@@ -417,14 +487,15 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
                     }
                 },
         )
-        hover?.takeIf { state.canSeek }?.let { at ->
+        // The time under the finger or the pointer.
+        (dragging ?: hover)?.takeIf { state.canSeek }?.let { at ->
             val time = (at * duration).toLong()
             val mark = marks.firstOrNull { it.kind != MarkKind.Credits && time >= it.startMs && time < it.endMs }
             Text(
                 listOfNotNull(formatPlaybackTime(time), mark?.let { markEnds(it) }).joinToString(" · "),
-                Modifier.offset(x = (width * at - 60.dp).coerceIn(0.dp, (width - 160.dp).coerceAtLeast(0.dp)), y = (-34).dp)
+                Modifier.offset(x = (width * at - 60.dp).coerceIn(0.dp, (width - 160.dp).coerceAtLeast(0.dp)), y = (if (phone) -30 else -34).dp)
                     .clip(RoundedCornerShape(6.dp)).background(Overlay.onFocus).padding(horizontal = 8.dp, vertical = 4.dp),
-                color = Color.White, fontSize = 12.text, textAlign = TextAlign.Center,
+                color = Color.White, fontSize = if (phone) 16.text else 12.text, textAlign = TextAlign.Center,
             )
         }
     }
