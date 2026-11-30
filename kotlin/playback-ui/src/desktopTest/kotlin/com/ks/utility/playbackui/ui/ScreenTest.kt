@@ -32,6 +32,7 @@ import com.ks.utility.playbackui.ResumePrompt
 import com.ks.utility.playbackui.SoundMode
 import com.ks.utility.playbackui.SoundState
 import com.ks.utility.playbackui.player.PlayerAction
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.util.Locale
@@ -250,6 +251,30 @@ class ScreenTest {
             }
         } finally {
             Locale.setDefault(before)
+        }
+    }
+
+    @Test fun aFocusedLinesRingStandsClearOfTheLinesBesideIt() {
+        // The chosen line (Hindi in both lists) has a ground of its own; the focus moves to the next.
+        for (menu in listOf(Menu.Audio, Menu.Subtitles)) {
+            Screen(PlayerFormFactor.Tv, state.copy(playback = playing.copy(subtitleTrackId = 5), outsideSubtitles = emptyList()), menu).use { s ->
+                s.frames(40)
+                s.press(Key.DirectionDown)
+                val picture = Bitmap.makeFromImage(s.frames(20))
+                val white = 0xFFFFFFFF.toInt()
+                // The focused line: the rows of the picture with a long white run.
+                val rows = (0 until picture.height).filter { y -> (picture.width / 2 until picture.width).count { picture.getColor(it, y) == white } > 150 }
+                assertTrue(rows.isNotEmpty(), "$menu: no focused line")
+                val left = (picture.width / 2 until picture.width).first { picture.getColor(it, rows.first() + 20) == white }
+                val x = left + 14
+                val top = (rows.first() downTo 0).takeWhile { picture.getColor(x, it) == white }.last()
+                val panel = 0xFF161B22.toInt()
+                val above = (1..14).map { picture.getColor(x, top - it) }
+                // 4 clear, 4 of ring, then panel again before the chosen line's ground.
+                assertTrue(above[5] != panel && above[6] != panel, "$menu: no ring where it belongs: ${above.map(Integer::toHexString)}")
+                assertEquals(panel, above[8], "$menu: the ring reaches the line above: ${above.map(Integer::toHexString)}")
+                assertTrue(above.drop(10).any { it != panel }, "$menu: the chosen line above was not found: ${above.map(Integer::toHexString)}")
+            }
         }
     }
 

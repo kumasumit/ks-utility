@@ -158,7 +158,7 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
             }
             .verticalScroll(rememberScrollState())
             .padding(18.px),
-        verticalArrangement = Arrangement.spacedBy(6.px),
+        verticalArrangement = Arrangement.spacedBy(lineGap),
     ) {
         val output: @Composable () -> Unit = {
             sound.output?.let {
@@ -192,7 +192,7 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
             for ((heading, all) in listOf(Res.string.sound_for_movies to MOVIE_MODES, Res.string.sound_for_music to MUSIC_MODES)) {
                 // A computer offers only what its equalizer does well.
                 val modes = if (sound.toneOnly) all.filter { it in TONE_ONLY_MODES } else all
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.px)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(lineGap)) {
                     Text(
                         stringResource(heading).uppercase(), Modifier.padding(start = 18.px, top = 10.px, bottom = 4.px),
                         color = Overlay.accentText(MaterialTheme.colorScheme.primary), fontSize = 13.text, fontWeight = FontWeight.Bold,
@@ -210,7 +210,7 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
         val bass: @Composable (Modifier) -> Unit = { m -> Level(stringResource(Res.string.sound_bass), sound.bass, levels, m) { send(PlayerEvent.SetBass(it)) } }
         val dialogue: @Composable (Modifier) -> Unit = { m -> Level(stringResource(Res.string.sound_dialogue_level), sound.dialogue, levels, m) { send(PlayerEvent.SetDialogue(it)) } }
         if (narrow) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 6.px)) { bass(Modifier.fillMaxWidth()); dialogue(Modifier.fillMaxWidth()) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 6.px), verticalArrangement = Arrangement.spacedBy(lineGap)) { bass(Modifier.fillMaxWidth()); dialogue(Modifier.fillMaxWidth()) }
         } else {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), horizontalArrangement = Arrangement.spacedBy(24.px)) { bass(Modifier.weight(1f)); dialogue(Modifier.weight(1f)) }
         }
@@ -298,7 +298,7 @@ private fun Equalizer(sound: SoundState, focus: FocusRequester, narrow: Boolean,
     val columns = if (narrow) listOf(BAND_HZ.indices) else listOf(0 until 5, 5 until BAND_HZ.size)
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), horizontalArrangement = Arrangement.spacedBy(24.px)) {
         for (column in columns) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.px)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(lineGap)) {
                 for (band in column) {
                     val hz = BAND_HZ[band]
                     val name = if (hz >= 1000) stringResource(Res.string.sound_khz, (hz / 1000).toString()) else stringResource(Res.string.sound_hz, hz.toString())

@@ -2,6 +2,7 @@ package com.ks.utility.playbackui.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -158,7 +159,7 @@ internal fun BoxScope.MenuPanel(
             // Touches on the panel stay on it.
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(20.px),
-        verticalArrangement = Arrangement.spacedBy(4.px),
+        verticalArrangement = Arrangement.spacedBy(lineGap),
     ) {
         Text(title, Modifier.padding(start = 20.px, top = 4.px, bottom = 12.px), color = Color.White, fontSize = 24.text, fontWeight = FontWeight.Bold)
         if (menu == Menu.Speed) {
@@ -172,7 +173,8 @@ internal fun BoxScope.MenuPanel(
             }
             Spacer(Modifier.height(8.px))
         }
-        LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(4.px)) {
+        // Room above and below the lines for the focus ring, which the scrolling must never cut.
+        LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(vertical = 8.px), verticalArrangement = Arrangement.spacedBy(lineGap)) {
             itemsIndexed(choices) { i, choice ->
                 Row2(choice, if (i == start) Modifier.focusRequester(focus) else Modifier) {
                     send(choice.event)

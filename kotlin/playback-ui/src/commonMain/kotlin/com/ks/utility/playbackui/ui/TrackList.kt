@@ -129,7 +129,7 @@ private fun ListPanel(title: String, count: String?, modifier: Modifier, footer:
         // Room round the lines for the focus ring, which the scrolling must never cut.
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.px, vertical = 8.px),
-            verticalArrangement = Arrangement.spacedBy(4.px), content = lines,
+            verticalArrangement = Arrangement.spacedBy(lineGap), content = lines,
         )
         footer?.let { Text(it, Modifier.padding(horizontal = 20.px, vertical = 6.px), color = Overlay.faint, fontSize = 15.text) }
     }

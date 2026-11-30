@@ -51,6 +51,15 @@ import com.ks.utility.playbackui.PlayerFormFactor
 /** Tells the player screen an app's menu is open, so the controls stay shown meanwhile. */
 internal val LocalMenuOpen = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
+/** The width of the ring round a focused button. It reaches twice this far beyond the button. */
+private val RING: Dp @Composable get() = 4.px
+
+/**
+ * The space between lines standing under each other: a focused line's ring needs it all, and a
+ * little more to stand clear of the next line. A phone shows no ring.
+ */
+internal val lineGap: Dp @Composable get() = if (LocalFormFactor.current == PlayerFormFactor.Phone) 4.px else RING * 2.5f
+
 /**
  * Something to press: translucent, or [filled] white. Focused (a TV remote, the Tab key) it turns
  * white with dark content inside a ring of the app's accent, as the mockups draw it.
@@ -71,7 +80,7 @@ internal fun Pressable(
     // A phone is touched: nothing there needs to show where the focus is.
     val ringed = focused && LocalFormFactor.current != PlayerFormFactor.Phone
     val accent = MaterialTheme.colorScheme.primary
-    val ring = 4.px
+    val ring = RING
     val shape = RoundedCornerShape(corner)
     val white = ringed || filled
     Row(
