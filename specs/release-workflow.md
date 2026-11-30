@@ -288,9 +288,9 @@ From `v0.20.0` (the owner's decision, 2026-11-29: a release must never need a pr
 
 | Job | Does | May write |
 |---|---|---|
-| builds | The files, from the tagged commit | no |
+| builds | The files, from the tagged commit. From `v0.23.0` the Kotlin `mac` job also runs the macOS checks below on the dmg it built ([macOS runners](#macos-runners)) | no |
 | `draft` | Exactly the expected files, `SHA256SUMS`, build-provenance attestations, a **draft** release (a draft of an earlier run is replaced; a published release stops the run). The draft is **never downloaded**: the files as built are verified, and GitHub's digest of every draft file must be theirs | the release |
-| `verify-release`, `verify-mac`, `verify-windows` | The checks below, by `typescript/tools/release-verify.mjs` | no |
+| `verify-release`, `verify-windows` (Tauri: also `verify-mac`) | The checks below, by `typescript/tools/release-verify.mjs` | no |
 | `publish` | Environment `production` (the owner's approval). The draft must still hold exactly the verified files; it is published (a plain tag as the latest release, a platform tag not); then the releases API must show it published, not a draft or pre-release, and the latest if the tag is plain | the release |
 | `baseline` | After `publish`: attaches `download-baseline.json` ([download counts](#download-counts)) | the release |
 | `discard` | A failed or cancelled draft or verification deletes the draft. The tag stays | the release |
@@ -360,7 +360,7 @@ From `v0.21.0`. A DEV build is made to be quick; no check, signing step or verif
 | `native-cache-paths`, `native-cache-env` | Restored; saved by runs on `dev`, keyed on the system, chip and `native-cache-files` | Not used |
 | Tests the app's CI passed for the same commit | Left out, for the builds in `ci-tested` | Always run |
 | Build and release-file artifacts | Not compressed again | The same |
-| Order, from `v0.22.0` | Build, check, **upload**, then the tests, in each of the three build jobs | Tests, then the build |
+| Order, from `v0.22.0` | Build, check, **upload**, then the tests, in each of the three build jobs (macOS, from `v0.23.0`: the dmg's checks between them) | Tests, then the build |
 | Order of an AAB (`build-aab`), from `v0.22.0` | After the APKs are uploaded, in an artifact `dev-android-aab` | Built with the APKs |
 
 **Files before tests** (from `v0.22.0`; the owner, 2026-11-30). A DEV build's files can be downloaded as soon as their job has uploaded them, while its tests still run. A red test fails the job and the run, and no draft job runs, so the files of a run count as tested only once the run is green. The keystore is deleted before the Android tests.
@@ -433,6 +433,20 @@ exec "$(dirname "$0")/../ks-utility/typescript/tools/dev-loop.sh" "$@"
 ```
 
 and `scripts/dev-loop.conf` with what is its own (the variables are listed at the top of the tool). It only installs DEV IDs, never uninstalls, and reads the DEV signing key from `~/.ks/` without printing it. A Tauri app's local build is not covered: its tasks are Gradle's.
+
+## macOS runners
+From `v0.23.0` (the owner, 2026-11-30: that evening about 12 Mac jobs waited for about 2 hosted runners, and releases competed with their own tests). A release must not need more Mac runners than it has to.
+
+- **One macOS job per Kotlin release.** The `mac` job builds the dmg and then runs the previous-release, version-and-identity, and install-and-start checks on it, before the `draft` job takes the file; a failed check fails the job, so nothing is drafted. There is no separate `verify-mac` job. The app starts in a step without a token or a secret; a DEV build only reports, after its files are uploaded. The checked file is the built dmg; `verify-release` still checks the draft's `SHA256SUMS`, attestations and updater for every file.
+- **Tauri releases** keep `verify-mac`: the app builds its Mac files in its own job, which the shared publish workflow cannot add steps to.
+- **The wait is reported.** GitHub cancels a job that no hosted runner has taken after about 15 minutes, leaving only the annotation "The job was not acquired by Runner of type hosted even after multiple attempts" (seen four times on 2026-11-30, each about 15 minutes after queuing). This is not `timeout-minutes`, which counts from a job's start, nor `concurrency`; no workflow setting lengthens it. So a job named "macOS runner" fails with an error saying that nothing ran and what to re-run (Kotlin: the failed jobs; Tauri: all jobs, since the draft is deleted). A Kotlin `mac` job that does start writes how long after the version job its runner came, as a warning from 5 minutes.
+- **This repository's checks** (`ci.yml`, `playback-engine.yml`, `playback-ui.yml`) run for pushes to `dev`, pull requests and by hand: never for a tag or for `main`'s fast-forward, whose commit `dev`'s push has checked. A newer push to the same ref cancels the older run. The engine's Mac job also leaves out the release pull request (`dev` into `main`).
+
+What each app does in its own workflows:
+
+- CI on `push` only for `dev` (`branches: [dev]`), so a tag and `main`'s fast-forward start no run; every CI workflow with `concurrency: {group: <workflow>-${{ github.ref }}, cancel-in-progress: true}`; a second phase of CI only on `dev`.
+- Mac jobs of CI leave out the release pull request, with the condition above.
+- No other Mac job at release time: a pin move (`ks-utility-bump.yml` with a macOS `runs-on`) starts at every ks-utility tag, so it runs on Linux unless its tests need a Mac.
 
 ## macOS: Apple silicon only
 From `v0.21.0`, the owner's rule for every KS-Suite app, DEV builds and releases (2026-11-29: Intel is removed from both).

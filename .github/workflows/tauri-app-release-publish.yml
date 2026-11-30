@@ -315,6 +315,8 @@ jobs:
         arch: [arm64]
     runs-on: macos-15
     timeout-minutes: 20
+    outputs:
+      started: ${{ steps.started.outputs.started }}
     permissions:
       contents: read
     env:
@@ -325,6 +327,11 @@ jobs:
       KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
       KS_ONLY: macos-${{ matrix.arch }}
     steps:
+      # First thing on the Mac: say that one came, and after how long (see the job "macOS runner").
+      - name: The wait for a macOS runner
+        id: started
+        run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
@@ -366,6 +373,26 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           verify start --only "$KS_ONLY"
+
+  # GitHub cancels a job that no hosted runner has taken after about 15 minutes, with only an
+  # annotation on the cancelled job. This job makes that a named failure with what to do. (No
+  # timeout in a workflow changes that wait: timeout-minutes counts from the job's start.)
+  mac-runner:
+    name: macOS runner
+    needs: [draft, verify-mac]
+    if: >-
+      !cancelled() && needs.draft.result == 'success' && needs.verify-mac.result != 'success' && needs.verify-mac.result != 'skipped' &&
+      needs.verify-mac.outputs.started != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: No macOS runner took the job
+        run: |
+          message="No macOS runner took the job: GitHub gave up waiting (hosted macOS capacity, about 15 minutes). Nothing ran and no check failed. The draft is deleted after a failed verification, so use 'Re-run all jobs' when runners are free."
+          echo "::error::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   verify-windows:
     name: Verify Windows

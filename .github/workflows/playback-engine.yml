@@ -44,9 +44,23 @@ jobs:
 
   macos:
     name: macOS playback
+    # Pushes to dev, other pull requests and a run by hand. The release pull request (dev into
+    # main) holds commits that dev's own pushes have already tested, and a second Mac job then
+    # would take a runner from the releases.
+    if: >-
+      github.event_name != 'pull_request' || github.head_ref != 'dev' ||
+      github.event.pull_request.head.repo.full_name != github.repository
+    outputs:
+      started: ${{ steps.started.outputs.started }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
+      # First thing on the Mac: say that one came, and after how long (see the job "macOS runner").
+      - name: The wait for a macOS runner
+        id: started
+        working-directory: .
+        run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -89,6 +103,29 @@ jobs:
             [ -f "$f" ] || continue
             sed -n '/Current thread (/,/^Registers:/p' "$f" | head -80
           done
+
+  # GitHub cancels a job that no hosted runner has taken after about 15 minutes, with only an
+  # annotation on the cancelled job. This job makes that a named failure with what to do. (No
+  # timeout in a workflow changes that wait: timeout-minutes counts from the job's start.)
+  macos-runner:
+    name: macOS runner
+    needs: [macos]
+    if: >-
+      !cancelled() && needs.macos.result != 'success' && needs.macos.result != 'skipped' &&
+      needs.macos.outputs.started != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: No macOS runner took the job
+        run: |
+          message="No macOS runner took the job: GitHub gave up waiting (hosted macOS capacity, about 15 minutes). Nothing ran and no test failed. Use 'Re-run failed jobs' when runners are free."
+          echo "::error::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   windows:
     name: Windows

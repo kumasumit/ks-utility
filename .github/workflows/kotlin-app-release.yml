@@ -226,6 +226,8 @@ jobs:
       tools_ref: ${{ steps.suite.outputs.ref }}
       # The checked gradle-properties, as -Pname=value words.
       gradle_args: ${{ steps.props.outputs.args }}
+      # When this job ended, to say how long the Mac was waited for.
+      queued_at: ${{ steps.queued.outputs.at }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -506,6 +508,10 @@ jobs:
             apps="$(jq -nc --arg n "$NAME" --arg m "$MAC_MODULE" --arg w "$WINDOWS_MODULE" '[{name: $n, "file-infix": "", "mac-module": $m, "windows-module": $w}]')"
           fi
           echo "modules=$apps" >> "$GITHUB_OUTPUT"
+
+      - name: The time the builds are queued
+        id: queued
+        run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
 
   # A production rehearsal waits here for the owner's approval (the environment "production", as a
   # release waits before publishing) before anything is signed with the production key. A release
@@ -1060,8 +1066,22 @@ jobs:
         arch: [arm64]
     # Apple silicon only: jpackage packages the JDK it runs on.
     runs-on: macos-15
-    timeout-minutes: 40
+    # The build and the checks of its dmg.
+    timeout-minutes: 50
+    outputs:
+      started: ${{ steps.started.outputs.started }}
     steps:
+      # First thing on the Mac: say that one came, and after how long (see the job "macOS runner").
+      - name: The wait for a macOS runner
+        id: started
+        env:
+          QUEUED_AT: ${{ needs.version.outputs.queued_at }}
+        run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          waited=$(( $(date +%s) - QUEUED_AT ))
+          text="macOS runner after $((waited / 60)) min $((waited % 60)) s from the end of the version job (a production rehearsal's approval included)."
+          echo "$text" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$waited" -ge 300 ]; then echo "::warning::$text"; else echo "$text"; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
@@ -1170,6 +1190,54 @@ jobs:
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
           retention-days: ${{ needs.version.outputs.days }}
 
+      # The checks of the dmg run here, on the Mac that built it, before the draft job takes the
+      # file: a release needs one macOS runner, not a second one that has to be waited for. They
+      # read the files as built; the draft job's SHA256SUMS and GitHub's digests are of the same
+      # files. A failure fails this job, so nothing is drafted. The app starts in a step without a
+      # token. A DEV build only reports, after its files are uploaded.
+      - name: The files to verify
+        id: verify-files
+        run: |
+          mkdir -p release/files
+          cp dist/*.dmg release/files/
+      - name: The previous release's files
+        if: needs.version.outputs.prod == 'true'
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: macos-${{ matrix.arch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify previous --previous previous --only "$KS_ONLY"
+      - name: Version and identity
+        if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: macos-${{ matrix.arch }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify identity --previous previous --only "$KS_ONLY"
+      - name: Install and start
+        if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: macos-${{ matrix.arch }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify start --only "$KS_ONLY"
+
       # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
       # test still fails this job and the run.
       - name: Tests after the upload (DEV)
@@ -1186,6 +1254,26 @@ jobs:
             ${{ inputs.native-cache-paths }}
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
+
+  # GitHub cancels a job that no hosted runner has taken after about 15 minutes, with only an
+  # annotation on the cancelled job. This job makes that a named failure with what to do. (No
+  # timeout in a workflow changes that wait: timeout-minutes counts from the job's start.)
+  mac-runner:
+    name: macOS runner
+    needs: [version, mac]
+    if: >-
+      !cancelled() && needs.version.outputs.mac == 'true' && needs.mac.result != 'success' && needs.mac.result != 'skipped' &&
+      needs.mac.outputs.started != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: No macOS runner took the job
+        run: |
+          message="No macOS runner took the job: GitHub gave up waiting (hosted macOS capacity, about 15 minutes). Nothing ran and no test failed. Use 'Re-run failed jobs' when runners are free."
+          echo "::error::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   windows:
     name: Windows
@@ -1674,66 +1762,6 @@ jobs:
             { tail -n 40 "$RUNNER_TEMP/emulator.log"; echo "::error::the emulator did not start"; exit 1; }
           verify start --previous previous --only apk
 
-  verify-mac:
-    name: Verify macOS ${{ matrix.arch }}
-    needs: [version, draft]
-    if: >-
-      !cancelled() &&
-      needs.draft.result == 'success' &&
-      needs.version.outputs.mac == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64]
-    runs-on: macos-15
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      KS_REPO: ${{ github.repository }}
-      KS_VERSION: ${{ needs.version.outputs.name }}
-      KS_TAG: ${{ needs.version.outputs.tag }}
-      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
-      KS_APPS: ${{ needs.version.outputs.apps }}
-      KS_ONLY: macos-${{ matrix.arch }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.version.outputs.prefix }}release-files
-          path: release
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24"
-      - name: ks-utility's release tools
-        env:
-          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
-        run: |
-          tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
-          fi
-          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
-      - name: The previous release's files
-        if: needs.version.outputs.prod == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify previous --previous previous --only "$KS_ONLY"
-      - name: Version and identity
-        if: ${{ !cancelled() }}
-        run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify identity --previous previous --only "$KS_ONLY"
-      - name: Install and start
-        if: ${{ !cancelled() }}
-        run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify start --only "$KS_ONLY"
-
   verify-windows:
     name: Verify Windows
     needs: [version, draft]
@@ -1793,13 +1821,12 @@ jobs:
   # owner as required reviewer), a verified release waits here for that click.
   publish:
     name: Publish
-    needs: [version, draft, verify-release, verify-mac, verify-windows]
+    needs: [version, draft, verify-release, verify-windows]
     if: >-
       !cancelled() &&
       needs.version.outputs.release == 'true' &&
       needs.draft.result == 'success' &&
       needs.verify-release.result == 'success' &&
-      (needs.verify-mac.result == 'success' || (needs.verify-mac.result == 'skipped' && needs.version.outputs.mac != 'true')) &&
       (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && needs.version.outputs.windows != 'true'))
     runs-on: ubuntu-24.04
     environment: production
@@ -1905,7 +1932,7 @@ jobs:
   # deleted, and it made no tag.
   discard:
     name: Delete the draft
-    needs: [version, draft, verify-release, verify-mac, verify-windows]
+    needs: [version, draft, verify-release, verify-windows]
     if: >-
       always() &&
       needs.version.outputs.prod == 'true' &&

@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Release workflow](release-workflow.md) "macOS runners" (on `dev`, for the next tag): one Mac job per Kotlin release, a named failure when no Mac runner comes, and the engine's Mac check left out of the release pull request.
 * **Update**: [Usage](usage.md): `v0.22.0` tagged at `d937932` at 21:10 IST with the owner's approval in the ks-utility session ("Yes, tag d937932", to the question naming it the day's second tag and without GitHub's Mac check); `main` fast-forwarded and pull request #2 is merged. GitHub twice gave the engine's macOS job no runner; its steps passed on the owner's Mac (69 tests, none failed).
 * **Update**: [Shared player screen](playback-ui.md): the Audio button is always shown, named with its language and track count; a phone's Audio, Subtitles and Sound buttons carry words (the owner).
 * **Update**: [Shared player screen](playback-ui.md): the phone's volume and brightness show as vertical bars that go 5 s after the finger; a drag is no longer cut off, leaving its number on screen (the owner's test of JaiPlayer).
