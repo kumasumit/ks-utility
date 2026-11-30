@@ -32,6 +32,9 @@ enum class PlayerError {
 /** An audio or subtitle track. [name] and [language] are as the file states them, if at all. */
 data class Track(val id: Int, val name: String? = null, val language: String? = null)
 
+/** A chapter as the file states it: its name, if it has one, and where it starts. */
+data class Chapter(val name: String?, val startMs: Long)
+
 data class PlaybackState(
     val status: PlaybackStatus = PlaybackStatus.Idle,
     val media: MediaRef? = null,
@@ -60,6 +63,8 @@ data class PlaybackState(
      * With [error] `Network`: the stream did not start in time and was given up (desktop; specs/playback-contract.md).
      */
     val timedOut: Boolean = false,
+    /** The file's chapters in order; empty when it states none, or the engine cannot read them (Android). */
+    val chapters: List<Chapter> = emptyList(),
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.Playing
     val canSeek: Boolean get() = durationMs > 0

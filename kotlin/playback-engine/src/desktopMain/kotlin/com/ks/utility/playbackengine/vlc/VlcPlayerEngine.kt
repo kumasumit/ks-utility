@@ -2,6 +2,7 @@ package com.ks.utility.playbackengine.vlc
 
 import com.ks.utility.playbackengine.audio.AudioChain
 import com.ks.utility.playbackengine.audio.AudioSupport
+import com.ks.utility.playbackengine.player.Chapter
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.clampSpeed
 import com.ks.utility.playbackengine.player.PlaybackState
@@ -155,7 +156,7 @@ class VlcPlayerEngine private constructor(
         val l = lib ?: return
         _state.update {
             it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
-                hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(), timedOut = false,
+                hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(), timedOut = false, chapters = emptyList(),
                 audioTrackId = null, subtitleTrackId = null)
         }
         scope.launch {
@@ -491,6 +492,7 @@ class VlcPlayerEngine private constructor(
                             subtitleTracks = subs,
                             audioTrackId = l.libvlc_audio_get_track(mp).takeIf { id -> id >= 0 },
                             subtitleTrackId = l.libvlc_video_get_spu(mp).takeIf { id -> id >= 0 },
+                            chapters = chapters(l, mp),
                         )
                     }
                     next
@@ -501,6 +503,23 @@ class VlcPlayerEngine private constructor(
             ticks++
             delay(POLL_MS)
         }
+    }
+
+    /** The current title's chapters: `libvlc_chapter_description_t` is time offset, duration, name. */
+    private fun chapters(l: LibVlc, mp: Pointer): List<Chapter> {
+        val ref = com.sun.jna.ptr.PointerByReference()
+        val count = l.libvlc_media_player_get_full_chapter_descriptions(mp, -1, ref)
+        val list = ref.value
+        if (count <= 0 || list == null) return emptyList()
+        val out = (0 until count).mapNotNull { i ->
+            list.getPointer(i.toLong() * Native.POINTER_SIZE)?.let { c ->
+                // libVLC indents a Matroska chapter's name by its depth.
+                val name = c.getPointer(2L * Long.SIZE_BYTES)?.getString(0, "UTF-8")?.trim()
+                Chapter(name?.takeIf { it.isNotEmpty() }, c.getLong(0))
+            }
+        }
+        l.libvlc_chapter_descriptions_release(list, count)
+        return out
     }
 
     /** Reads a `libvlc_track_description_t` list (id, name, next) and frees it; skips "Disable" (-1). */

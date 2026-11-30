@@ -36,6 +36,9 @@ internal interface LibVlc : Library {
     fun interface EventCallback : com.sun.jna.Callback { fun invoke(event: Pointer, data: Pointer?) }
 
     fun libvlc_media_player_new(instance: Pointer): Pointer?
+    /** The chapters of title [title] (-1: the current one) into [chapters]; their number, or -1. */
+    fun libvlc_media_player_get_full_chapter_descriptions(player: Pointer, title: Int, chapters: com.sun.jna.ptr.PointerByReference): Int
+    fun libvlc_chapter_descriptions_release(chapters: Pointer, count: Int)
     fun libvlc_media_player_release(player: Pointer)
     fun libvlc_media_player_set_media(player: Pointer, media: Pointer?)
     fun libvlc_media_player_play(player: Pointer): Int

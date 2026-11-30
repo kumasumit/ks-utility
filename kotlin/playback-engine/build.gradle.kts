@@ -82,7 +82,7 @@ kotlin {
 
 // The libVLC integration tests play the file named by JAIPLAYER_TEST_MEDIA, when set.
 tasks.withType<Test>().configureEach {
-    listOf("JAIPLAYER_TEST_MEDIA", "JAIPLAYER_TEST_HLS", "JAIPLAYER_VLC_LOG").forEach { name ->
+    listOf("JAIPLAYER_TEST_MEDIA", "JAIPLAYER_TEST_HLS", "JAIPLAYER_TEST_CHAPTERS", "JAIPLAYER_VLC_LOG").forEach { name ->
         providers.environmentVariable(name).orNull?.let { environment(name, it) }
     }
 }

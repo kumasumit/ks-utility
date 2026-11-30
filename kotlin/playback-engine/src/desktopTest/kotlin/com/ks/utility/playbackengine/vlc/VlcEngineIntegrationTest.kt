@@ -37,6 +37,21 @@ class VlcEngineIntegrationTest {
     private suspend fun VlcPlayerEngine.await(what: String, ms: Long = 10_000, test: (PlaybackState) -> Boolean) =
         runCatching { withTimeout(ms) { state.first(test) } }.getOrElse { error("Timed out waiting for $what; state: ${state.value}") }
 
+    /** JAIPLAYER_TEST_CHAPTERS names a video with the chapters "Intro" at 0 s and "Story" at 10 s. */
+    @Test fun readsTheFilesChapters(): Unit = runBlocking {
+        val file = System.getenv("JAIPLAYER_TEST_CHAPTERS")?.let(::File)
+        if (!vlcDir.isDirectory || file?.isFile != true) return@runBlocking println("Skipped: VLC or JAIPLAYER_TEST_CHAPTERS missing")
+        val engine = VlcPlayerEngine.create(listOf(VlcLocation(File(vlcDir, "lib"), File(vlcDir, "plugins"))), listOf("--codec=avcodec,all", "--avcodec-hw=none"))
+        try {
+            engine.open(mediaRefOf(file))
+            val chapters = engine.await("chapters") { it.chapters.size == 2 }.chapters
+            assertEquals(listOf("Intro", "Story"), chapters.map { it.name })
+            assertEquals(listOf(0L, 10_000L), chapters.map { it.startMs })
+        } finally {
+            engine.release()
+        }
+    }
+
     @Test fun playsSeeksChangesSpeedAndTracks(): Unit = runBlocking {
         val engine = engineOrNull() ?: return@runBlocking println("Skipped: VLC or JAIPLAYER_TEST_MEDIA missing")
         try {
