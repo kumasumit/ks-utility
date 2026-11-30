@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Shared player screen](playback-ui.md): built to the approved mockups; speeds, track lists, Back, resume or start over and position reports (the plan's U2a and U2b).
 * **Creation**: [Shared player screen](playback-ui.md): `kotlin/playback-ui` made from KS JaiPlayer's screen (the owner's approved plan), untagged, used by no app. [ks-suite-check](suite-check.md): ks-utility itself fails on an app's package. [Dependencies](dependencies.md): the screen's Compose libraries.
 * **Update**: playback engine: `PlaybackState.chapters` (name and start), read on desktop; Android gives none.
 * **Update**: [Usage](usage.md): `v0.21.0` tagged at `da1b867` with the owner's approval ("Yes, tag da1b867" in the ks-utility session; "da1b867 now" in the orchestrator session, as it relayed). No release pull request records it: `main` fast-forwarded to the commit while `dev` was already ahead. What came after that commit (two desktop apps, Gradle properties, build secrets, one module per helper, the DEV loop, budgets, the engine fixes) is for `v0.22.0`; the specs say so.

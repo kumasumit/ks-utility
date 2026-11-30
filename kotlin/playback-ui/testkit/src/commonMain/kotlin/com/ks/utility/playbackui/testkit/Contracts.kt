@@ -15,9 +15,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The problems of [navigator], which must be on a list of at least two episodes. It is asked to
- * play the neighbours of the current one, and is put back on it.
+ * play the neighbours of the current one, and is put back on it. With [positionMs], where the
+ * app's engine now is, it also checks that an episode it opens starts at its beginning.
  */
-public suspend fun navigatorProblems(navigator: EpisodeNavigator, timeoutMs: Long = 5_000): List<String> {
+public suspend fun navigatorProblems(navigator: EpisodeNavigator, timeoutMs: Long = 5_000, positionMs: (() -> Long)? = null): List<String> {
     val problems = mutableListOf<String>()
     val start = withTimeoutOrNull(timeoutMs) { navigator.episodes.first { it != null } }
         ?: return listOf("no episode list within $timeoutMs ms")
@@ -31,6 +32,9 @@ public suspend fun navigatorProblems(navigator: EpisodeNavigator, timeoutMs: Lon
         val there: EpisodeList? = withTimeoutOrNull(timeoutMs) { navigator.episodes.first { it?.current?.id == id } }
         if (there == null) problems += "play(\"$id\") did not make it the current episode within $timeoutMs ms"
         else if (there.items.map { it.id } != ids) problems += "playing \"$id\" changed the list or its order"
+        val at = positionMs?.invoke() ?: 0
+        // A moment may have played already.
+        if (there != null && at > 5_000) problems += "\"$id\" did not start at its beginning but at $at ms"
     }
     start.next?.let { goTo(it.id) }
     goTo(start.current.id)

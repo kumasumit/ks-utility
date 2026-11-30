@@ -47,7 +47,28 @@
   "player.nextNow": "Play now",
   "player.watchCredits": "Watch credits",
   "player.stillWatching": "Are you still watching?",
-  "player.continueWatching": "Continue watching",
   "error.timedOut": "This is taking too long to start. Try again.",
-  "player.endsAt": "Ends at {time}"
+  "player.resumeFrom": "Resume from {time}",
+  "player.startOver": "Start over",
+  "player.stoppedAt": "You stopped at {position} of {duration}",
+  "player.resumeHint": "OK resumes · Back returns to the list",
+  "player.pausedAt": "Paused at the start of {title}",
+  "player.keepWatching": "Keep watching",
+  "player.backToList": "Back to the list",
+  "player.remaining": "−{time} · Ends at {end}",
+  "player.startsAfterIntro": "starts after the intro",
+  "player.minutes": {
+    "one": "{count} min",
+    "other": "{count} min"
+  },
+  "player.introEnds": "Intro ends {time}",
+  "player.recapEnds": "Recap ends {time}",
+  "player.doubleTap": "Double-tap a side: ±10 s",
+  "player.fromFile": "from file (.{extension})",
+  "player.back": "Back",
+  "player.keyboard": "Keyboard",
+  "player.keyPlay": "Play / pause",
+  "player.keySeek": "10 seconds",
+  "player.keyEpisodes": "Skip intro · Next · Previous: S · N · P",
+  "player.keyOther": "Subtitles: C · Speed: [ ] · Full screen: F"
 }

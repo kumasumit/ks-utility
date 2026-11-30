@@ -47,7 +47,28 @@
   "player.nextNow": "अभी चलाएं",
   "player.watchCredits": "क्रेडिट देखें",
   "player.stillWatching": "क्या आप अभी भी देख रहे हैं?",
-  "player.continueWatching": "देखना जारी रखें",
   "error.timedOut": "इसे शुरू होने में बहुत समय लग रहा है। दोबारा कोशिश करें।",
-  "player.endsAt": "{time} बजे खत्म होगा"
+  "player.resumeFrom": "{time} से फिर शुरू करें",
+  "player.startOver": "शुरू से चलाएं",
+  "player.stoppedAt": "आप {duration} में से {position} पर रुके थे",
+  "player.resumeHint": "OK दबाने पर आगे चलेगा · Back दबाने पर पिछली स्क्रीन खुलेगी",
+  "player.pausedAt": "{title} की शुरुआत पर रुका हुआ है",
+  "player.keepWatching": "देखते रहें",
+  "player.backToList": "पिछली स्क्रीन पर वापस जाएं",
+  "player.remaining": "−{time} · {end} बजे खत्म होगा",
+  "player.startsAfterIntro": "इंट्रो के बाद से शुरू होगा",
+  "player.minutes": {
+    "one": "{count} मिनट",
+    "other": "{count} मिनट"
+  },
+  "player.introEnds": "इंट्रो {time} पर खत्म होगा",
+  "player.recapEnds": "पिछली कहानी {time} पर खत्म होगी",
+  "player.doubleTap": "किसी किनारे पर दो बार टैप करें: ±10 सेकंड",
+  "player.fromFile": "फ़ाइल से (.{extension})",
+  "player.back": "वापस",
+  "player.keyboard": "कीबोर्ड",
+  "player.keyPlay": "चलाएं / रोकें",
+  "player.keySeek": "10 सेकंड",
+  "player.keyEpisodes": "इंट्रो छोड़ें · अगला · पिछला: S · N · P",
+  "player.keyOther": "सबटाइटल: C · स्पीड: [ ] · फ़ुल स्क्रीन: F"
 }

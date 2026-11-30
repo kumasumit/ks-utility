@@ -33,6 +33,8 @@ internal fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boo
         Key.N -> PlayerAction.NextItem
         Key.P -> PlayerAction.PreviousItem
         Key.S -> PlayerAction.Skip
+        Key.C -> PlayerAction.Subtitles
+        Key.Slash -> PlayerAction.Help
         else -> null
     }
 }

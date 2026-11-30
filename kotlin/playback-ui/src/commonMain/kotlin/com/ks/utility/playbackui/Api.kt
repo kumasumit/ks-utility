@@ -8,6 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -34,7 +35,8 @@ public class PlayerConfig(
     public val formFactor: PlayerFormFactor,
     public val speedMenu: Boolean = true,
     public val trackMenus: Boolean = true,
-    public val episodeMenu: Boolean = true,
+    /** A button that lists the episodes to jump to. */
+    public val episodeMenu: Boolean = false,
     public val volumeControls: Boolean = true,
     public val gestures: Boolean = true,
     /** Offers "Add subtitle file" in the subtitle menu; the app answers [PlayerEvent.AddSubtitle]. */
@@ -62,14 +64,17 @@ public class PlayerSlots(
     public val video: @Composable (modifier: Modifier, fill: Boolean) -> Unit,
     /** Beside the title, at the top end. */
     public val top: @Composable RowScope.(PlayerUiState) -> Unit = {},
-    /** After the playback buttons. Use [PlayerControlButton] and [PlayerControlMenu]. */
-    public val controlsStart: @Composable RowScope.(PlayerUiState) -> Unit = {},
-    /** At the end of the control row. */
-    public val controlsEnd: @Composable RowScope.(PlayerUiState) -> Unit = {},
+    /**
+     * The app's own buttons: bottom left on TV, in the middle of the bar on a computer, at the
+     * top on a phone. Use [PlayerControlButton] and [PlayerControlMenu].
+     */
+    public val extras: @Composable RowScope.(PlayerUiState) -> Unit = {},
     /** Drawn over the picture, under the controls: the app's own panels and information. */
     public val overlay: @Composable BoxScope.(PlayerUiState) -> Unit = {},
     /** Added to the screen's root (dropping files on it, say). */
     public val modifier: Modifier = Modifier,
+    /** A picture of an episode, for the next episode card; nothing is drawn without it. */
+    public val artwork: (@Composable (episode: EpisodeItem, modifier: Modifier) -> Unit)? = null,
     /** A key the screen does not use; true when the app handled it. */
     public val onKey: (Key) -> Boolean = { false },
 )
@@ -77,13 +82,48 @@ public class PlayerSlots(
 /** The app's own look; the screen has none of any app's built in. */
 @Immutable
 public class PlayerTheme(
-    public val colors: ColorScheme = darkColorScheme(),
+    public val colors: ColorScheme = darkColorScheme(primary = Color(0xFF4C8DFF), onPrimary = Color.White),
     public val typography: Typography = Typography(),
+    /** The app's logo, beside the title. */
+    public val logo: (@Composable () -> Unit)? = null,
 )
 
 /** The card that offers the next episode; [secondsLeft] is null when it does not play by itself. */
 @Immutable
-public data class NextEpisodeCard(public val episode: EpisodeItem, public val secondsLeft: Int?)
+public data class NextEpisodeCard(
+    public val episode: EpisodeItem,
+    public val secondsLeft: Int?,
+    /** Skip intro was pressed on this episode, so the next starts after its intro. */
+    public val startsAfterIntro: Boolean = false,
+)
+
+/** The question asked of a video that was started before: where it stopped, and its length if known. */
+@Immutable
+public data class ResumePrompt(public val positionMs: Long, public val durationMs: Long)
+
+/** What to do with a saved position when a video is opened again; each app keeps the viewer's choice. */
+public enum class ResumePolicy { Ask, AlwaysResume, AlwaysStartOver }
+
+/** A choice already made before the player opened (a Resume button on the app's own page). */
+public enum class ResumeChoice { Resume, StartOver }
+
+/** A subtitle file from outside the video, which the app offers as one more track. */
+@Immutable
+public data class ExternalSubtitle(
+    public val uri: String,
+    /** A language code (`hi`, `eng`), if known. */
+    public val language: String? = null,
+    /** What tells it from the others ("SDH"), if anything. */
+    public val label: String? = null,
+)
+
+/**
+ * Told where playback is, so the app can keep it: every 10 seconds of playing, on pause, when the
+ * item changes, on leaving and when the app goes to the background.
+ */
+public fun interface ProgressListener {
+    public fun progress(itemId: String, positionMs: Long, durationMs: Long)
+}
 
 /** Everything the screen draws. A [PlayerStateHolder] makes it from the engine and the app's data. */
 @Immutable
@@ -95,12 +135,20 @@ public data class PlayerUiState(
     public val nextEpisode: NextEpisodeCard? = null,
     /** Playback is paused to ask "Are you still watching?". */
     public val askStillWatching: Boolean = false,
+    /** Playback waits for the viewer to resume or start over. */
+    public val resume: ResumePrompt? = null,
+    /** The current item's marks, shown on the seek bar. */
+    public val marks: List<PlaybackMark> = emptyList(),
+    /** Outside subtitles not loaded yet; a loaded one is among the engine's tracks. */
+    public val outsideSubtitles: List<ExternalSubtitle> = emptyList(),
+    /** The outside file each loaded subtitle track came from, by the track's id. */
+    public val loadedSubtitles: Map<Int, ExternalSubtitle> = emptyMap(),
 )
 
 /**
- * What the viewer did. [PlayerStateHolder.onEvent] handles playback and episodes; [Close],
- * [ToggleFullScreen] and [AddSubtitle] are the app's. Hosts handle the ones they care about with
- * an `else` branch, since later versions may add events.
+ * What the viewer did. Give every event to [PlayerStateHolder.onEvent]; on [Close],
+ * [ToggleFullScreen] and [AddSubtitle] the app then does its part. Hosts handle the ones they
+ * care about with an `else` branch, since later versions may add events.
  */
 public sealed interface PlayerEvent {
     public data object TogglePlay : PlayerEvent
@@ -121,6 +169,12 @@ public sealed interface PlayerEvent {
     public data object PlayNextNow : PlayerEvent
     public data object WatchCredits : PlayerEvent
     public data object ContinueWatching : PlayerEvent
+    /** The answers to [PlayerUiState.resume]. */
+    public data object Resume : PlayerEvent
+    public data object StartOver : PlayerEvent
+    public data class SelectOutsideSubtitle(public val uri: String) : PlayerEvent
+    /** The app is going to the background: it sends this so the position is reported. */
+    public data object Background : PlayerEvent
     /** Opens the failed media again where it stopped. */
     public data object Retry : PlayerEvent
     /** A key, a click, a touch or a remote button that is no other event. */

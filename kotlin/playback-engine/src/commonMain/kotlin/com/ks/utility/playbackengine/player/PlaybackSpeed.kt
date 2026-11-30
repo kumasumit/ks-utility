@@ -4,8 +4,11 @@ package com.ks.utility.playbackengine.player
 const val MIN_SPEED = 0.25f
 const val MAX_SPEED = 4f
 
-/** The speeds offered, slowest first. */
-val playbackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
+/**
+ * The speeds offered, slowest first (the owner's list, the same in every app): 0.25×, 0.5×, then
+ * 1× to 4× in steps of 0.25. The sound keeps its pitch on both engines.
+ */
+val playbackSpeeds = listOf(0.25f, 0.5f) + List(13) { 1f + it * 0.25f }
 
 /** [speed] kept within [MIN_SPEED]..[MAX_SPEED], rounded to hundredths. */
 fun clampSpeed(speed: Float): Float = kotlin.math.round(speed.coerceIn(MIN_SPEED, MAX_SPEED) * 100) / 100

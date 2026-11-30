@@ -22,6 +22,10 @@ internal enum class PlayerAction {
     /** Skip the intro or recap playing now. */
     Skip,
 
+    /** Open the subtitle list; show the keys. Handled by the interface. */
+    Subtitles,
+    Help,
+
     /** Leave full screen, else hide the controls, else close the video. Handled by the interface. */
     Back,
 }

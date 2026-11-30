@@ -14,16 +14,26 @@ tags: [playback, ui, api, player-screen]
 Both builds are included: `includeBuild("ks-utility/kotlin/playback-engine")` and `includeBuild("ks-utility/kotlin/playback-ui")`; dependencies `com.ks:playback-ui` and, for tests, `com.ks:playback-ui-testkit`. The build needs Node 23.6 or later (the language files).
 
 ```kotlin
-val holder = PlayerStateHolder(engine, scope, navigator, marks, { settings })
+val holder = PlayerStateHolder(
+    engine, scope, navigator, marks, { episodeSettings },
+    resumePolicy = { settings.resume }, progress = { item, at, length -> store.save(item, at, length) },
+    subtitles = { item -> filesBeside(item) },
+)
+holder.open(media, savedPositionMs, durationMs)          // asks "Resume or start over" when it should
 // in the interface
 val state by holder.state.collectAsState()
 PlayerScreen(
     state,
-    onEvent = { if (it == PlayerEvent.Close) leave() else holder.onEvent(it) },
+    onEvent = {
+        holder.onEvent(it)                                // every event, Close included
+        if (it == PlayerEvent.Close) leave()
+    },
     config = PlayerConfig(PlayerFormFactor.Tv),
     slots = PlayerSlots(video = { m, fill -> VideoSurface(engine, m, fill) }),
-    theme = PlayerTheme(appColors),
+    theme = PlayerTheme(appColors, logo = { AppLogo() }),
 )
+// when the app goes to the background
+holder.onEvent(PlayerEvent.Background)
 ```
 
 ## API
@@ -33,28 +43,36 @@ The checked file is `kotlin/playback-ui/api/desktop/playback-ui.api`; `apiCheck`
 | Type | What it is |
 |---|---|
 | `PlayerScreen(state, onEvent, config, slots, modifier, theme)` | The screen (package `…playbackui.ui`) |
-| `PlayerUiState`, `NextEpisodeCard` | What the screen draws |
-| `PlayerEvent` (sealed) | What the viewer did. `Close`, `ToggleFullScreen` and `AddSubtitle` are the app's; handle with `else`, later versions may add events |
+| `PlayerUiState`, `NextEpisodeCard`, `ResumePrompt` | What the screen draws |
+| `PlayerEvent` (sealed) | What the viewer did. `Close`, `ToggleFullScreen` and `AddSubtitle` also need the app; later versions may add events |
 | `PlayerConfig`, `PlayerFormFactor`, `BrightnessControl` | What is switched on, per device |
-| `PlayerSlots`; `PlayerControlButton`, `PlayerControlMenu`, `PlayerMenuChoice` | The app's picture, buttons, panels and keys |
-| `PlayerTheme` | The app's colours and type |
-| `PlayerStateHolder` | Makes the state from the engine and the app's data, and acts on events |
+| `PlayerSlots` (`video`, `top`, `extras`, `overlay`, `artwork`, `modifier`, `onKey`); `PlayerControlButton`, `PlayerControlMenu`, `PlayerMenuChoice` | The app's picture, buttons, panels, episode pictures and keys |
+| `PlayerTheme` | The app's colours, type and logo (default accent as in the mockups) |
+| `PlayerStateHolder` (`open`, `onEvent`, `state`) | Makes the state from the engine and the app's data, and acts on events |
 | `EpisodeNavigator`, `EpisodeList`, `EpisodeItem`, `EpisodeSettings` | The app's episodes and the viewer's choices |
 | `PlaybackMarks`, `PlaybackMark`, `MarkKind`, `MarkSource` | The app's intro, recap and credits marks |
+| `ResumePolicy`, `ResumeChoice`, `ProgressListener` | Resume or start over, and where positions are kept |
+| `ExternalSubtitle` | A subtitle file from outside the video |
 | `markKindOfChapter`, `marksFromChapters` | Marks from chapter names, English and Hindi |
 | `PlayerDebugLog`, `redactForLog` | An opt-in log without addresses or keys |
 | Test kit: `navigatorProblems`, `marksProblems`, `markProblems`, `FakeEngine` | Contract tests an app runs on its own data |
 
 A replaced function stays at least one MINOR release, `@Deprecated` with its replacement.
 
-## Episode behaviour
+## Behaviour
 
-- **Skip intro, Skip recap:** while inside the mark; the button fades after 8 s unused and returns with the controls; Back hides it. "Skip automatically" skips once.
+- **Look:** the owner's approved mockups (2026-11-30): TV controls, resume, skip intro, next episode card, speed and subtitle lists, "Are you still watching?", phone and computer layouts.
+- **Speeds:** 0.25×, 0.5×, then 1× to 4× in steps of 0.25 (the engine's `playbackSpeeds`); both engines keep the pitch. The speed list also steps by 0.05.
+- **Track lists:** Off (subtitles) and every track, language first; equal names are numbered. Outside files are listed as "from file (.srt)" and loaded when chosen. The app remembers choices, from the state.
+- **Back** closes an open list or the keyboard help before anything else.
+- **Resume or start over:** asked only from 30 s in, unless both less than 2 minutes and less than 5% are left (then it starts from the beginning). Resume has the focus. The sound is muted and playback paused until answered. A choice already made (`ResumeChoice`) or the policy asks nothing. Without a known length the question appears once the engine has it.
+- **Position:** reported every 10 s of playing, on pause, when the item changes, on `Close` and on `Background`; not while the question is up. The app sends `Background`: the screen cannot see the app's lifecycle without another library.
+- **Skip intro, Skip recap:** while inside the mark; fades after 8 s unused and returns with the controls; Back hides it. "Skip automatically" skips once.
 - The next episode's intro is skipped only when Skip intro was pressed on the one before.
-- **Next episode card:** at the credits mark, else 20 s before the end; counts 10 s of playing time; Watch credits (or Back) keeps this episode. Without "play next automatically" it only offers. None on the last episode.
-- **Previous:** in the first 5 s the earlier episode, later the start; no button on the first episode.
-- **Are you still watching?** After three episodes in a row that played on with no input, the third's successor pauses and asks; the answering press only resumes.
-- On TV a button that appears takes the focus.
+- **Next episode card:** at the credits mark, else 20 s before the end; counts 10 s of playing time; Watch credits (or Back) keeps this episode. Without "play next automatically" it only offers. None on the last episode. On TV the credits play on in a small picture.
+- **Previous:** in the first 5 s the earlier episode, later the start; no button on the first episode. Episodes open at their beginning.
+- **Are you still watching?** After three episodes in a row that played on with no input, the next pauses and asks.
+- On TV a button that appears takes the focus. A computer shows the keys with `/`; `C` opens the subtitles.
 
 ## Chapters
 
@@ -68,4 +86,6 @@ Compose Multiplatform (runtime, UI, foundation, Material 3 and resources) on top
 
 Desktop tests on the Mac: the episode rules, the state holder with a stand-in engine, the test kit, redaction, keys on desktop and TV, and the screen drawn at phone, TV and desktop sizes. The Android library compiles.
 
-Not done or not checked: no app uses it; nothing was run on a phone or TV (focus, gestures, touch); the pictures are not compared with approved ones; menus are not driven by tests; the engine writes nothing to the debug log itself (U19); first frame, seek, memory and idle CPU are not measured (U20); Picture-in-Picture and background play stay in the apps.
+Where it differs from the mockups: the computer's bar has a back arrow in the title strip (the drawing has none), and shows its keyboard help only when asked.
+
+Not done or not checked: no app uses it; no DEV build screenshots on a TV, phone or Mac yet (the pictures are drawn by the tests, with a plain colour for the video); the Sound button and panel; nothing was run on a phone or TV (focus, gestures, touch); the pictures are not compared with approved ones; menus are not driven by tests; the engine writes nothing to the debug log itself (U19); first frame, seek, memory and idle CPU are not measured (U20); Picture-in-Picture and background play stay in the apps.

@@ -8,35 +8,22 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,12 +31,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -61,27 +45,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ks.utility.playbackengine.player.AudioNotice
-import com.ks.utility.playbackengine.player.MAX_SPEED
-import com.ks.utility.playbackengine.player.MIN_SPEED
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.PlaybackStatus
-import com.ks.utility.playbackengine.player.PlayerError
 import com.ks.utility.playbackengine.player.SEEK_STEP_MS
-import com.ks.utility.playbackengine.player.Track
-import com.ks.utility.playbackengine.player.playbackSpeeds
-import com.ks.utility.playbackui.MarkKind
 import com.ks.utility.playbackui.PlaybackMark
 import com.ks.utility.playbackui.PlayerConfig
 import com.ks.utility.playbackui.PlayerEvent
@@ -92,12 +60,8 @@ import com.ks.utility.playbackui.PlayerUiState
 import com.ks.utility.playbackui.player.PlayerAction
 import com.ks.utility.playbackui.player.PlayerController
 import com.ks.utility.playbackui.player.formatPlaybackTime
-import com.ks.utility.playbackui.player.formatSpeed
-import com.ks.utility.playbackui.player.stepSpeed
 import com.ks.utility.playbackui.resources.*
 import kotlinx.coroutines.delay
-import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val HIDE_AFTER_MS = 3_000L
@@ -141,7 +105,7 @@ internal class DesktopScroll {
     }
 }
 
-/** The event a key's [action] stands for; null for Back and for volume keys on TV. */
+/** The event a key's [action] stands for; null for what the screen does itself and volume keys on TV. */
 internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: PlayerFormFactor): PlayerEvent? = when (action) {
     PlayerAction.TogglePlay -> PlayerEvent.TogglePlay
     PlayerAction.SeekBack -> PlayerEvent.SeekStep(forward = false)
@@ -158,7 +122,7 @@ internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: Playe
     PlayerAction.NextItem -> PlayerEvent.Next
     PlayerAction.PreviousItem -> PlayerEvent.Previous
     PlayerAction.Skip -> PlayerEvent.Skip
-    PlayerAction.Back -> null
+    PlayerAction.Back, PlayerAction.Subtitles, PlayerAction.Help -> null
 }
 
 /** Whether the skip button shows: while the controls do, or for a while after it appeared unless sent away. */
@@ -166,9 +130,9 @@ internal fun skipButtonShows(mark: PlaybackMark?, controlsShown: Boolean, faded:
     mark != null && (controlsShown || !faded)
 
 /**
- * The player: the picture, its controls and menus, the skip and next episode buttons, errors and
- * waiting. It draws [state] and reports what the viewer does through [onEvent]
- * (specs/playback-ui.md).
+ * The player: the picture, its controls and lists, resume or start over, the skip and next
+ * episode buttons, errors and waiting. It draws [state] and reports what the viewer does through
+ * [onEvent] (specs/playback-ui.md).
  */
 @Composable
 public fun PlayerScreen(
@@ -179,21 +143,33 @@ public fun PlayerScreen(
     modifier: Modifier = Modifier,
     theme: PlayerTheme = PlayerTheme(),
 ) {
-    val metrics = metricsFor(config.formFactor)
-    val density = LocalDensity.current
-    CompositionLocalProvider(
-        LocalMetrics provides metrics,
-        LocalFormFactor provides config.formFactor,
-        LocalDensity provides Density(density.density, density.fontScale * metrics.fontScale),
-    ) {
+    ThemedPlayer(state, onEvent, config, slots, modifier, theme)
+}
+
+/** [PlayerScreen], which can start with a list or the keys open (the tests' pictures). */
+@Composable
+internal fun ThemedPlayer(
+    state: PlayerUiState,
+    onEvent: (PlayerEvent) -> Unit,
+    config: PlayerConfig,
+    slots: PlayerSlots,
+    modifier: Modifier = Modifier,
+    theme: PlayerTheme = PlayerTheme(),
+    initialMenu: Menu? = null,
+    initialHelp: Boolean = false,
+) {
+    CompositionLocalProvider(LocalFormFactor provides config.formFactor) {
         MaterialTheme(colorScheme = theme.colors, typography = theme.typography) {
-            Player(state, onEvent, config, slots, modifier)
+            Player(state, onEvent, config, slots, theme.logo, modifier, initialMenu, initialHelp)
         }
     }
 }
 
 @Composable
-private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config: PlayerConfig, slots: PlayerSlots, modifier: Modifier) {
+private fun Player(
+    state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config: PlayerConfig, slots: PlayerSlots,
+    logo: (@Composable () -> Unit)?, modifier: Modifier, initialMenu: Menu?, initialHelp: Boolean,
+) {
     val playback = state.playback
     val form = config.formFactor
     val latest by rememberUpdatedState(state)
@@ -203,7 +179,9 @@ private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config:
     var interaction by remember { mutableIntStateOf(0) }
     var controlsShown by remember { mutableStateOf(true) }
     fun poke() { controlsShown = true; interaction++ }
-    var menuOpen by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(initialMenu) }
+    var appMenuOpen by remember { mutableStateOf(false) }
+    var help by remember { mutableStateOf(initialHelp) }
     // Phone: pinch switches between fitting and filling the screen; gestures show a hint.
     var fill by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<GestureHint?>(null) }
@@ -214,8 +192,8 @@ private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config:
         if (scrollHintAt > 0) { delay(SCROLL_HINT_MS); if (fastSpeedBefore == null) hint = null }
     }
     val scroll = remember { DesktopScroll() }
-    LaunchedEffect(interaction, playback.isPlaying, menuOpen) {
-        if (playback.isPlaying && !menuOpen) {
+    LaunchedEffect(interaction, playback.isPlaying, appMenuOpen) {
+        if (playback.isPlaying && !appMenuOpen) {
             delay(HIDE_AFTER_MS)
             controlsShown = false
         } else {
@@ -227,8 +205,15 @@ private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config:
     LaunchedEffect(state.skippable) {
         if (state.skippable != null) { delay(SKIP_FADES_MS); skipFaded = true }
     }
-    val skipShown = skipButtonShows(state.skippable, controlsShown, skipFaded)
-    val offers = skipShown || state.nextEpisode != null || state.askStillWatching
+    val resume = state.resume
+    // A question takes the screen: nothing else is shown over the picture, and keys move within it.
+    val question = resume != null || state.askStillWatching || playback.error != null
+    if (question) menu = null
+    val card = state.nextEpisode.takeUnless { question || menu != null }
+    val skipShown = !question && menu == null && card == null && skipButtonShows(state.skippable, controlsShown, skipFaded)
+    val offers = skipShown || card != null
+    val modal = question || menu != null
+    val showControls = controlsShown && !modal && !config.inPictureInPicture && card == null
 
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
@@ -240,25 +225,35 @@ private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config:
     // TV: controls brought up by a seek key open on the seek bar, so holding the key keeps seeking.
     var focusSeekBar by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
-    LaunchedEffect(controlsShown, state.skippable, state.nextEpisode?.episode, state.askStillWatching) {
-        // Desktop: when the controls hide, a button that had focus goes with them; the player takes it back.
-        if (form == PlayerFormFactor.Desktop && !controlsShown) runCatching { rootFocus.requestFocus() }
-        if (form == PlayerFormFactor.Tv) runCatching {
-            when {
-                // TV: a button that appears takes the focus, so OK presses it.
-                offers && !focusSeekBar -> offerFocus.requestFocus()
-                !controlsShown -> rootFocus.requestFocus()
-                focusSeekBar -> seekFocus.requestFocus()
-                else -> playFocus.requestFocus()
+    LaunchedEffect(controlsShown, state.skippable, card?.episode, state.askStillWatching, resume != null, playback.error, menu == null) {
+        // The lists take the focus themselves.
+        if (menu != null) return@LaunchedEffect
+        // A computer's controls going take a focused button with them; the player takes the focus back.
+        if (form == PlayerFormFactor.Desktop && !controlsShown && !question) runCatching { rootFocus.requestFocus() }
+        // What is asked or offered takes the focus, so OK or Enter presses it.
+        if ((question || offers) && form != PlayerFormFactor.Phone && !focusSeekBar) {
+            runCatching { offerFocus.requestFocus() }
+        } else if (form == PlayerFormFactor.Tv) {
+            runCatching {
+                when {
+                    !controlsShown -> rootFocus.requestFocus()
+                    focusSeekBar -> seekFocus.requestFocus()
+                    else -> playFocus.requestFocus()
+                }
             }
-            focusSeekBar = false
+        } else if (!question) {
+            runCatching { rootFocus.requestFocus() }
         }
+        focusSeekBar = false
     }
 
-    /** Back: what is on top goes first. */
+    /** Back: what is on top goes first; a list closes before the player is left. */
     fun back() {
         when {
-            state.nextEpisode != null -> send(PlayerEvent.WatchCredits)
+            menu != null -> menu = null
+            help -> help = false
+            question -> send(PlayerEvent.Close)
+            card != null -> send(PlayerEvent.WatchCredits)
             // The skip button alone is hidden by Back.
             form == PlayerFormFactor.Tv && skipShown && !controlsShown -> skipFaded = true
             config.fullScreen && form == PlayerFormFactor.Desktop -> send(PlayerEvent.ToggleFullScreen)
@@ -281,8 +276,22 @@ private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config:
             action in setOf(PlayerAction.SeekBack, PlayerAction.SeekForward, PlayerAction.SeekBackLong, PlayerAction.SeekForwardLong)
         ) focusSeekBar = true
         poke()
+        when (action) {
+            PlayerAction.Subtitles -> if (config.trackMenus) menu = Menu.Subtitles
+            PlayerAction.Help -> help = !help
+            else -> Unit
+        }
         send(eventFor(action, latest.playback, form) ?: PlayerEvent.UserInput)
         return true
+    }
+
+    /** Keys while a list or a question is up: only Back, and on a computer Space, are the player's. */
+    fun handleModal(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown) return false
+        val action = actionForKey(event.key, event.isShiftPressed, tvControlsShown = true)
+        if (action == PlayerAction.Back) { back(); return true }
+        if (resume != null && event.key == Key.Spacebar && form == PlayerFormFactor.Desktop) { send(PlayerEvent.Resume); return true }
+        return false
     }
 
     Box(
@@ -293,9 +302,14 @@ private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config:
             .onPreviewKeyEvent {
                 val enterOnButton = form == PlayerFormFactor.Desktop && (controlFocused || offerFocused) &&
                     it.key in setOf(Key.Enter, Key.NumPadEnter)
-                if (enterOnButton) false else if (form != PlayerFormFactor.Tv || (!controlsShown && !offerFocused)) handle(it, false) else false
+                when {
+                    modal -> handleModal(it)
+                    enterOnButton -> false
+                    form != PlayerFormFactor.Tv || (!controlsShown && !offerFocused) -> handle(it, false)
+                    else -> false
+                }
             }
-            .onKeyEvent { if (form == PlayerFormFactor.Tv) handle(it, true) else false }
+            .onKeyEvent { if (form == PlayerFormFactor.Tv && !modal) handle(it, true) else false }
             .focusRequester(rootFocus)
             .focusable()
             .pointerInput(Unit) {
@@ -307,7 +321,7 @@ private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config:
                             poke()
                         }
                         // Desktop: a two-finger sideways swipe seeks; the wheel or a vertical swipe changes the volume.
-                        if (form == PlayerFormFactor.Desktop && config.gestures && e.type == PointerEventType.Scroll) {
+                        if (form == PlayerFormFactor.Desktop && config.gestures && menu == null && e.type == PointerEventType.Scroll) {
                             val delta = e.changes.first().scrollDelta
                             scroll.handle(delta.x, delta.y, latest.playback, send)?.let { hint = it; scrollHintAt++ }
                             e.changes.forEach { it.consume() }
@@ -316,12 +330,13 @@ private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config:
                 }
             }
             .then(
-                if (form == PlayerFormFactor.Phone && config.gestures) Modifier.phoneGestures(
+                if (form == PlayerFormFactor.Phone && config.gestures && !modal) Modifier.phoneGestures(
                     state = { latest.playback }, onEvent = { send }, brightness = config.brightness,
                     fill = { fill }, onFill = { fill = it }, onHint = { hint = it },
                 ) else Modifier,
             )
-            .pointerInput(form, config.gestures) {
+            .pointerInput(form, config.gestures, modal) {
+                if (modal) return@pointerInput
                 detectTapGestures(
                     // Phone: a long press plays at 2× until the finger lifts.
                     onPress = {
@@ -344,99 +359,56 @@ private fun Player(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config:
                 )
             },
     ) {
-        slots.video(Modifier.fillMaxSize(), fill)
+        // TV: while the next episode is offered, the credits play on in a smaller picture.
+        val small = form == PlayerFormFactor.Tv && card != null
+        if (small) Box(Modifier.fillMaxSize().background(Color(0xFF151A21)))
+        slots.video(if (small) Modifier.padding(start = 48.px, top = 48.px).size(620.px, 350.px) else Modifier.fillMaxSize(), fill)
         if (!playback.hasVideo && playback.status == PlaybackStatus.Playing) AudioOnly(playback)
-        if (playback.buffering && playback.error == null) {
-            Panel(Modifier.align(Alignment.Center)) { Text(stringResource(Res.string.common_loading), color = Color.White) }
+        if (playback.buffering && playback.error == null && resume == null) {
+            Notice(Modifier.align(Alignment.Center)) { Text(stringResource(Res.string.common_loading), color = Color.White, fontSize = 20.text) }
         }
         slots.overlay(this, state)
-        playback.error?.let { ErrorView(playback, it, send, Modifier.align(Alignment.Center)) }
         // Above the controls, and shown even when they are hidden.
-        AudioNoticeBanner(playback, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 72.dp))
+        AudioNoticeBanner(playback, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 72.px))
         hint?.let { GestureHintBadge(it, Modifier.align(Alignment.Center)) }
 
         // Reduce Motion (a system setting): the controls appear and go without fading.
         val reduce = config.reduceMotion
         AnimatedVisibility(
             // In a picture-in-picture window the system draws the buttons; the screen's would be tiny.
-            controlsShown && !config.inPictureInPicture,
+            showControls,
             enter = if (reduce) EnterTransition.None else fadeIn(),
             exit = if (reduce) ExitTransition.None else fadeOut(),
             modifier = Modifier.fillMaxSize().onFocusChanged { controlFocused = it.hasFocus },
         ) {
-            CompositionLocalProvider(LocalMenuOpen provides { open: Boolean -> menuOpen = open; poke() }) {
-                Controls(state, send, config, slots, playFocus, seekFocus)
+            CompositionLocalProvider(LocalMenuOpen provides { open: Boolean -> appMenuOpen = open; poke() }) {
+                ControlsScope(state, send, config, slots, logo, playFocus, seekFocus, open = { menu = it }).Controls()
             }
         }
-        if (offers && !config.inPictureInPicture) {
-            Offers(
-                state, skipShown, send, offerFocus,
-                Modifier.align(if (state.askStillWatching) Alignment.Center else Alignment.BottomEnd)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(metricsFor(form).safe)
-                    // Above the control bar while it shows.
-                    .padding(bottom = if (controlsShown && !state.askStillWatching) controlBarHeight(form) else 0.dp)
-                    .onFocusChanged { offerFocused = it.hasFocus },
-            )
-        }
-    }
-}
-
-/** About how high the seek bar and buttons stand: a phone has two rows of buttons, a TV large ones. */
-private fun controlBarHeight(form: PlayerFormFactor) = when (form) {
-    PlayerFormFactor.Desktop -> 112.dp
-    PlayerFormFactor.Phone -> 164.dp
-    PlayerFormFactor.Tv -> 128.dp
-}
-
-@Composable
-private fun Panel(modifier: Modifier, content: @Composable () -> Unit) {
-    Surface(modifier, color = Color(0xCC1D2025), shape = RoundedCornerShape(12.dp)) {
-        Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { content() }
-    }
-}
-
-/** Skip intro or recap, the next episode card, and "Are you still watching?". */
-@Composable
-private fun Offers(state: PlayerUiState, skipShown: Boolean, send: (PlayerEvent) -> Unit, focus: FocusRequester, modifier: Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val card = state.nextEpisode
-        when {
-            state.askStillWatching -> Panel(Modifier) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(Res.string.player_still_watching), color = Color.White, style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.size(16.dp))
-                    OfferButton(stringResource(Res.string.player_continue_watching), Modifier.focusRequester(focus)) { send(PlayerEvent.ContinueWatching) }
-                }
-            }
-            card != null -> Panel(Modifier.widthIn(max = 420.dp)) {
-                Column {
-                    val seconds = card.secondsLeft
-                    Text(
-                        if (seconds == null) stringResource(Res.string.player_next) else stringResource(Res.string.player_next_up, seconds.toString()),
-                        color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge,
-                    )
-                    Text(card.episode.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.size(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OfferButton(stringResource(Res.string.player_next_now), Modifier.focusRequester(focus)) { send(PlayerEvent.PlayNextNow) }
-                        OfferButton(stringResource(Res.string.player_watch_credits)) { send(PlayerEvent.WatchCredits) }
+        if (!config.inPictureInPicture) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).onFocusChanged { offerFocused = it.hasFocus }) {
+                val corner = Modifier.align(Alignment.BottomEnd)
+                    .padding(end = if (form == PlayerFormFactor.Phone) 24.dp else 48.px)
+                if (card != null) {
+                    NextCard(card, slots.artwork, send, offerFocus, corner.padding(bottom = if (form == PlayerFormFactor.Phone) 16.dp else 48.px))
+                } else if (skipShown) {
+                    state.skippable?.let {
+                        // Above the control bar while it shows.
+                        val above = if (!showControls) 40 else if (form == PlayerFormFactor.Tv) 250 else if (form == PlayerFormFactor.Desktop) 150 else 76
+                        SkipButton(it, playback.positionMs, send, offerFocus, corner.padding(bottom = above.px))
                     }
                 }
+                if (help && form == PlayerFormFactor.Desktop && !modal) KeyboardHelp(Modifier.align(Alignment.TopEnd).padding(end = 28.dp, top = 64.dp))
             }
-            skipShown -> {
-                val recap = state.skippable?.kind == MarkKind.Recap
-                OfferButton(stringResource(if (recap) Res.string.player_skip_recap else Res.string.player_skip_intro), Modifier.focusRequester(focus)) {
-                    send(PlayerEvent.Skip)
-                }
+            val current = state.episodes?.current
+            when {
+                playback.error != null -> playback.error?.let { ErrorView(playback, it, send, offerFocus) }
+                resume != null -> ResumeQuestion(resume, current?.title ?: playback.media?.title.orEmpty(), current?.detail, send, offerFocus)
+                state.askStillWatching -> StillWatching(current, send, offerFocus)
             }
+            menu?.let { MenuPanel(it, state, config, send) { menu = null } }
         }
     }
-}
-
-@Composable
-private fun OfferButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Button(onClick, modifier.tvFocusRing(RoundedCornerShape(24.dp))) { Text(text) }
 }
 
 @Composable
@@ -451,47 +423,16 @@ private fun GestureHintBadge(hint: GestureHint, modifier: Modifier) {
         is GestureHint.Fill -> stringResource(if (hint.fill) Res.string.player_fill_screen else Res.string.player_fit_screen)
         GestureHint.Fast -> "2×  ▶▶"
     }
-    Panel(modifier) { Text(text, color = Color.White, style = MaterialTheme.typography.titleMedium) }
+    Notice(modifier) { Text(text, color = Color.White, fontSize = 20.text) }
 }
 
 @Composable
 private fun AudioOnly(state: PlaybackState) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(PlayerIcons.Audio, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.size(16.dp))
-            Text(state.media?.title.orEmpty(), fontSize = 22.sp, color = Color.White)
-        }
-    }
-}
-
-/** The sentence for each error; a stream that took too long has its own. */
-internal fun errorMessage(error: PlayerError, timedOut: Boolean): StringResource = when {
-    timedOut -> Res.string.error_timed_out
-    else -> when (error) {
-        PlayerError.EngineMissing -> Res.string.error_vlc_missing_title
-        PlayerError.CannotOpen -> Res.string.error_cannot_open
-        PlayerError.Playback -> Res.string.error_playback
-        PlayerError.Network -> Res.string.error_network
-        PlayerError.Unauthorized -> Res.string.error_unauthorized
-        PlayerError.Untrusted -> Res.string.error_untrusted
-        PlayerError.Decoder -> Res.string.error_decoder
-        PlayerError.Unsupported -> Res.string.error_unsupported
-    }
-}
-
-/** The one error view: what went wrong, Retry, and a way out. The app sees the error in the state. */
-@Composable
-private fun ErrorView(state: PlaybackState, error: PlayerError, send: (PlayerEvent) -> Unit, modifier: Modifier) {
-    Panel(modifier.padding(horizontal = 16.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(errorMessage(error, state.timedOut), state.media?.title.orEmpty()), color = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.size(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // A missing engine does not come back by trying again.
-                if (error != PlayerError.EngineMissing) OfferButton(stringResource(Res.string.common_retry)) { send(PlayerEvent.Retry) }
-                OfferButton(stringResource(Res.string.player_close)) { send(PlayerEvent.Close) }
-            }
+            Icon(PlayerIcons.Audio, null, Modifier.size(72.px), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.size(16.px))
+            Text(state.media?.title.orEmpty(), fontSize = 22.text, color = Color.White)
         }
     }
 }
@@ -509,292 +450,5 @@ private fun AudioNoticeBanner(state: PlaybackState, modifier: Modifier) {
         AudioNotice.OtherTrack -> Res.string.audio_notice_other_track
         AudioNotice.NoAudio -> Res.string.audio_notice_no_audio
     }
-    Panel(modifier.padding(horizontal = 16.dp)) { Text(stringResource(message), color = Color.White) }
-}
-
-@Composable
-private fun Controls(
-    state: PlayerUiState, send: (PlayerEvent) -> Unit, config: PlayerConfig, slots: PlayerSlots,
-    playFocus: FocusRequester, seekFocus: FocusRequester,
-) {
-    val m = LocalMetrics.current
-    val form = config.formFactor
-    val playback = state.playback
-    val list = state.episodes?.takeIf { it.items.size > 1 }
-    val scrim = Color.Black.copy(alpha = 0.65f)
-
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        // Top: back and the title.
-        Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(scrim, Color.Transparent)))
-                // macOS: the traffic lights sit in a transparent title bar above this row.
-                .padding(top = config.titleBarInset)
-                .padding(m.safe),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (form != PlayerFormFactor.Tv) {
-                PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_close), { send(PlayerEvent.Close) })
-                Spacer(Modifier.width(8.dp))
-            }
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    state.episodes?.current?.title ?: playback.media?.title.orEmpty(),
-                    color = Color.White,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (list != null) {
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        stringResource(Res.string.player_episode_of, (list.index + 1).toString(), list.items.size.toString()),
-                        color = Color.White.copy(alpha = 0.7f),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-            slots.top(this, state)
-            if (config.clock) Clock(playback)
-        }
-
-        // Bottom: seek bar and buttons.
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, scrim)))
-                .padding(m.safe),
-        ) {
-            SeekBar(playback, send, seekFocus)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // The first episode has no Previous button; the last has no Next.
-                if (list?.previous != null) {
-                    PlayerControlButton(PlayerIcons.Previous, stringResource(Res.string.player_previous), { send(PlayerEvent.Previous) })
-                }
-                PlayerControlButton(
-                    if (playback.isPlaying) PlayerIcons.Pause else PlayerIcons.Play,
-                    stringResource(if (playback.isPlaying) Res.string.common_pause else Res.string.player_play),
-                    { send(PlayerEvent.TogglePlay) },
-                    Modifier.focusRequester(playFocus),
-                )
-                if (list?.next != null) {
-                    PlayerControlButton(PlayerIcons.Next, stringResource(Res.string.player_next), { send(PlayerEvent.Next) })
-                }
-                PlayerControlButton(
-                    PlayerIcons.Back10,
-                    pluralStringResource(Res.plurals.player_seek_back, 10, "10"),
-                    { send(PlayerEvent.SeekBy(-SEEK_STEP_MS)) },
-                )
-                PlayerControlButton(
-                    PlayerIcons.Forward10,
-                    pluralStringResource(Res.plurals.player_seek_forward, 10, "10"),
-                    { send(PlayerEvent.SeekBy(SEEK_STEP_MS)) },
-                )
-                Spacer(Modifier.width(m.gap))
-                if (config.volumeControls) {
-                    PlayerControlButton(
-                        if (playback.muted || playback.volume == 0) PlayerIcons.Muted else PlayerIcons.Volume,
-                        stringResource(if (playback.muted) Res.string.player_unmute else Res.string.player_mute),
-                        { send(PlayerEvent.SetMuted(!playback.muted)) },
-                    )
-                    if (form == PlayerFormFactor.Desktop) VolumeSlider(playback, send)
-                }
-                slots.controlsStart(this, state)
-                Spacer(Modifier.weight(1f))
-                // A phone has no room for everything in one row: the rest goes in a row of its own.
-                if (form != PlayerFormFactor.Phone) EndControls(state, send, config, slots)
-                if (form == PlayerFormFactor.Desktop && config.fullScreenButton) {
-                    PlayerControlButton(
-                        if (config.fullScreen) PlayerIcons.ExitFullScreen else PlayerIcons.FullScreen,
-                        stringResource(if (config.fullScreen) Res.string.player_exit_full_screen else Res.string.player_full_screen),
-                        { send(PlayerEvent.ToggleFullScreen) },
-                    )
-                }
-            }
-            if (form == PlayerFormFactor.Phone) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    EndControls(state, send, config, slots)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun androidx.compose.foundation.layout.RowScope.EndControls(
-    state: PlayerUiState, send: (PlayerEvent) -> Unit, config: PlayerConfig, slots: PlayerSlots,
-) {
-    val playback = state.playback
-    if (config.trackMenus) {
-        if (playback.audioTracks.size > 1) AudioMenu(playback, send)
-        if (playback.subtitleTracks.isNotEmpty() || config.addSubtitle) SubtitleMenu(playback, send, config.addSubtitle)
-    }
-    if (config.speedMenu) SpeedMenu(playback, send)
-    val list = state.episodes
-    if (config.episodeMenu && list != null && list.items.size > 1) {
-        PlayerControlMenu(PlayerIcons.Episodes, stringResource(Res.string.player_episodes)) { close ->
-            list.items.forEachIndexed { i, item ->
-                PlayerMenuChoice("${i + 1}.  ${item.title}", i == list.index) { send(PlayerEvent.PlayEpisode(item.id)); close() }
-            }
-        }
-    }
-    slots.controlsEnd(this, state)
-}
-
-@Composable
-private fun trackName(track: Track, index: Int): String =
-    listOfNotNull(track.name, track.language).distinct().joinToString(" · ").ifEmpty { stringResource(Res.string.player_track, (index + 1).toString()) }
-
-@Composable
-private fun AudioMenu(state: PlaybackState, send: (PlayerEvent) -> Unit) {
-    PlayerControlMenu(PlayerIcons.Audio, stringResource(Res.string.player_audio)) { close ->
-        state.audioTracks.forEachIndexed { i, track ->
-            PlayerMenuChoice(trackName(track, i), track.id == state.audioTrackId) { send(PlayerEvent.SelectAudioTrack(track.id)); close() }
-        }
-    }
-}
-
-@Composable
-private fun SubtitleMenu(state: PlaybackState, send: (PlayerEvent) -> Unit, canAdd: Boolean) {
-    PlayerControlMenu(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles)) { close ->
-        PlayerMenuChoice(stringResource(Res.string.player_subtitles_off), state.subtitleTrackId == null) { send(PlayerEvent.SelectSubtitleTrack(null)); close() }
-        state.subtitleTracks.forEachIndexed { i, track ->
-            PlayerMenuChoice(trackName(track, i), track.id == state.subtitleTrackId) { send(PlayerEvent.SelectSubtitleTrack(track.id)); close() }
-        }
-        if (canAdd) PlayerMenuChoice(stringResource(Res.string.player_subtitle_add), false) { send(PlayerEvent.AddSubtitle); close() }
-    }
-}
-
-@Composable
-private fun SpeedMenu(state: PlaybackState, send: (PlayerEvent) -> Unit) {
-    val speed by rememberUpdatedState(state.speed)
-    TextControlMenu(formatSpeed(state.speed), stringResource(Res.string.player_speed)) { close ->
-        // Fine control first: − and + move by 0.05× and keep the menu open, so any speed from
-        // 0.25× to 4× can be set; the usual speeds follow as one-tap choices.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-            SpeedStepButton("−", stringResource(Res.string.player_speed_slower), speed > MIN_SPEED) {
-                send(PlayerEvent.SetSpeed(stepSpeed(speed, faster = false)))
-            }
-            Text(
-                formatSpeed(speed),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(72.dp),
-            )
-            SpeedStepButton("+", stringResource(Res.string.player_speed_faster), speed < MAX_SPEED) {
-                send(PlayerEvent.SetSpeed(stepSpeed(speed, faster = true)))
-            }
-        }
-        HorizontalDivider()
-        playbackSpeeds.forEach { choice ->
-            val text = if (choice == 1f) "${formatSpeed(choice)}  ·  ${stringResource(Res.string.player_speed_normal)}" else formatSpeed(choice)
-            PlayerMenuChoice(text, kotlin.math.abs(speed - choice) < 0.001f) { send(PlayerEvent.SetSpeed(choice)); close() }
-        }
-    }
-}
-
-@Composable
-private fun SpeedStepButton(symbol: String, label: String, enabled: Boolean, onClick: () -> Unit) {
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.semantics { contentDescription = label }.tvFocusRing(RoundedCornerShape(20.dp)),
-    ) {
-        Text(symbol, style = MaterialTheme.typography.titleLarge)
-    }
-}
-
-@Composable
-private fun SeekBar(state: PlaybackState, send: (PlayerEvent) -> Unit, focus: FocusRequester) {
-    val form = LocalFormFactor.current
-    val focusManager = LocalFocusManager.current
-    // While the thumb is dragged the bar shows the drag position and the picture follows it
-    // (engines coalesce the seeks); letting go seeks to the exact spot.
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    val duration = state.durationMs.coerceAtLeast(1)
-    val fraction = dragging ?: (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
-    val shownMs = dragging?.let { (it * duration).toLong() } ?: state.positionMs
-    val timeOf = stringResource(Res.string.player_time_of, formatPlaybackTime(shownMs), formatPlaybackTime(state.durationMs))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TimeText(formatPlaybackTime(shownMs))
-        Slider(
-            value = fraction,
-            onValueChange = {
-                dragging = it
-                send(PlayerEvent.SeekTo((it * duration).toLong()))
-            },
-            onValueChangeFinished = {
-                dragging?.let { send(PlayerEvent.SeekTo((it * duration).toLong())) }
-                dragging = null
-            },
-            enabled = state.canSeek,
-            colors = SliderDefaults.colors(inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
-            modifier = Modifier.weight(1f).padding(horizontal = 12.dp).focusRequester(focus).desktopNoFocus().tvFocusRing(RoundedCornerShape(12.dp))
-                // Screen readers say the time ("1:23 of 40:00"), not a percentage.
-                .semantics { stateDescription = timeOf }
-                .onPreviewKeyEvent { e -> if (form == PlayerFormFactor.Tv) tvSeekBarKey(e, send, focusManager) else false },
-        )
-        TimeText(formatPlaybackTime(state.durationMs))
-    }
-}
-
-/** The time of day and, while something with a length plays, when it will end. */
-@Composable
-private fun Clock(state: PlaybackState) {
-    var now by remember { mutableStateOf(currentTimeMs()) }
-    LaunchedEffect(Unit) { while (true) { delay(1_000); now = currentTimeMs() } }
-    Column(Modifier.padding(start = 16.dp), horizontalAlignment = Alignment.End) {
-        Text(clockText(now), color = Color.White, style = MaterialTheme.typography.titleMedium)
-        endTimeMs(now, state)?.let {
-            Text(stringResource(Res.string.player_ends_at, clockText(it)), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium)
-        }
-    }
-}
-
-/** When playback would end if it went on from [now] at this speed; null without a length. */
-internal fun endTimeMs(now: Long, state: PlaybackState): Long? =
-    if (state.durationMs <= 0 || state.speed <= 0f) null
-    else now + ((state.durationMs - state.positionMs).coerceAtLeast(0) / state.speed).toLong()
-
-@Composable
-private fun TimeText(text: String) {
-    Text(text, color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(64.dp))
-}
-
-@Composable
-private fun VolumeSlider(state: PlaybackState, send: (PlayerEvent) -> Unit) {
-    val volumeLabel = stringResource(Res.string.player_volume)
-    var value by remember { mutableFloatStateOf(state.volume.toFloat()) }
-    LaunchedEffect(state.volume) { value = state.volume.toFloat() }
-    Slider(
-        value = if (state.muted) 0f else value,
-        onValueChange = { value = it; send(PlayerEvent.SetVolume(it.toInt())) },
-        valueRange = 0f..PlayerController.MAX_VOLUME.toFloat(),
-        modifier = Modifier.width(110.dp).desktopNoFocus().semantics { contentDescription = volumeLabel },
-        colors = SliderDefaults.colors(inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
-    )
-    Spacer(Modifier.width(4.dp))
-    Text("${if (state.muted) 0 else state.volume}", color = Color.White, style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.width(28.dp))
-}
-
-/**
- * TV remote on the seek bar: left/right jump 10 s (the slider's own step would be a tiny fraction
- * of a long film), up/down leave the bar, so focus is never trapped in it.
- */
-private fun tvSeekBarKey(e: KeyEvent, send: (PlayerEvent) -> Unit, focusManager: FocusManager): Boolean {
-    if (e.type != KeyEventType.KeyDown) return e.key in setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
-    when (e.key) {
-        // Holding left or right seeks further the longer it is held, as the keyboard's arrows do.
-        Key.DirectionLeft -> send(PlayerEvent.SeekStep(forward = false))
-        Key.DirectionRight -> send(PlayerEvent.SeekStep(forward = true))
-        Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
-        Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down)
-        else -> return false
-    }
-    return true
+    Notice(modifier.padding(horizontal = 16.dp)) { Text(stringResource(message), color = Color.White, fontSize = 18.text) }
 }

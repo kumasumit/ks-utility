@@ -76,7 +76,7 @@ class PlayerControllerTest {
 
     @Test fun speedHelpers() {
         assertEquals(1.25f, nextSpeed(1f, faster = true))
-        assertEquals(0.75f, nextSpeed(1f, faster = false))
+        assertEquals(0.5f, nextSpeed(1f, faster = false))
         assertEquals(4f, nextSpeed(4f, faster = true))
         assertEquals(1.05f, stepSpeed(1f, faster = true))
         assertEquals(1.3f, stepSpeed(1.35f, faster = false))

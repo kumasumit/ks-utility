@@ -2,8 +2,10 @@ package com.ks.utility.playbackui.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -15,17 +17,21 @@ import com.ks.utility.playbackengine.player.PlayerError
 import com.ks.utility.playbackengine.player.Track
 import com.ks.utility.playbackui.EpisodeItem
 import com.ks.utility.playbackui.EpisodeList
+import com.ks.utility.playbackui.ExternalSubtitle
 import com.ks.utility.playbackui.MarkKind
 import com.ks.utility.playbackui.NextEpisodeCard
 import com.ks.utility.playbackui.PlaybackMark
 import com.ks.utility.playbackui.PlayerConfig
+import com.ks.utility.playbackui.ui.PlayerControlButton
 import com.ks.utility.playbackui.PlayerEvent
 import com.ks.utility.playbackui.PlayerFormFactor
 import com.ks.utility.playbackui.PlayerSlots
 import com.ks.utility.playbackui.PlayerUiState
+import com.ks.utility.playbackui.ResumePrompt
 import com.ks.utility.playbackui.player.PlayerAction
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,28 +39,45 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The screen drawn without a window, at phone, TV and desktop sizes, and driven by keys.
- * The pictures are written to build/screens for a person to look at.
+ * The screen drawn without a window, at the sizes of the approved mockups, and driven by keys.
+ * The pictures are written to build/screens to be compared with them.
  */
 @OptIn(InternalComposeUiApi::class)
 class ScreenTest {
     private val playing = PlaybackState(
-        PlaybackStatus.Playing, MediaRef("file:///e2.mkv", "e2.mkv"), 70_000, 600_000, hasVideo = true,
-        audioTracks = listOf(Track(1, "English"), Track(2, "Hindi")), subtitleTracks = listOf(Track(3, "English")),
+        PlaybackStatus.Playing, MediaRef("file:///e4.mkv", "e4.mkv"), 754_000, 2_080_000, hasVideo = true,
+        audioTracks = listOf(Track(1, language = "hi"), Track(2, language = "en")), audioTrackId = 1,
+        subtitleTracks = listOf(Track(3, language = "en"), Track(4, "SDH", "en"), Track(5, language = "hi"), Track(6, language = "ta")),
+        subtitleTrackId = 3,
     )
-    private val list = EpisodeList((1..3).map { EpisodeItem("e$it", "Episode $it") }, 1)
+    private val list = EpisodeList(
+        listOf(
+            EpisodeItem("e3", "The Letter", "Season 2 · Episode 3"), EpisodeItem("e4", "The Return", "Season 2 · Episode 4"),
+            EpisodeItem("e5", "Episode 5 · Old Friends", "Season 2 · Episode 5", 2_520_000),
+        ), 1,
+    )
     private val intro = PlaybackMark(MarkKind.Intro, 58_000, 148_000)
+    private val state = PlayerUiState(playing, list, marks = listOf(intro), outsideSubtitles = listOf(ExternalSubtitle("file:///e4.hi.srt", "hi")))
 
-    private class Screen(form: PlayerFormFactor, state: PlayerUiState) : AutoCloseable {
+    private class Screen(form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false) : AutoCloseable {
         val events = mutableListOf<PlayerEvent>()
         private val size = when (form) {
-            PlayerFormFactor.Phone -> 915 to 412
-            PlayerFormFactor.Tv -> 960 to 540
-            PlayerFormFactor.Desktop -> 1120 to 720
+            PlayerFormFactor.Phone -> Triple(844, 390, 1f)
+            // A TV draws 960 × 540 dp on its 1280 × 720 (or finer) picture.
+            PlayerFormFactor.Tv -> Triple(1280, 720, 4f / 3)
+            PlayerFormFactor.Desktop -> Triple(1280, 800, 1f)
         }
         private var time = 0L
-        val scene = ImageComposeScene(size.first, size.second, Density(1f)) {
-            PlayerScreen(state, { events += it }, PlayerConfig(form, reduceMotion = true), PlayerSlots(video = { m, _ -> Box(m.background(Color(0xFF203040))) }))
+        val scene = ImageComposeScene(size.first, size.second, Density(size.third)) {
+            ThemedPlayer(
+                state, { events += it }, PlayerConfig(form, reduceMotion = true, fullScreenButton = true),
+                PlayerSlots(
+                    video = { m, _ -> Box(m.background(Color(0xFF45546A))) },
+                    extras = { PlayerControlButton(PlayerIcons.Settings, "App", {}) },
+                    artwork = { _, m -> Box(m.background(Color(0xFF4A5A6E))) },
+                ),
+                Modifier.fillMaxSize(), initialMenu = menu, initialHelp = help,
+            )
         }
 
         fun frames(count: Int = 20): org.jetbrains.skia.Image {
@@ -65,33 +88,46 @@ class ScreenTest {
         fun press(key: Key) {
             scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, KeyEventType.KeyDown))
             scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, KeyEventType.KeyUp))
-            frames(5)
+            frames(8)
         }
 
         val actions get() = events.filter { it != PlayerEvent.UserInput }
         override fun close() = scene.close()
     }
 
-    private fun draw(name: String, form: PlayerFormFactor, state: PlayerUiState) = Screen(form, state).use { screen ->
-        val image = screen.frames(60)
-        val out = File("build/screens").apply { mkdirs() }
-        val png = checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes
-        File(out, "$name-${form.name.lowercase()}.png").writeBytes(png)
-        assertTrue(png.size > 5_000, "$name on $form drew almost nothing")
-    }
+    private fun draw(name: String, form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false) =
+        Screen(form, state, menu, help).use { screen ->
+            val image = screen.frames(60)
+            val out = File("build/screens").apply { mkdirs() }
+            val png = checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes
+            File(out, "${form.name.lowercase()}-$name.png").writeBytes(png)
+            assertTrue(png.size > 5_000, "$name on $form drew almost nothing")
+        }
 
-    @Test fun everyStateDrawsAtEverySize() {
-        for (form in PlayerFormFactor.entries) {
-            draw("playing", form, PlayerUiState(playing, list))
-            draw("skip-intro", form, PlayerUiState(playing, list, skippable = intro))
-            draw("next-card", form, PlayerUiState(playing, list, nextEpisode = NextEpisodeCard(list.items[2], 7)))
-            draw("still-watching", form, PlayerUiState(playing, list, askStillWatching = true))
-            draw("error", form, PlayerUiState(playing.copy(status = PlaybackStatus.Error, error = PlayerError.Network, timedOut = true), list))
+    @Test fun everyStateDrawsAtTheMockupSizes() {
+        val before = Locale.getDefault()
+        Locale.setDefault(Locale.ENGLISH)
+        try {
+            for (form in PlayerFormFactor.entries) {
+                draw("controls", form, state)
+                draw("resume", form, state.copy(resume = ResumePrompt(754_000, 2_080_000)))
+                draw("skip-intro", form, state.copy(playback = playing.copy(positionMs = 114_000), skippable = intro))
+                draw("next-card", form, state.copy(nextEpisode = NextEpisodeCard(list.items[2], 7, startsAfterIntro = true)))
+                draw("subtitles", form, state, Menu.Subtitles)
+                draw("speed", form, state, Menu.Speed)
+                draw("still-watching", form, state.copy(askStillWatching = true))
+                draw("error", form, state.copy(playback = playing.copy(status = PlaybackStatus.Error, error = PlayerError.Network, timedOut = true)))
+            }
+            draw("keys", PlayerFormFactor.Desktop, state, help = true)
+            Locale.setDefault(Locale.forLanguageTag("hi"))
+            draw("subtitles-hindi", PlayerFormFactor.Tv, state, Menu.Subtitles)
+        } finally {
+            Locale.setDefault(before)
         }
     }
 
     @Test fun desktopKeysSendEvents() {
-        Screen(PlayerFormFactor.Desktop, PlayerUiState(playing, list)).use { s ->
+        Screen(PlayerFormFactor.Desktop, state).use { s ->
             s.frames()
             s.press(Key.Spacebar); s.press(Key.DirectionRight); s.press(Key.S); s.press(Key.N); s.press(Key.P); s.press(Key.Escape)
             assertEquals(
@@ -101,8 +137,42 @@ class ScreenTest {
         }
     }
 
+    @Test fun backClosesAnOpenListBeforeItLeaves() {
+        for (form in listOf(PlayerFormFactor.Tv, PlayerFormFactor.Desktop)) {
+            val back = if (form == PlayerFormFactor.Tv) Key.Back else Key.Escape
+            Screen(form, state, Menu.Subtitles).use { s ->
+                s.frames(40)
+                s.press(back)
+                assertEquals(emptyList<PlayerEvent>(), s.actions, "the first Back closes the list on $form")
+                repeat(2) { s.press(back) }
+                assertEquals<PlayerEvent?>(PlayerEvent.Close, s.actions.firstOrNull(), "$form")
+            }
+        }
+    }
+
+    @Test fun cOpensTheSubtitlesAndOkChoosesTheCurrentLine() {
+        Screen(PlayerFormFactor.Desktop, state).use { s ->
+            s.frames()
+            s.press(Key.C); s.frames(20)
+            s.press(Key.Enter)
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.SelectSubtitleTrack(3)), s.actions)
+        }
+    }
+
+    @Test fun resumeHasTheFocusSoOkResumes() {
+        for (form in listOf(PlayerFormFactor.Tv, PlayerFormFactor.Desktop)) {
+            Screen(form, state.copy(resume = ResumePrompt(754_000, 2_080_000))).use { s ->
+                s.frames(40)
+                s.press(if (form == PlayerFormFactor.Tv) Key.DirectionCenter else Key.Enter)
+                assertEquals(listOf<PlayerEvent>(PlayerEvent.Resume), s.actions, "$form")
+                s.press(if (form == PlayerFormFactor.Tv) Key.Back else Key.Escape)
+                assertEquals<PlayerEvent?>(PlayerEvent.Close, s.actions.last())
+            }
+        }
+    }
+
     @Test fun onTvOkPressesTheSkipButtonThatAppeared() {
-        Screen(PlayerFormFactor.Tv, PlayerUiState(playing, list, skippable = intro)).use { s ->
+        Screen(PlayerFormFactor.Tv, state.copy(skippable = intro)).use { s ->
             s.frames(40)
             s.press(Key.DirectionCenter)
             assertEquals(listOf<PlayerEvent>(PlayerEvent.Skip), s.actions)
@@ -110,8 +180,7 @@ class ScreenTest {
     }
 
     @Test fun onTvTheNextCardTakesTheFocusAndBackKeepsTheCredits() {
-        val state = PlayerUiState(playing, list, nextEpisode = NextEpisodeCard(list.items[2], 9))
-        Screen(PlayerFormFactor.Tv, state).use { s ->
+        Screen(PlayerFormFactor.Tv, state.copy(nextEpisode = NextEpisodeCard(list.items[2], 9))).use { s ->
             s.frames(40)
             s.press(Key.DirectionCenter)
             s.press(Key.Back)
@@ -124,7 +193,7 @@ class ScreenTest {
         assertTrue(skipButtonShows(intro, controlsShown = true, faded = true))
         assertFalse(skipButtonShows(intro, controlsShown = false, faded = true))
         assertFalse(skipButtonShows(null, controlsShown = true, faded = false))
-        assertEquals(1_000 + 265_000, endTimeMs(1_000, playing.copy(speed = 2f)))
+        assertEquals(1_000 + 663_000, endTimeMs(1_000, playing.copy(speed = 2f)))
         assertNull(endTimeMs(1_000, playing.copy(durationMs = 0)))
         assertNull(eventFor(PlayerAction.VolumeUp, playing, PlayerFormFactor.Tv))
         assertNull(actionForKey(Key.DirectionLeft, tvControlsShown = true))

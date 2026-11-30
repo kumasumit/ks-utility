@@ -45,7 +45,10 @@ class EpisodeTest {
         val engine = FakeEngine()
         val show = Show(engine, count)
         val log = PlayerDebugLog()
-        val holder = PlayerStateHolder(engine, scope.backgroundScope, show, { flowOf(marks) }, { settings }, log, { scope.testScheduler.currentTime })
+        val holder = PlayerStateHolder(
+            engine, scope.backgroundScope, show, { flowOf(marks) }, { settings }, log, { ResumePolicy.Ask }, null, null,
+            { scope.testScheduler.currentTime },
+        )
         val ui get() = holder.state.value
         val episode get() = show.episodes.value!!.current.id
         fun send(event: PlayerEvent) { holder.onEvent(event); scope.runCurrent() }

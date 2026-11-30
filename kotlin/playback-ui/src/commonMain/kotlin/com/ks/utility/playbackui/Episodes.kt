@@ -7,7 +7,14 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** One thing that can play: [id] is the app's own name for it. */
 @Immutable
-public data class EpisodeItem(public val id: String, public val title: String)
+public data class EpisodeItem(
+    public val id: String,
+    public val title: String,
+    /** A line under the title ("Season 2 · Episode 4"). */
+    public val detail: String? = null,
+    /** Its length, if the app knows it before it plays; 0 otherwise. */
+    public val durationMs: Long = 0,
+)
 
 /** What plays one after another, and which of them plays now. */
 @Immutable
@@ -29,7 +36,7 @@ public interface EpisodeNavigator {
     /** Null while what plays is not one of a list. */
     public val episodes: StateFlow<EpisodeList?>
 
-    /** Opens the episode [id] in the engine and makes it current in [episodes]. */
+    /** Opens the episode [id] in the engine, from its beginning, and makes it current in [episodes]. */
     public fun play(id: String)
 }
 

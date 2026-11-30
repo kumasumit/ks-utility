@@ -92,14 +92,14 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
             return null
         }
         if (creditsKept || advanced) return null
-        if (!settings().playNextAutomatically) return NextEpisodeCard(next, null)
+        if (!settings().playNextAutomatically) return NextEpisodeCard(next, null, pressedIntroHere)
         // The card's first tick counts nothing: the time before it was not shown.
         if (card != null && (state.status == PlaybackStatus.Playing || ended)) countedMs += elapsed
         if (countedMs >= COUNTDOWN_MS) {
             advance(next, actions)
             return null
         }
-        return NextEpisodeCard(next, ((COUNTDOWN_MS - countedMs + 999) / 1000).toInt())
+        return NextEpisodeCard(next, ((COUNTDOWN_MS - countedMs + 999) / 1000).toInt(), pressedIntroHere)
     }
 
     /** The next episode plays by itself. */

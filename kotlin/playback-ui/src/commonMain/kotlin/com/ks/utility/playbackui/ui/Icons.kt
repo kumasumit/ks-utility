@@ -46,14 +46,15 @@ internal object PlayerIcons {
         moveTo(20.5f, 9.5f); lineTo(15.5f, 14.5f)
     })
 
+    // A turning arrow; the buttons write the seconds inside it.
     val Back10 = icon("back", stroked = {
-        moveTo(11f, 7f); lineTo(5f, 12f); lineTo(11f, 17f)
-        moveTo(19f, 7f); lineTo(13f, 12f); lineTo(19f, 17f)
+        moveTo(3f, 12f); arcToRelative(9f, 9f, 0f, true, false, 3f, -6.7f)
+        moveTo(3f, 4f); verticalLineToRelative(5f); horizontalLineToRelative(5f)
     })
 
     val Forward10 = icon("forward", stroked = {
-        moveTo(13f, 7f); lineTo(19f, 12f); lineTo(13f, 17f)
-        moveTo(5f, 7f); lineTo(11f, 12f); lineTo(5f, 17f)
+        moveTo(21f, 12f); arcToRelative(9f, 9f, 0f, true, true, -3f, -6.7f)
+        moveTo(21f, 4f); verticalLineToRelative(5f); horizontalLineToRelative(-5f)
     })
 
     val Previous = icon("previous", filled = {

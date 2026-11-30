@@ -1,0 +1,443 @@
+package com.ks.utility.playbackui.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.ks.utility.playbackengine.player.PlaybackState
+import com.ks.utility.playbackengine.player.SEEK_STEP_MS
+import com.ks.utility.playbackui.MarkKind
+import com.ks.utility.playbackui.PlaybackMark
+import com.ks.utility.playbackui.PlayerConfig
+import com.ks.utility.playbackui.PlayerEvent
+import com.ks.utility.playbackui.PlayerFormFactor
+import com.ks.utility.playbackui.PlayerSlots
+import com.ks.utility.playbackui.PlayerUiState
+import com.ks.utility.playbackui.player.PlayerController
+import com.ks.utility.playbackui.player.formatPlaybackTime
+import com.ks.utility.playbackui.player.formatSpeed
+import com.ks.utility.playbackui.resources.*
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
+
+/** What the control layouts share. */
+internal class ControlsScope(
+    val state: PlayerUiState,
+    val send: (PlayerEvent) -> Unit,
+    val config: PlayerConfig,
+    val slots: PlayerSlots,
+    val logo: (@Composable () -> Unit)?,
+    val playFocus: FocusRequester,
+    val seekFocus: FocusRequester,
+    val open: (Menu) -> Unit,
+) {
+    val playback: PlaybackState get() = state.playback
+    val list get() = state.episodes?.takeIf { it.items.size > 1 }
+    val title: String get() = state.episodes?.current?.title ?: playback.media?.title.orEmpty()
+    val detail: String? get() = state.episodes?.current?.detail
+}
+
+@Composable
+internal fun ControlsScope.Controls() {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        when (config.formFactor) {
+            PlayerFormFactor.Tv -> TvControls()
+            PlayerFormFactor.Phone -> PhoneControls()
+            PlayerFormFactor.Desktop -> DesktopControls()
+        }
+    }
+}
+
+@Composable
+private fun ControlsScope.TvControls() {
+    Box(Modifier.fillMaxSize()) {
+        // The picture darkens where words and buttons lie on it.
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(140.px).background(Brush.verticalGradient(listOf(Overlay.dim.copy(alpha = 0.7f), Color.Transparent))))
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(300.px).background(Brush.verticalGradient(listOf(Color.Transparent, Overlay.dim.copy(alpha = 0.78f), Overlay.dim.copy(alpha = 0.85f)))))
+        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = 48.px, end = 48.px, top = 32.px)) {
+            logo?.let { Box(Modifier.padding(end = 16.px)) { it() } }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.px)) {
+                Text(title, color = Color.White, fontSize = 30.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                detail?.let { Text(it, color = Overlay.softer, fontSize = 20.text, maxLines = 1) }
+            }
+            slots.top(this, state)
+            if (config.clock) {
+                Text(clockText(rememberNow()), Modifier.padding(start = 16.px), color = Color.White, fontSize = 28.text, fontWeight = FontWeight.Medium)
+            }
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 48.px)) {
+            SeekBar(trackHeight = 8, thumb = 20)
+            Row(Modifier.fillMaxWidth().padding(top = 8.px), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 20.text)
+                Text(remainingText(), color = Overlay.soft, fontSize = 20.text)
+            }
+            Spacer(Modifier.height(36.px))
+            // Apart, as drawn: the app's buttons, the transport, the choices; the transport moves
+            // left when the choices need the room.
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 56.px), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
+                Transport(Modifier, small = 72, smallIcon = 32, large = 88, largeIcon = 38, gap = 20, largeFilled = false)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.px), verticalAlignment = Alignment.CenterVertically) { Chips() }
+            }
+        }
+    }
+}
+
+/** The TV's buttons name what is chosen: the audio, the subtitles, the speed. */
+@Composable
+private fun ControlsScope.Chips() {
+    if (config.trackMenus && playback.audioTracks.size > 1) {
+        val name = audioChoices(state).firstOrNull { it.selected }?.name ?: stringResource(Res.string.player_audio)
+        Chip(name.substringBefore(" · "), PlayerIcons.Volume, stringResource(Res.string.player_audio)) { open(Menu.Audio) }
+    }
+    if (hasSubtitles()) {
+        val name = subtitleChoices(state).firstOrNull { it.selected }?.name ?: stringResource(Res.string.player_subtitles)
+        Chip(name.substringBefore(" · "), PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles)) { open(Menu.Subtitles) }
+    }
+    if (config.speedMenu) Chip(formatSpeed(playback.speed), null, stringResource(Res.string.player_speed)) { open(Menu.Speed) }
+    if (config.episodeMenu && list != null) Chip(null, PlayerIcons.Episodes, stringResource(Res.string.player_episodes)) { open(Menu.Episodes) }
+}
+
+@Composable
+private fun Chip(text: String?, icon: androidx.compose.ui.graphics.vector.ImageVector?, label: String, onClick: () -> Unit) {
+    if (text == null && icon != null) {
+        RoundButton(icon, label, onClick, size = 56.px, iconSize = 26.px)
+    } else {
+        Pill(
+            text.orEmpty(), onClick, icon = icon, label = "$label: ${text.orEmpty()}", height = 56.px, fontSize = 20.text,
+            weight = FontWeight.Medium, padding = 20.px,
+        )
+    }
+}
+
+private fun ControlsScope.hasSubtitles() = config.trackMenus &&
+    (playback.subtitleTracks.isNotEmpty() || state.outsideSubtitles.isNotEmpty() || config.addSubtitle)
+
+/** Previous, back 10, play or pause, forward 10, next. */
+@Composable
+private fun ControlsScope.Transport(
+    modifier: Modifier, small: Int, smallIcon: Int, large: Int, largeIcon: Int, gap: Int, largeFilled: Boolean,
+    sides: Color = Overlay.button, ends: Color = Overlay.button, seconds: String? = "10",
+) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap.px), verticalAlignment = Alignment.CenterVertically) {
+        // The first episode has no Previous button; the last has no Next.
+        if (list?.previous != null) {
+            RoundButton(PlayerIcons.Previous, stringResource(Res.string.player_previous), { send(PlayerEvent.Previous) }, size = small.px, iconSize = smallIcon.px, background = ends)
+        }
+        RoundButton(PlayerIcons.Back10, pluralStringResource(Res.plurals.player_seek_back, 10, "10"), { send(PlayerEvent.SeekBy(-SEEK_STEP_MS)) }, size = small.px, iconSize = smallIcon.px, background = sides, inside = seconds)
+        RoundButton(
+            if (playback.isPlaying) PlayerIcons.Pause else PlayerIcons.Play,
+            stringResource(if (playback.isPlaying) Res.string.common_pause else Res.string.player_play),
+            { send(PlayerEvent.TogglePlay) }, Modifier.focusRequester(playFocus), size = large.px, iconSize = largeIcon.px, filled = largeFilled,
+        )
+        RoundButton(PlayerIcons.Forward10, pluralStringResource(Res.plurals.player_seek_forward, 10, "10"), { send(PlayerEvent.SeekBy(SEEK_STEP_MS)) }, size = small.px, iconSize = smallIcon.px, background = sides, inside = seconds)
+        if (list?.next != null) {
+            RoundButton(PlayerIcons.Next, stringResource(Res.string.player_next), { send(PlayerEvent.Next) }, size = small.px, iconSize = smallIcon.px, background = ends)
+        }
+    }
+}
+
+@Composable
+private fun ControlsScope.PhoneControls() {
+    Box(Modifier.fillMaxSize().background(Overlay.dim.copy(alpha = 0.55f))) {
+        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_back), { send(PlayerEvent.Close) })
+            logo?.let { Box(Modifier.padding(end = 8.dp)) { it() } }
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(title, color = Color.White, fontSize = 16.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                detail?.let { Text(it, color = Overlay.softer, fontSize = 12.text, maxLines = 1) }
+            }
+            slots.top(this, state)
+            slots.extras(this, state)
+            if (config.trackMenus && playback.audioTracks.size > 1) PlayerControlButton(PlayerIcons.Volume, stringResource(Res.string.player_audio), { open(Menu.Audio) })
+            if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })
+            if (config.speedMenu) {
+                Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 48.dp, fontSize = 15.text, background = Color.Transparent, padding = 10.dp)
+            }
+            if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, stringResource(Res.string.player_episodes), { open(Menu.Episodes) })
+        }
+        Transport(Modifier.align(Alignment.Center), small = 64, smallIcon = 30, large = 76, largeIcon = 34, gap = 28, largeFilled = true, ends = Color.Transparent, seconds = null)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 18.dp)) {
+            SeekBar(trackHeight = 4, thumb = 16)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 13.text)
+                Text(remainingText(), color = Overlay.soft, fontSize = 13.text)
+            }
+        }
+        if (config.gestures) {
+            Text(stringResource(Res.string.player_double_tap), Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 76.dp), color = Overlay.softer, fontSize = 12.text)
+        }
+    }
+}
+
+@Composable
+private fun ControlsScope.DesktopControls() {
+    Box(Modifier.fillMaxSize()) {
+        // The title lies where the window's title bar is; the traffic lights keep the left end.
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = config.titleBarInset).height(44.dp).background(Overlay.dim.copy(alpha = 0.6f))) {
+            Row(Modifier.align(Alignment.CenterStart).padding(start = 80.dp)) {
+                PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_close), { send(PlayerEvent.Close) })
+                logo?.let { Box(Modifier.padding(start = 8.dp)) { it() } }
+            }
+            Text(
+                listOfNotNull(title, detail).joinToString(" · "), Modifier.align(Alignment.Center).padding(horizontal = 180.dp),
+                color = Overlay.soft, fontSize = 14.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { slots.top(this, state) }
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(24.dp).clip(RoundedCornerShape(16.dp))
+                .background(Color(0xE612161C)).padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 13.text)
+                Box(Modifier.weight(1f)) { SeekBar(trackHeight = 5, thumb = 14) }
+                Text(remainingText(), color = Overlay.soft, fontSize = 13.text)
+            }
+            Box(Modifier.fillMaxWidth()) {
+                Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                    Transport(Modifier, small = 40, smallIcon = 22, large = 40, largeIcon = 20, gap = 4, largeFilled = true, sides = Color.Transparent, ends = Color.Transparent)
+                    if (config.volumeControls) {
+                        Spacer(Modifier.width(10.dp))
+                        PlayerControlButton(
+                            if (playback.muted || playback.volume == 0) PlayerIcons.Muted else PlayerIcons.Volume,
+                            stringResource(if (playback.muted) Res.string.player_unmute else Res.string.player_mute),
+                            { send(PlayerEvent.SetMuted(!playback.muted)) },
+                        )
+                        VolumeSlider()
+                    }
+                }
+                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
+                Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (config.trackMenus && playback.audioTracks.size > 1) {
+                        val name = audioChoices(state).firstOrNull { it.selected }?.name?.substringBefore(" · ") ?: stringResource(Res.string.player_audio)
+                        Pill(name, { open(Menu.Audio) }, label = stringResource(Res.string.player_audio), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 10.dp)
+                    }
+                    if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })
+                    if (config.speedMenu) {
+                        Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 8.dp)
+                    }
+                    if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, stringResource(Res.string.player_episodes), { open(Menu.Episodes) })
+                    if (config.fullScreenButton) {
+                        PlayerControlButton(
+                            if (config.fullScreen) PlayerIcons.ExitFullScreen else PlayerIcons.FullScreen,
+                            stringResource(if (config.fullScreen) Res.string.player_exit_full_screen else Res.string.player_full_screen),
+                            { send(PlayerEvent.ToggleFullScreen) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberNow(): Long {
+    var now by remember { mutableStateOf(currentTimeMs()) }
+    LaunchedEffect(Unit) { while (true) { delay(1_000); now = currentTimeMs() } }
+    return now
+}
+
+/** When playback would end if it went on from [now] at this speed; null without a length. */
+internal fun endTimeMs(now: Long, state: PlaybackState): Long? =
+    if (state.durationMs <= 0 || state.speed <= 0f) null
+    else now + ((state.durationMs - state.positionMs).coerceAtLeast(0) / state.speed).toLong()
+
+/** "−22:06 · Ends at 10:03 PM"; the length alone where there is no end to tell. */
+@Composable
+private fun ControlsScope.remainingText(): String {
+    val now = rememberNow()
+    val end = endTimeMs(now, playback) ?: return formatPlaybackTime(playback.durationMs)
+    return stringResource(Res.string.player_remaining, formatPlaybackTime(playback.durationMs - playback.positionMs), clockText(end))
+}
+
+/** The bar: the part played, the marks, the thumb. On a computer a hover names the time under the pointer. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
+    val form = config.formFactor
+    val state = playback
+    val focusManager = LocalFocusManager.current
+    // While the thumb is dragged the bar shows the drag position and the picture follows it
+    // (engines coalesce the seeks); letting go seeks to the exact spot.
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    var hover by remember { mutableStateOf<Float?>(null) }
+    var focused by remember { mutableStateOf(false) }
+    val duration = state.durationMs.coerceAtLeast(1)
+    val fraction = dragging ?: (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val shownMs = dragging?.let { (it * duration).toLong() } ?: state.positionMs
+    val timeOf = stringResource(Res.string.player_time_of, formatPlaybackTime(shownMs), formatPlaybackTime(state.durationMs))
+    val accent = MaterialTheme.colorScheme.primary
+    val marks = this.state.marks
+    val bar = trackHeight.px
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = maxWidth
+        Slider(
+            value = fraction,
+            onValueChange = {
+                dragging = it
+                send(PlayerEvent.SeekTo((it * duration).toLong()))
+            },
+            onValueChangeFinished = {
+                dragging?.let { send(PlayerEvent.SeekTo((it * duration).toLong())) }
+                dragging = null
+            },
+            enabled = state.canSeek,
+            thumb = {
+                val size = (if (focused) thumb + 6 else thumb).px
+                Box(
+                    Modifier.size(size).drawBehind { if (focused) drawCircle(accent, radius = this.size.minDimension / 2 + 5.dp.toPx()) }
+                        .clip(CircleShape).background(Color.White),
+                )
+            },
+            track = {
+                Box(
+                    Modifier.fillMaxWidth().height(bar).drawBehind {
+                        val round = CornerRadius(size.height / 2)
+                        drawRoundRect(Overlay.track, cornerRadius = round)
+                        for (mark in marks) {
+                            val from = (mark.startMs.toFloat() / duration).coerceIn(0f, 1f)
+                            val to = (mark.endMs.toFloat() / duration).coerceIn(0f, 1f)
+                            drawRect(Overlay.markOnTrack, Offset(size.width * from, 0f), Size(size.width * (to - from), size.height))
+                        }
+                        drawRoundRect(accent, size = Size(size.width * fraction, size.height), cornerRadius = round)
+                    },
+                )
+            },
+            modifier = Modifier.fillMaxWidth().height(maxOf(bar, (thumb + 8).px)).focusRequester(seekFocus).desktopNoFocus()
+                .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                // Screen readers say the time ("1:23 of 40:00"), not a percentage.
+                .semantics { stateDescription = timeOf; contentDescription = timeOf }
+                .onPreviewKeyEvent { e -> if (form == PlayerFormFactor.Tv) tvSeekBarKey(e, send, focusManager) else false }
+                .pointerInput(form) {
+                    if (form != PlayerFormFactor.Desktop) return@pointerInput
+                    awaitPointerEventScope {
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            hover = when (e.type) {
+                                PointerEventType.Exit -> null
+                                PointerEventType.Move, PointerEventType.Enter -> (e.changes.first().position.x / size.width).coerceIn(0f, 1f)
+                                else -> hover
+                            }
+                        }
+                    }
+                },
+        )
+        hover?.takeIf { state.canSeek }?.let { at ->
+            val time = (at * duration).toLong()
+            val mark = marks.firstOrNull { it.kind != MarkKind.Credits && time >= it.startMs && time < it.endMs }
+            Text(
+                listOfNotNull(formatPlaybackTime(time), mark?.let { markEnds(it) }).joinToString(" · "),
+                Modifier.offset(x = (width * at - 60.dp).coerceIn(0.dp, (width - 160.dp).coerceAtLeast(0.dp)), y = (-34).dp)
+                    .clip(RoundedCornerShape(6.dp)).background(Overlay.onFocus).padding(horizontal = 8.dp, vertical = 4.dp),
+                color = Color.White, fontSize = 12.text, textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun markEnds(mark: PlaybackMark): String = stringResource(
+    if (mark.kind == MarkKind.Recap) Res.string.player_recap_ends else Res.string.player_intro_ends,
+    formatPlaybackTime(mark.endMs),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ControlsScope.VolumeSlider() {
+    val label = stringResource(Res.string.player_volume)
+    Slider(
+        value = if (playback.muted) 0f else playback.volume.toFloat(),
+        onValueChange = { send(PlayerEvent.SetVolume(it.toInt())) },
+        valueRange = 0f..PlayerController.MAX_VOLUME.toFloat(),
+        modifier = Modifier.width(100.dp).height(24.dp).desktopNoFocus().semantics { contentDescription = label },
+        thumb = { Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White)) },
+        track = { s ->
+            Box(
+                Modifier.fillMaxWidth().height(4.dp).drawBehind {
+                    drawRoundRect(Overlay.track, cornerRadius = CornerRadius(size.height / 2))
+                    val part = s.value / PlayerController.MAX_VOLUME
+                    drawRoundRect(Color.White, size = Size(size.width * part, size.height), cornerRadius = CornerRadius(size.height / 2))
+                },
+            )
+        },
+    )
+}
+
+/**
+ * TV remote on the seek bar: left/right jump 10 s (the slider's own step would be a tiny fraction
+ * of a long film), up/down leave the bar, so focus is never trapped in it.
+ */
+private fun tvSeekBarKey(e: KeyEvent, send: (PlayerEvent) -> Unit, focusManager: FocusManager): Boolean {
+    if (e.type != KeyEventType.KeyDown) return e.key in setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
+    when (e.key) {
+        // Holding left or right seeks further the longer it is held, as the keyboard's arrows do.
+        Key.DirectionLeft -> send(PlayerEvent.SeekStep(forward = false))
+        Key.DirectionRight -> send(PlayerEvent.SeekStep(forward = true))
+        Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
+        Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down)
+        else -> return false
+    }
+    return true
+}
