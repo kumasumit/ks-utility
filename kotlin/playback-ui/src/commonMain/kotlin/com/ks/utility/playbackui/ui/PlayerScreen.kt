@@ -265,6 +265,19 @@ private fun Player(
         focusSeekBar = false
     }
 
+    // TV: a button can go while it has the focus (Next on reaching the last episode, a list the
+    // new film has nothing for). Play takes the focus then.
+    val buttons = listOf(
+        state.episodes?.previous != null, state.episodes?.next != null,
+        playback.audioTracks.size > 1, playback.subtitleTracks.isNotEmpty() || state.outsideSubtitles.isNotEmpty(),
+    )
+    LaunchedEffect(buttons) {
+        if (form != PlayerFormFactor.Tv) return@LaunchedEffect
+        // Time for the focus to leave a button that went.
+        repeat(2) { withFrameNanos { } }
+        if (controlsShown && !modal && !controlFocused && !offerFocused && returnTo == null) runCatching { playFocus.requestFocus() }
+    }
+
     /** Back: what is on top goes first; a list closes before the player is left. */
     fun back() {
         when {

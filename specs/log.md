@@ -1,5 +1,6 @@
 # 2026-11-30
 
+* **Update**: [Shared player screen](playback-ui.md): on TV, Play takes the focus when the focused button goes (JaiPlayer's finding).
 * **Update**: [Shared player screen](playback-ui.md): fixes from StreamFlix's tests: the chosen line, TV focus, a phone held upright, subtitles above the controls (the engine's new `LocalSubtitleBottomInset`).
 * **Update**: [Release workflow](release-workflow.md): clean download counts: no draft is downloaded, DEV builds fetch no published file, and a last job attaches `download-baseline.json`.
 * **Update**: [Shared player screen](playback-ui.md): Android's Back goes to the screen once per press (it closed the whole player on a phone); `activity-compose` noted in [dependencies](dependencies.md); what was checked on a Pixel 11 and the emulators.
