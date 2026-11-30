@@ -136,6 +136,10 @@ on:
         description: "The files that pin those sources (globs, one per line, e.g. gradle/bundled-ffmpeg.gradle.kts); a change in them starts a new cache. Needed with native-cache-paths and native-cache-env."
         type: string
         default: ""
+      size-budgets:
+        description: "The app's size budget file (e.g. specs/budgets.json): a DEV build fails when a file is more than 5% over its recorded figure; a release only reports it (specs/release-workflow.md, \"Size budgets\"). Empty: not checked."
+        type: string
+        default: ""
       beta-platforms:
         description: "Platforms whose release notes call them Beta, space-separated (android google-tv mac windows). Windows is one until the owner has tested the app by hand on a real PC: pass \"\" only with that pass recorded in specs/progress.md (ks-suite-check)."
         type: string
@@ -1398,6 +1402,43 @@ jobs:
 
   # The checks every release has, and the Android files: signing, identity, and an install on an
   # emulator (over the previous release's APK). The app runs only in steps without a token.
+  # The app's size budgets. A job of its own, so a file over budget fails a DEV build and the
+  # files are still verified and kept; a release and a production rehearsal only report it.
+  sizes:
+    name: Size budgets
+    needs: [version, draft]
+    if: >-
+      !cancelled() &&
+      inputs.size-budgets != '' &&
+      needs.draft.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}release-files
+          path: ${{ runner.temp }}/ks-sizes
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Each file against its budget
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+          BUDGETS: ${{ inputs.size-budgets }}
+          PROD: ${{ needs.version.outputs.prod }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          tool="$tools/typescript/tools/size-check.mjs"
+          [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no size check; pin the version that has it."; exit 1; }
+          if node "$tool" "$BUDGETS" "$RUNNER_TEMP/ks-sizes/files" | tee -a "$GITHUB_STEP_SUMMARY"; then exit 0; fi
+          # (A production rehearsal's APKs are encrypted here, so they are not measured.)
+          [ "$PROD" != true ] || { echo "::warning::over the size budget (reported only; a DEV build fails on it)."; exit 0; }
+          exit 1
+
   verify-release:
     name: Verify release and Android
     needs: [version, android, draft]

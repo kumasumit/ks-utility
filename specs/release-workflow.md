@@ -65,6 +65,7 @@ jobs:
 | `gradle-properties` | From `v0.21.0`: Gradle properties for every Gradle call ([Gradle properties](#gradle-properties)) | none |
 | `test-tasks` | Gradle tasks run before the Android build | `testDebugUnitTest` |
 | `desktop-test-tasks` | Gradle tasks run on macOS and Windows before packaging | none |
+| `size-budgets` | From `v0.21.0`: the app's size budget file ([Size budgets](#size-budgets)) | none |
 | `node` | Set up Node, which the language-file tools need | `true` |
 | `require-main` | A tag release must point at a commit on `main` ([release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md)) | `true` |
 
@@ -346,6 +347,15 @@ The Tauri apps build in their own jobs: the same `concurrency` applies, and each
 ```
 
 It keeps Cargo's registry and build output (`Swatinem/rust-cache`) and, on Windows, the tools the Tauri bundler downloads (WiX, NSIS). A release and a production rehearsal get no cache. As with the workflows, `@dev` is for a DEV build only.
+
+## Size budgets
+From `v0.21.0` (the suite's [size, start-up and CPU budgets](https://github.com/kumasumit/ks-suite/blob/main/specs/performance-budgets.md), P2). With `size-budgets: specs/budgets.json`, the job "Size budgets" compares each release file with the app's recorded figure:
+
+```json
+{ "budgets": { "androidApk": 3258900, "googleTvApk": 3262997, "macosArm64Dmg": 83481235, "windowsMsi": 82351670 } }
+```
+
+With several desktop apps, the file infix goes before the key (`"server:macosArm64Dmg"`). A DEV build fails when a file is more than 5% over its figure; the fix is a smaller file, or a commit that says why and updates the figure. A release and a production rehearsal only report it. A file with no figure is named, never failed. Without the input nothing is checked: an app turns it on once its budgets are confirmed. Only APKs, dmgs and msis are judged, in the Kotlin workflow. A production rehearsal's signed APKs are encrypted as artifacts, so it measures the desktop files only.
 
 ## The local DEV loop
 From `v0.21.0`: `typescript/tools/dev-loop.sh`, the inner loop of the suite's [Fast DEV loop](https://github.com/kumasumit/ks-suite/blob/main/specs/dev-loop.md), made from KS JaiPlayer's script. It tests what changed, builds the DEV variant on the Mac and installs it on the Mac, phone and Google TV; `--ci` installs a CI DEV build after checking `SHA256SUMS`. An app adds two files:
