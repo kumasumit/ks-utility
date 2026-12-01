@@ -21,10 +21,12 @@ public final class com/ks/utility/appupdate/AppUpdate {
 
 public final class com/ks/utility/appupdate/DesktopInstaller {
 	public static final field Companion Lcom/ks/utility/appupdate/DesktopInstaller$Companion;
+	public static final field INSTALL_QUIT_AFTER_MS J
 	public static final field MAC_QUIT_AFTER_MS J
 	public static final field ZONE_IDENTIFIER Ljava/lang/String;
 	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;JLjava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)V
 	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;JLjava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun install (Ljava/io/File;[BLjava/lang/String;Lcom/ks/utility/appupdate/DesktopInstaller$Trust;)Lcom/ks/utility/appupdate/DesktopInstaller$Installation;
 	public final fun open (Ljava/io/File;)Lcom/ks/utility/appupdate/DesktopInstaller$Opened;
 }
 
@@ -33,12 +35,71 @@ public final class com/ks/utility/appupdate/DesktopInstaller$Companion {
 	public final fun windowsCommand (Ljava/io/File;)Ljava/util/List;
 }
 
+public abstract interface class com/ks/utility/appupdate/DesktopInstaller$Installation {
+}
+
+public final class com/ks/utility/appupdate/DesktopInstaller$Installation$Handed : com/ks/utility/appupdate/DesktopInstaller$Installation {
+	public fun <init> (Lcom/ks/utility/appupdate/DesktopInstaller$Opened;Lcom/ks/utility/appupdate/DesktopInstaller$Why;)V
+	public final fun component1 ()Lcom/ks/utility/appupdate/DesktopInstaller$Opened;
+	public final fun component2 ()Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public final fun copy (Lcom/ks/utility/appupdate/DesktopInstaller$Opened;Lcom/ks/utility/appupdate/DesktopInstaller$Why;)Lcom/ks/utility/appupdate/DesktopInstaller$Installation$Handed;
+	public static synthetic fun copy$default (Lcom/ks/utility/appupdate/DesktopInstaller$Installation$Handed;Lcom/ks/utility/appupdate/DesktopInstaller$Opened;Lcom/ks/utility/appupdate/DesktopInstaller$Why;ILjava/lang/Object;)Lcom/ks/utility/appupdate/DesktopInstaller$Installation$Handed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHow ()Lcom/ks/utility/appupdate/DesktopInstaller$Opened;
+	public final fun getWhy ()Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/DesktopInstaller$Installation$Installing : com/ks/utility/appupdate/DesktopInstaller$Installation {
+	public static final field INSTANCE Lcom/ks/utility/appupdate/DesktopInstaller$Installation$Installing;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ks/utility/appupdate/DesktopInstaller$Opened : java/lang/Enum {
 	public static final field MAC Lcom/ks/utility/appupdate/DesktopInstaller$Opened;
 	public static final field WINDOWS Lcom/ks/utility/appupdate/DesktopInstaller$Opened;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/appupdate/DesktopInstaller$Opened;
 	public static fun values ()[Lcom/ks/utility/appupdate/DesktopInstaller$Opened;
+}
+
+public final class com/ks/utility/appupdate/DesktopInstaller$Refusal : java/lang/Enum {
+	public static final field CHECKSUM Lcom/ks/utility/appupdate/DesktopInstaller$Refusal;
+	public static final field NOT_NEWER Lcom/ks/utility/appupdate/DesktopInstaller$Refusal;
+	public static final field SIGNATURE Lcom/ks/utility/appupdate/DesktopInstaller$Refusal;
+	public static final field WRONG_APP Lcom/ks/utility/appupdate/DesktopInstaller$Refusal;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/appupdate/DesktopInstaller$Refusal;
+	public static fun values ()[Lcom/ks/utility/appupdate/DesktopInstaller$Refusal;
+}
+
+public final class com/ks/utility/appupdate/DesktopInstaller$RefusedException : java/lang/SecurityException {
+	public fun <init> (Lcom/ks/utility/appupdate/DesktopInstaller$Refusal;)V
+	public final fun getReason ()Lcom/ks/utility/appupdate/DesktopInstaller$Refusal;
+}
+
+public final class com/ks/utility/appupdate/DesktopInstaller$Trust {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun getBundleId ()Ljava/lang/String;
+	public final fun getCurrentVersion ()Ljava/lang/String;
+	public final fun getPublicKeys ()Ljava/util/List;
+}
+
+public final class com/ks/utility/appupdate/DesktopInstaller$Why : java/lang/Enum {
+	public static final field CANNOT_CHECK Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static final field DEV_BUILD Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static final field DISK_IMAGE Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static final field NOT_MAC Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static final field NOT_PACKAGED Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static final field NOT_SIGNED Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static final field NOT_WRITABLE Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static final field TRANSLOCATED Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static fun values ()[Lcom/ks/utility/appupdate/DesktopInstaller$Why;
 }
 
 public final class com/ks/utility/appupdate/GitHubRepo {
@@ -159,5 +220,22 @@ public final class com/ks/utility/appupdate/UpdatePlatform : java/lang/Enum {
 public final class com/ks/utility/appupdate/UpdatePlatform$Companion {
 	public final fun current ()Lcom/ks/utility/appupdate/UpdatePlatform;
 	public final fun detect (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/appupdate/UpdatePlatform;
+}
+
+public final class com/ks/utility/appupdate/UpdateSignature {
+	public static final field INSTANCE Lcom/ks/utility/appupdate/UpdateSignature;
+	public static final field SIGNATURE_NAME Ljava/lang/String;
+	public static final field SUMS_NAME Ljava/lang/String;
+	public final fun check ([BLjava/lang/String;Ljava/util/List;)Lcom/ks/utility/appupdate/UpdateSignature$Check;
+	public final fun checksum ([BLjava/lang/String;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/UpdateSignature$Check : java/lang/Enum {
+	public static final field INVALID Lcom/ks/utility/appupdate/UpdateSignature$Check;
+	public static final field UNAVAILABLE Lcom/ks/utility/appupdate/UpdateSignature$Check;
+	public static final field VALID Lcom/ks/utility/appupdate/UpdateSignature$Check;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/appupdate/UpdateSignature$Check;
+	public static fun values ()[Lcom/ks/utility/appupdate/UpdateSignature$Check;
 }
 

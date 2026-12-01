@@ -74,10 +74,10 @@ The app may also show a bar or notice outside settings when the automatic check 
 All texts are in the shared catalogue under `common.appUpdate.*` (English and Hindi, [Hindi style guide](hindi-style.md)); an app adds only what is its own.
 
 ## How each platform installs
-The install step is the user's own: the app only hands the verified file to the system. No updater framework and no new dependency.
+A Kotlin Mac app installs a [signed update](#signed-updates) itself. Everywhere else the install step is the user's own: the app only hands the verified file to the system. No updater framework and no new dependency.
 
-- **Desktop helper** (from `v0.15.0`): `DesktopInstaller(appName, beforeQuit).open(file)` (Kotlin, `com.ks.utility.appupdate`) and `app_update::install::open(file, app_name)` (Rust) do the two steps below, so an app does not write them itself. Kotlin quits by itself; Rust returns `Opened::Mac` or `Opened::Windows`, and the Tauri app quits (`app.exit`) after its own clean-up: at once on Windows, after `MAC_QUIT_AFTER` on macOS. In the TypeScript store, the app's `install()` then resolves to `"macos-closes"` (from `v0.17.0`) for `Opened::Mac`, so `openedNote` gives `openedMacCloses`; `MAC_QUIT_AFTER_MS` is the delay. `"macos"` keeps giving `openedMac` for an app that does not quit. Another system or file is an error (`common.appUpdate.openFailed`). Nothing is installed silently.
-- **macOS:** quarantine the `.dmg` as a browser download would (`com.apple.quarantine`, so Gatekeeper checks it) and open it. Then show `common.appUpdate.openedMacCloses` ("The disk image is open. {app} now closes: drag it into Applications, choose Replace, then open it again.", `{app}` the app's name), and after 6 seconds save and quit, because Finder cannot replace an app that is running. `common.appUpdate.openedMac` (no quitting) stays for an app that has not moved to the helper yet.
+- **Desktop helper** (from `v0.15.0`): `DesktopInstaller(appName, beforeQuit).open(file)` (Kotlin, `com.ks.utility.appupdate`) and `app_update::install::open(file, app_name)` (Rust) do the two steps below, so an app does not write them itself. Kotlin quits by itself; Rust returns `Opened::Mac` or `Opened::Windows`, and the Tauri app quits (`app.exit`) after its own clean-up: at once on Windows, after `MAC_QUIT_AFTER` on macOS. In the TypeScript store, the app's `install()` then resolves to `"macos-closes"` (from `v0.17.0`) for `Opened::Mac`, so `openedNote` gives `openedMacCloses`; `MAC_QUIT_AFTER_MS` is the delay. `"macos"` keeps giving `openedMac` for an app that does not quit. Another system or file is an error (`common.appUpdate.openFailed`). `open` installs nothing silently.
+- **macOS** (an unsigned release, or where [signed updates](#signed-updates) cannot replace the app): quarantine the `.dmg` as a browser download would (`com.apple.quarantine`, so Gatekeeper checks it) and open it. Then show `common.appUpdate.openedMacCloses` ("The disk image is open. {app} now closes: drag it into Applications, choose Replace, then open it again.", `{app}` the app's name), and after 6 seconds save and quit, because Finder cannot replace an app that is running. `common.appUpdate.openedMac` (no quitting) stays for an app that has not moved to the helper yet.
 - **Windows:** mark the installer with the internet zone (`Zone.Identifier`, zone 3, so SmartScreen checks it), start it (`msiexec /i` for an `.msi`), then save and quit at once so it can be replaced (`common.appUpdate.openedWindows`).
 - **Android (phone and TV):** download the APK with the app's own HTTP client into its cache folder, verify the SHA-256, then hand it to the system installer: `PackageInstaller` session, or an `ACTION_VIEW`/`ACTION_INSTALL_PACKAGE` intent with a `content://` URI from a `FileProvider` and `FLAG_GRANT_READ_URI_PERMISSION` (`common.appUpdate.openedAndroid`). This needs:
   - `android.permission.REQUEST_INSTALL_PACKAGES` in the manifest;
@@ -85,6 +85,29 @@ The install step is the user's own: the app only hands the verified file to the 
   - the APK signed with the same key as the installed app (the suite's release signing), or Android refuses the update.
   An app distributed through a store that forbids self-updates leaves the install button out there and shows **Get the new version** instead. This Android glue lives in each app (it needs the Android SDK, which this repository does not use).
 - **Chrome extension:** an extension loaded unpacked cannot update itself and never checks the network on its own. It shows "Version X is available." with **Get the new version**, which opens `releasePageUrl`, and `common.appUpdate.extensionHint`. Where a desktop app pairs with the extension, the app's check supplies the version (as in `ks-download-manager`); otherwise the extension compares with `isNewerVersion` against a version it was given, and makes no request of its own.
+
+## Signed updates
+Mac apps install their own updates (the owner, 2026-11-30; the suite's [versioning and signing](https://github.com/kumasumit/ks-suite/blob/main/specs/versioning-signing.md), "Mac in-app updates"): one click, and the app closes, is replaced and opens again, without Gatekeeper's check, which stays for the first, manual install. Because of that the app checks our own signature: the release workflow signs `SHA256SUMS` with the suite's update key (Ed25519) and attaches `SHA256SUMS.sig` ([release workflow](release-workflow.md#update-signature)). Kotlin only; Rust (Download Manager, Forge) comes when they are next active and needs an approved Ed25519 dependency.
+
+The app downloads three assets of the release, each checked against GitHub's digest as usual: the `.dmg` (keeping its name), `SHA256SUMS` and `SHA256SUMS.sig` (`release.find { it == UpdateSignature.SUMS_NAME }`, `SIGNATURE_NAME`). Then, off the interface's thread:
+
+```kotlin
+val trust = DesktopInstaller.Trust(listOf(KEY, SPARE_KEY), "com.ks.app", currentVersion)
+when (val result = DesktopInstaller("KS App", beforeQuit = ::save).install(dmg, sumsBytes, signatureTextOrNull, trust)) {
+    DesktopInstaller.Installation.Installing -> // show common.appUpdate.installing; the app quits in 1.5 s
+    is DesktopInstaller.Installation.Handed -> // show openedMacCloses or openedWindows, by result.how
+}
+// catch DesktopInstaller.RefusedException: common.appUpdate.refused; other errors: openFailed
+```
+
+- **Refused** (nothing is opened or changed): the signature is by neither key; the file's SHA-256 is not the one signed for its name; on a Mac, the app in the image has another bundle ID, or its `CFBundleShortVersionString` is not higher than the running app's (an old signed release cannot be played again).
+- **In place** (Mac): the image is mounted out of sight, the new app is copied beside the running one (`ditto`), its quarantine mark is removed, and after the app has quit a script moves the old app aside, moves the new one in and opens it; if either fails, the old app is put back and opened. The old copy is deleted once the new one opened.
+- **Handed to the system** instead, as `open` does, with Gatekeeper's check (`Installation.Handed.why`): no signature (releases made before signing), a runtime without Ed25519, a DEV build, a program not run from an app bundle, the app on a read-only disk image or translocated, the app or its folder not writable, and **Windows** after the checks (it shows its installer).
+- **The app's part:** two public keys in its code (the key in use and a spare, so a lost or leaked key can be replaced without every user installing by hand); the JDK module `jdk.crypto.ec` in `nativeDistributions { modules(…) }` (JDK 17: without it nothing can be checked and every update is handed to the system); `update-public-keys` and the secret in its release caller. A version already installed cannot install itself until it carries this code: the first signed version arrives by the drag install.
+- **What the signature protects:** corrupted or swapped files and leaked tokens, not a takeover of the owner's GitHub account (the owner chose signing in CI).
+- **Android and Google TV** are unchanged: the system installer asks. **Windows** still shows its installer; installing there without it was not built or tried.
+
+Checked 2026-12-01 on the Mac (Apple silicon, JDK 17): a packaged `jpackage` app with the modules `java.base,jdk.crypto.ec` installed a signed disk image of its next version, quit, and opened as that version, leaving no mounted image, spare copy or script. Not checked: an app's own build, `/Applications`, and an app run by another user.
 
 ## API
 Same names in each language, written in its own style. None of them opens a connection.

@@ -4,9 +4,10 @@ import java.io.File
 import kotlin.system.exitProcess
 
 /**
- * Opens a downloaded desktop update and quits the app so it can be replaced (specs/app-update.md,
- * "How each platform installs"). Nothing is installed silently: the system's own installer or
- * Finder does the rest, with the person watching.
+ * Installs a downloaded desktop update (specs/app-update.md). [install] checks the release's
+ * signature and, on a Mac, replaces the app and opens it again. [open] hands the file to the
+ * system and quits the app so it can be replaced, without installing anything silently: the
+ * system's own installer or Finder does the rest, with the person watching.
  *
  * - **Windows:** marks the installer as downloaded from the internet (`Zone.Identifier`, zone 3,
  *   so SmartScreen checks it), starts it (`msiexec /i` for an `.msi`), calls [beforeQuit] and quits
@@ -29,6 +30,119 @@ class DesktopInstaller(
     private val later: (Long, () -> Unit) -> Unit = ::afterDelay,
 ) {
     enum class Opened { MAC, WINDOWS }
+
+    /**
+     * What an app trusts: the update key's public keys ([UpdateSignature.check]; the one in use
+     * and a spare), its own macOS bundle ID, and the version it runs.
+     */
+    class Trust(val publicKeys: List<String>, val bundleId: String, val currentVersion: String)
+
+    /** Why an update was not installed in place but handed to the system as [open] does. */
+    enum class Why {
+        /** Windows shows its own installer. */
+        NOT_MAC,
+        /** The release has no signature (made before signing). */
+        NOT_SIGNED,
+        /** This runtime cannot check signatures (`jdk.crypto.ec` is missing). */
+        CANNOT_CHECK,
+        /** A DEV build never updates itself. */
+        DEV_BUILD,
+        /** The program does not run from an app bundle. */
+        NOT_PACKAGED,
+        /** The app runs from its disk image. */
+        DISK_IMAGE,
+        /** macOS runs a copy of the app from elsewhere (translocation). */
+        TRANSLOCATED,
+        /** The app or its folder cannot be written to. */
+        NOT_WRITABLE,
+    }
+
+    sealed interface Installation {
+        /** The new version is ready: the app quits shortly and opens again (`common.appUpdate.installing`). */
+        data object Installing : Installation
+
+        /** Handed to the system; say what [open] says for [how] (`openedMacCloses`, `openedWindows`). */
+        data class Handed(val how: Opened, val why: Why) : Installation
+    }
+
+    /** What an update failed to prove. Nothing was opened or changed (`common.appUpdate.refused`). */
+    enum class Refusal { SIGNATURE, CHECKSUM, WRONG_APP, NOT_NEWER }
+
+    class RefusedException(val reason: Refusal) : SecurityException("The update was refused: $reason")
+
+    /**
+     * Installs the downloaded [file] and opens the app again, after checking it against the
+     * release's own signature: [sums] is the release's `SHA256SUMS` as downloaded and [signature]
+     * the text of `SHA256SUMS.sig`, or null when the release has none. [file] must keep its name
+     * from the release.
+     *
+     * The signature must be by one of [Trust.publicKeys] and the file's checksum must be the one
+     * signed for its name; on a Mac the app in the image must have [Trust.bundleId] and a higher
+     * version than the one running. Anything else throws [RefusedException]. An update that passes
+     * is put in place of the running app once it has quit, without Gatekeeper's check; where that
+     * cannot be done ([Why]) it goes to [open], which keeps Gatekeeper's check.
+     *
+     * Blocking (the image is copied): not for the interface's thread.
+     */
+    fun install(file: File, sums: ByteArray, signature: String?, trust: Trust): Installation =
+        install(file, sums, signature, trust, runningBundle(), ProcessHandle.current().pid())
+
+    internal fun install(file: File, sums: ByteArray, signature: String?, trust: Trust, running: File?, pid: Long): Installation {
+        fun hand(why: Why) = Installation.Handed(open(file), why)
+        if (signature == null) return hand(Why.NOT_SIGNED)
+        when (UpdateSignature.check(sums, signature, trust.publicKeys)) {
+            UpdateSignature.Check.VALID -> Unit
+            UpdateSignature.Check.INVALID -> throw RefusedException(Refusal.SIGNATURE)
+            // Unchecked, but the checksum below still holds and the system still looks at it.
+            UpdateSignature.Check.UNAVAILABLE -> {
+                checkSum(file, sums)
+                return hand(Why.CANNOT_CHECK)
+            }
+        }
+        checkSum(file, sums)
+        if (!mac) return hand(Why.NOT_MAC)
+        require(file.name.endsWith(".dmg", ignoreCase = true)) { "not a disk image: ${file.name}" }
+        if (AppUpdate.isDevBuild(trust.currentVersion)) return hand(Why.DEV_BUILD)
+        if (running == null) return hand(Why.NOT_PACKAGED)
+        blockedBy(running)?.let { return hand(it) }
+        val installed = bundleInfo(running) ?: return hand(Why.NOT_PACKAGED)
+        if (installed.id != trust.bundleId) throw RefusedException(Refusal.WRONG_APP)
+
+        val app = running.absoluteFile
+        val new = File(app.parentFile, ".${app.name}.update")
+        val old = File(app.parentFile, ".${app.name}.previous")
+        withAppIn(file, trust.bundleId) { source, info ->
+            // The version inside, so an older signed release cannot be played again.
+            if (!AppUpdate.isNewer(info.version, installed.version)) throw RefusedException(Refusal.NOT_NEWER)
+            new.deleteRecursivelyNoFollow()
+            try {
+                output("/usr/bin/ditto", source.path, new.path)
+            } catch (e: Exception) {
+                new.deleteRecursivelyNoFollow()
+                throw e
+            }
+        } ?: throw RefusedException(Refusal.WRONG_APP)
+        // Checked by us now; without this Gatekeeper would stop an update it was told to check.
+        runCatching { output("/usr/bin/xattr", "-dr", "com.apple.quarantine", new.path) }
+        val script = File.createTempFile("ks-update-", ".sh").apply { writeText(SWAP_SCRIPT) }
+        run(listOf("/bin/sh", script.path, pid.toString(), app.path, new.path, old.path), false)
+        later(INSTALL_QUIT_AFTER_MS) {
+            beforeQuit()
+            exit()
+        }
+        return Installation.Installing
+    }
+
+    private fun checkSum(file: File, sums: ByteArray) {
+        val expected = UpdateSignature.checksum(sums, file.name)
+        if (expected == null || !Sha256.matches(Sha256.hex(file), expected)) throw RefusedException(Refusal.CHECKSUM)
+    }
+
+    /** Deletes a folder without going through links in it (an app bundle has some). */
+    private fun File.deleteRecursivelyNoFollow() {
+        if (!exists()) return
+        output("/bin/rm", "-rf", path)
+    }
 
     private val windows get() = osName.startsWith("Windows", ignoreCase = true)
     private val mac get() = osName.lowercase().let { it.contains("mac") || it.contains("darwin") }
@@ -59,6 +173,9 @@ class DesktopInstaller(
         /** How long the Mac app shows that it now closes before it quits (6 s). */
         const val MAC_QUIT_AFTER_MS = 6_000L
 
+        /** How long the Mac app shows that it installs before it quits to be replaced (1.5 s). */
+        const val INSTALL_QUIT_AFTER_MS = 1_500L
+
         /** The command that starts a Windows installer. */
         fun windowsCommand(file: File): List<String> =
             if (file.name.endsWith(".msi", ignoreCase = true)) listOf("msiexec", "/i", file.path) else listOf(file.path)
@@ -74,7 +191,10 @@ class DesktopInstaller(
         }
 
         private fun runProcess(command: List<String>, wait: Boolean) {
-            val p = ProcessBuilder(command).start()
+            val builder = ProcessBuilder(command)
+            // What is not waited for outlives the app, so it must not write into the app's pipes.
+            if (!wait) builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
+            val p = builder.start()
             if (wait) p.waitFor()
         }
 

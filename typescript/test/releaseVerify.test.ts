@@ -54,6 +54,13 @@ test("SHA256SUMS must match the files, and the release must hold exactly them", 
   assert.match(assetProblems({ assets: [good.assets[0]] }, sums).join(), /lacks SHA256SUMS/);
   assert.match(assetProblems({ assets: [...good.assets, { name: "x.exe" }] }, sums).join(), /unverified file: x\.exe/);
   assert.match(assetProblems({ assets: [{ name: "a.apk", digest: "sha256:00" }, good.assets[1]] }, sums).join(), /not the verified file/);
+  // Publishing may add the update signature, and nothing else.
+  const signed = { assets: [...good.assets, { name: "SHA256SUMS.sig", digest: `sha256:${hex("signature")}` }] };
+  assert.deepEqual(assetProblems(signed, sums), []);
+  assert.deepEqual(assetProblems(signed, sums, "signature"), []);
+  assert.match(assetProblems(signed, sums, "another").join(), /SHA256SUMS\.sig in the release is not the verified file/);
+  assert.match(assetProblems(good, sums, "signature").join(), /lacks SHA256SUMS\.sig/);
+  assert.match(assetProblems({ assets: [...signed.assets, { name: "SHA256SUMS.asc" }] }, sums, "signature").join(), /unverified file/);
 });
 
 test("the previous release is the newest published one below this version with such a file", () => {
@@ -236,7 +243,17 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
         for (const step of text.split("\n      - ")) if (/verify start/.test(step)) assert.doesNotMatch(step, /GH_TOKEN|github\.token/, `${name} ${job}`);
       }
     }
-    assert.doesNotMatch(all.get("publish")!, /upload-artifact|gradlew|gh release (create|upload)/, `${name}: nothing is rebuilt or replaced`);
+    // The one file publishing adds is the update signature.
+    const publish = all.get("publish")!.replace('gh release upload "$KS_TAG" release/meta/SHA256SUMS.sig --clobber', "");
+    assert.doesNotMatch(publish, /upload-artifact|gradlew|gh release (create|upload)/, `${name}: nothing is rebuilt or replaced`);
+    // The update key: only behind the approval, and never in a step that also holds a token.
+    for (const [job, text] of all) {
+      for (const step of text.split("\n      - ")) {
+        if (!step.includes("secrets.UPDATE_SIGNING_KEY")) continue;
+        assert.ok(job === "approve" || job === "publish", `${name} ${job} reads the update key`);
+        assert.doesNotMatch(step, /GH_TOKEN|github\.token|upload/, `${name} ${job}: the key's step only signs`);
+      }
+    }
     assert.match(all.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published/);
     assert.match(all.get("discard")!, /gh release delete/);
     // A production rehearsal: its draft has its own name, is always deleted, and publishing needs a tag.

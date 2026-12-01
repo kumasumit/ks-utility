@@ -161,6 +161,10 @@ on:
         description: "Set up Node (the ks-utility language-file tools need it)."
         type: boolean
         default: true
+      update-public-keys:
+        description: "The public keys the app carries for in-app updates (update-sign.mjs keygen), separated by spaces. Given, a release with desktop files gets SHA256SUMS.sig, signed after the approval with the environment production's secret UPDATE_SIGNING_KEY; a missing or foreign key stops the publishing."
+        type: string
+        default: ""
       require-main:
         description: "A tag release must point at a commit on main (the suite's release cycle)."
         type: boolean
@@ -182,6 +186,10 @@ on:
       DEV_KEY_ALIAS:
         required: false
       DEV_KEY_PASSWORD:
+        required: false
+      # The private key of in-app updates: a secret of the environment "production" only
+      # (specs/release-workflow.md, "Update signature").
+      UPDATE_SIGNING_KEY:
         required: false
       # Read by an app's build from the environment (specs/release-workflow.md, "Build secrets").
       TMDB_API_KEY:
@@ -532,6 +540,23 @@ jobs:
         run: |
           n="$(gh api "repos/$GH_REPO/environments/production" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')"
           [ "$n" -gt 0 ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
+      # The rehearsal tries the update key as publishing would, on a stand-in file, so a missing
+      # or foreign key shows before a release.
+      - name: The update key signs for the app's public keys
+        if: inputs.update-public-keys != ''
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          KEYS: ${{ inputs.update-public-keys }}
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          echo "rehearsal" > "$RUNNER_TEMP/stand-in"
+          node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" --public-keys "$KEYS"
 
   android:
     name: Android and Google TV
@@ -1876,6 +1901,21 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           verify unchanged
+      # The in-app update signature (specs/app-update.md, "Signed updates"): made only here,
+      # after the approval, over the verified SHA256SUMS. The key and the token that uploads are
+      # in different steps.
+      - name: Sign SHA256SUMS
+        if: inputs.update-public-keys != '' && (needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true')
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          KEYS: ${{ inputs.update-public-keys }}
+        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/update-sign.mjs" sign release/meta/SHA256SUMS release/meta/SHA256SUMS.sig --public-keys "$KEYS"
+      - name: Attach the signature
+        if: inputs.update-public-keys != '' && (needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$KS_TAG" release/meta/SHA256SUMS.sig --clobber
       - name: Publish the draft
         env:
           GH_TOKEN: ${{ github.token }}

@@ -81,14 +81,22 @@ export function sumProblems(dir) {
   return problems;
 }
 
-/** A release's assets (GitHub's JSON) against the verified SHA256SUMS: nothing added, removed or changed. */
-export function assetProblems(release, sumsText) {
+const SIGNATURE = "SHA256SUMS.sig";
+
+/**
+ * A release's assets (GitHub's JSON) against the verified SHA256SUMS: nothing added, removed or
+ * changed. The one file publishing may add is SHA256SUMS.sig, the update signature; where this
+ * job made it (`signatureText`), the release must hold exactly that.
+ */
+export function assetProblems(release, sumsText, signatureText = null) {
   const want = parseSums(sumsText);
   want.set("SHA256SUMS", createHash("sha256").update(sumsText).digest("hex"));
+  if (signatureText !== null) want.set(SIGNATURE, createHash("sha256").update(signatureText).digest("hex"));
   const problems = [];
   const seen = new Set();
   for (const a of release.assets ?? []) {
     seen.add(a.name);
+    if (a.name === SIGNATURE && signatureText === null) continue;
     if (!want.has(a.name)) problems.push(`the release has an unverified file: ${a.name}`);
     else if (a.digest !== `sha256:${want.get(a.name)}`) problems.push(`${a.name} in the release is not the verified file (${a.digest ?? "no digest"})`);
   }
@@ -438,6 +446,7 @@ export async function command(name, o) {
   const repo = { owner, name: repoName };
   const filesDir = o.dir ? join(o.dir, "files") : null;
   const meta = (f) => join(o.dir, "meta", f);
+  const signatureText = () => (existsSync(meta("SHA256SUMS.sig")) ? readFileSync(meta("SHA256SUMS.sig"), "utf8") : null);
   const all = () => readdirSync(filesDir).filter((f) => f !== "SHA256SUMS").map((f) => ({ f, target: classify(f, o.tag) })).filter((x) => x.target);
   const wanted = () => all().filter((x) => !o.only || o.only.includes(x.target.kind) || o.only.includes(x.target.platform));
   // Several desktop apps in one release: which one a file is for, and a release as that app sees it.
@@ -458,7 +467,7 @@ export async function command(name, o) {
       const release = json(meta("release.json"));
       if (!release.draft) problems.push("the release is not a draft");
       if (release.prerelease) problems.push("the release is marked as a pre-release");
-      problems.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8")));
+      problems.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8"), signatureText()));
     }
     if (all().length === 0) problems.push("no installable file in the release");
     for (const { f, target } of all()) if (target.platform === "macos-x64" || /\.dmg$/i.test(f) && /universal/i.test(f)) problems.push(`${f}: macOS builds are Apple silicon (arm64) only`);
@@ -518,7 +527,7 @@ export async function command(name, o) {
     const release = api(`repos/${o.repo}/releases/${id}`);
     if (!release.draft) problems.push("the release is no longer a draft");
     if (release.tag_name !== o.tag) problems.push(`the draft is for ${release.tag_name}, not ${o.tag}`);
-    problems.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8")));
+    problems.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8"), signatureText()));
   } else if (name === "baseline") {
     const release = api(`repos/${o.repo}/releases/tags/${o.tag}`);
     // A run again keeps the first record: counts taken later would hide real downloads.
