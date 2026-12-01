@@ -22,6 +22,7 @@ import com.ks.utility.playbackui.PlayerEvent
 import com.ks.utility.playbackui.PlayerFormFactor
 import com.ks.utility.playbackui.PlayerSlots
 import com.ks.utility.playbackui.PlayerStateHolder
+import com.ks.utility.playbackui.SongDetails
 import com.ks.utility.playbackui.SoundSettings
 import com.ks.utility.playbackui.SoundStore
 import com.ks.utility.playbackui.ui.PlayerScreen
@@ -33,7 +34,7 @@ import java.io.File
 
 /**
  * The shared player screen over the Android engine. Push a video to the app's files folder as
- * `film.mkv`; start with `--el saved <ms>` to be asked whether to resume.
+ * `film.mkv`; start with `--el saved <ms>` to be asked whether to resume, or `--ez songs true` for songs.
  */
 class MainActivity : ComponentActivity() {
     private val scope = MainScope()
@@ -43,7 +44,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val engine = ExoPlayerEngine(this).also { engine = it }
         val media = MediaRef(Uri.fromFile(File(getExternalFilesDir(null), "film.mkv")).toString(), "film.mkv")
-        val items = (1..3).map { EpisodeItem("e$it", "Episode $it", "Season 1 · Episode $it", 300_000) }
+        val songs = intent.getBooleanExtra("songs", false)
+        val items = (1..3).map {
+            if (songs) EpisodeItem("s$it", "Song $it", song = SongDetails("Sample artist", "Sample album"))
+            else EpisodeItem("e$it", "Episode $it", "Season 1 · Episode $it", 300_000)
+        }
         val navigator = object : EpisodeNavigator {
             override val episodes = MutableStateFlow<EpisodeList?>(EpisodeList(items, 1))
             override fun play(id: String) {
@@ -63,7 +68,7 @@ class MainActivity : ComponentActivity() {
         )
         holder.open(media, savedPositionMs = intent.getLongExtra("saved", 0))
         val television = (getSystemService(UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-        val config = PlayerConfig(if (television) PlayerFormFactor.Tv else PlayerFormFactor.Phone)
+        val config = PlayerConfig(if (television) PlayerFormFactor.Tv else PlayerFormFactor.Phone, episodeMenu = true)
         setContent {
             val state by holder.state.collectAsState()
             PlayerScreen(
