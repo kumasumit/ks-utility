@@ -1,14 +1,18 @@
 package com.ks.utility.playbackengine.player
 
 /**
- * Rows at the bottom of the picture that a video decoder leaves unwritten, to be covered.
+ * Rows at the bottom of a decoded picture that are not part of it, to be covered.
  *
- * MediaTek's VP9 decoder (seen on a MediaTek Google TV, `c2.mtk.vp9.decoder`) shows green rows
- * in the right part of the bottom edge when the height is not a multiple of 16: 3840x2026 files,
- * never 3840x2160 ones, while the same frames decode cleanly elsewhere. The rows past the last
- * whole 16 are the broken ones. Zero for every other decoder and height.
+ * For MediaTek's VP9 decoder (green rows seen on a MediaTek Google TV, 3840x2026 files, never
+ * 3840x2160 ones, while the same frames decode cleanly elsewhere): when what it puts out is
+ * taller than the stream, the extra rows are its padding. A correctly cropped picture, as tall
+ * as the stream, never loses a row. Zero for every other decoder, for a rotated picture, and
+ * for a difference too large to be padding (a stream changing its size).
  */
-internal fun brokenBottomRows(decoder: String?, height: Int): Int {
+internal fun paddedBottomRows(decoder: String?, streamHeight: Int, outputHeight: Int, rotated: Boolean = false): Int {
     val mediaTekVp9 = decoder != null && decoder.contains("mtk", ignoreCase = true) && decoder.contains("vp9", ignoreCase = true)
-    return if (mediaTekVp9 && height > 0) height % 16 else 0
+    if (!mediaTekVp9 || rotated || streamHeight <= 0) return 0
+    return (outputHeight - streamHeight).takeIf { it in 1 until MOST_PADDING } ?: 0
 }
+
+private const val MOST_PADDING = 64

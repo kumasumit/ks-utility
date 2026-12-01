@@ -1,5 +1,6 @@
 # 2026-12-01
 
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): the TV Fit/Fill button is named while focused; subtitles keep their fitted size in Fill; MediaTek VP9 rows are covered only where the decoder's picture is taller than the stream.
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the broken bottom rows of MediaTek's VP9 decoder are covered (KS StreamFlix's TV finding).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): on Android subtitles keep their size and place in Fill (KS StreamFlix's TV finding).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the media Play key only plays and the Pause key only pauses.

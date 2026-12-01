@@ -1,7 +1,8 @@
 package com.ks.utility.playbackengine.ui
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.ks.utility.playbackengine.player.brokenBottomRows
+import com.ks.utility.playbackengine.player.paddedBottomRows
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,15 +75,18 @@ actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean)
         // Where the picture is in the window: picture-in-picture animates from there.
         Box(surface.onGloballyPositioned { VideoBounds.update(it.boundsInWindow()) }, contentAlignment = Alignment.Center) {
             PlayerSurface(player = player, surfaceType = SURFACE_TYPE_SURFACE_VIEW, modifier = Modifier.matchParentSize())
-            val broken = brokenBottomRows(engine.videoDecoder, height)
-            if (broken > 0) {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(broken.toFloat() / height).background(Color.Black))
+            val stream = player.videoFormat
+            val padded = paddedBottomRows(engine.videoDecoder, stream?.height ?: 0, height, rotated = (stream?.rotationDegrees ?: 0) % 180 != 0)
+            if (padded > 0) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(padded.toFloat() / height).background(Color.Black))
             }
         }
         // Over a fitted picture; over a filled one against the screen, or they would grow with
         // the zoom and part of them would be cut off.
+        // The text stays the size it has over the fitted picture.
+        val fitted = if (fill && aspect > 0f) minOf(maxHeight, maxWidth / aspect) else Dp.Unspecified
         Box(if (fill) Modifier.fillMaxSize() else surface, contentAlignment = Alignment.Center) {
-            Subtitles(cues, lift = lift)
+            Subtitles(cues, lift = lift, textBase = fitted)
         }
     }
 }

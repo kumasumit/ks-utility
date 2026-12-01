@@ -34,12 +34,16 @@ import androidx.media3.common.text.Cue
  * Laid out over the video's own area, so they scale with it.
  */
 @Composable
-internal fun Subtitles(cues: List<Cue>, modifier: Modifier = Modifier, lift: Dp = 0.dp) {
+internal fun Subtitles(
+    cues: List<Cue>, modifier: Modifier = Modifier, lift: Dp = 0.dp,
+    /** The height the text is sized by, where it is not that of the area it is laid out in. */
+    textBase: Dp = Dp.Unspecified,
+) {
     if (cues.isEmpty()) return
     val style = rememberCaptionStyle()
     BoxWithConstraints(modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val textSize = with(density) { (maxHeight * TEXT_FRACTION * style.scale).toSp() }
+        val textSize = with(density) { ((if (textBase == Dp.Unspecified) maxHeight else textBase) * TEXT_FRACTION * style.scale).toSp() }
         cues.filter { it.bitmap != null }.forEach { cue ->
             val bitmap = cue.bitmap ?: return@forEach
             val w = if (cue.size != Cue.DIMEN_UNSET) maxWidth * cue.size else maxWidth * 0.5f

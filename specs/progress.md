@@ -23,7 +23,7 @@ Checkpoint 2026-12-01: the candidate is the `dev` commit "fix(playback-ui): the 
 
 ### Next build, 2026-12-02 (checkpoint, 2026-12-01 night)
 
-The owner moved the next build to 2026-12-02. The batch is on `dev` at `49b7c19` (CI, Playback UI and Playback engine green; a docs-only commit may follow), untagged. **Sent to no app yet:** on 2026-12-02 the orchestrator sends KS JaiPlayer's TV findings; add them, then send **one** commit to the orchestrator, StreamFlix and JaiPlayer. The apps were last given `0d6f2df` (the one-track audio rule and the edge swipe).
+The owner moved the next build to 2026-12-02. The batch is on `dev` (the commit "fix(playback): safe decoder-row cover, TV fill label, subtitle size in Fill" and what precedes it), untagged; KS JaiPlayer's TV findings are in. **Sent to no app yet:** on 2026-12-02 the orchestrator sends KS JaiPlayer's TV findings; add them, then send **one** commit to the orchestrator, StreamFlix and JaiPlayer. The apps were last given `0d6f2df` (the one-track audio rule and the edge swipe).
 
 All device checks below are on emulators with `sample-host`; nothing in the batch was tried on a real Pixel, TV, Mac window or Windows.
 
@@ -35,8 +35,9 @@ All device checks below are on emulators with `sample-host`; nothing in the batc
 | Pause reasons in logcat (`playback-engine`) | Phone emulator | - |
 | Opaque Queue and speed panels | Tests | Not looked at on a device |
 | Phone controls clear of revealed system bars | Phone emulator, bars hidden then swiped in | Three-button navigation |
-| Subtitles keep size and place in Fill (Android) | Phone emulator | A TV. Desktop still zooms them (libVLC draws them into the picture) |
-| MediaTek VP9: bottom 10 rows of 2026-high video covered | Unit test; the commit plays on the phone emulator, no strip there | **The fault itself: try the two 3840x2026 files on the MediaTek TV** |
+| Subtitles keep fitted size, laid out against the screen in Fill (Android) | Phone emulator (16:9); 55 inch TV emulator (2.39:1 file: same size and place in Fit and Fill) | A real TV; bitmap subtitles. Desktop still zooms them (libVLC draws them into the picture) |
+| TV: Fit/Fill reached by remote, OK toggles, named below the rows while focused | 55 inch TV emulator | A real TV. With five choices and the button, the episodes button wraps to a second row |
+| MediaTek VP9: rows covered only where the decoder's picture is taller than the stream | Unit test | **Whether the green line goes.** JaiPlayer saw none on the same files and TV (crop 0 0 3840 2026). With a crop that is correct, as there, nothing is covered: if the line shows with such a crop, it stays open. StreamFlix compares its crop |
 
 - **Unexplained pauses** (one in each app on the Pixel, not reproduced): no cause found. The media keys toggling was one possible path, now closed; read the logged reason if it happens again.
 - Also given at `0d6f2df` and still untried: the gesture bar hidden in picture-in-picture; the edge swipe on a real Pixel.

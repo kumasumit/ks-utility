@@ -154,6 +154,8 @@ internal fun ControlsScope.Controls() {
 
 @Composable
 private fun ControlsScope.TvControls() {
+    // A remote has no hover: an icon alone is named while it has the focus.
+    var focusedName by remember { mutableStateOf<String?>(null) }
     Box(Modifier.fillMaxSize()) {
         // The picture darkens where words and buttons lie on it.
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(140.px).background(Brush.verticalGradient(listOf(Overlay.dim.copy(alpha = 0.7f), Color.Transparent))))
@@ -187,15 +189,19 @@ private fun ControlsScope.TvControls() {
                 FlowRow(
                     Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(12.px, Alignment.End),
                     verticalArrangement = Arrangement.spacedBy(12.px),
-                ) { Chips() }
+                ) { Chips { focusedName = it } }
             }
+        }
+        // Below every row of choices, however they wrapped.
+        focusedName?.let {
+            Text(it, Modifier.align(Alignment.BottomEnd).padding(end = 48.px, bottom = 18.px), color = Color.White, fontSize = 18.text, maxLines = 1)
         }
     }
 }
 
 /** The TV's buttons name what is chosen: the audio, the subtitles, the speed. */
 @Composable
-private fun ControlsScope.Chips() {
+private fun ControlsScope.Chips(named: (String?) -> Unit) {
     state.sound?.takeIf { config.soundMenu }?.let {
         Chip(stringResource(it.playing.title), PlayerIcons.Effects, stringResource(Res.string.player_sound), opener(Menu.Sound)) { open(Menu.Sound) }
     }
@@ -204,7 +210,7 @@ private fun ControlsScope.Chips() {
         Chip(subtitleName(state), PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), opener(Menu.Subtitles)) { open(Menu.Subtitles) }
     }
     if (config.speedMenu) Chip(formatSpeed(playback.speed), null, stringResource(Res.string.player_speed), opener(Menu.Speed)) { open(Menu.Speed) }
-    if (picture) FillButton(size = 56.px, iconSize = 26.px, background = Overlay.button)
+    if (picture) FillButton(size = 56.px, iconSize = 26.px, background = Overlay.button, named = named)
     if (config.episodeMenu && list != null) {
         Chip(null, PlayerIcons.Episodes, listName(), opener(Menu.Episodes)) { open(Menu.Episodes) }
     }
@@ -235,11 +241,18 @@ private fun ControlsScope.AudioButton(
 
 /** Fits the whole picture or fills the screen with it, named by what a press does; pinching does the same. */
 @Composable
-private fun ControlsScope.FillButton(size: Dp, iconSize: Dp, background: Color = Color.Transparent) {
+private fun ControlsScope.FillButton(
+    size: Dp, iconSize: Dp, background: Color = Color.Transparent,
+    /** Told the button's name while it has the focus, and null after. */
+    named: (String?) -> Unit = {},
+) {
+    val label = stringResource(if (fill) Res.string.player_fit_screen else Res.string.player_fill_screen)
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused, label) { named(label.takeIf { focused }) }
+    DisposableEffect(Unit) { onDispose { named(null) } }
     RoundButton(
-        if (fill) PlayerIcons.FitScreen else PlayerIcons.FillScreen,
-        stringResource(if (fill) Res.string.player_fit_screen else Res.string.player_fill_screen),
-        { setFill(!fill) }, size = size, iconSize = iconSize, background = background,
+        if (fill) PlayerIcons.FitScreen else PlayerIcons.FillScreen, label, { setFill(!fill) },
+        Modifier.onFocusChanged { focused = it.isFocused || it.hasFocus }, size = size, iconSize = iconSize, background = background,
     )
 }
 
