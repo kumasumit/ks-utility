@@ -1,6 +1,12 @@
 package com.ks.utility.playbackengine.ui
 
 import androidx.compose.ui.unit.dp
+import com.ks.utility.playbackengine.player.brokenBottomRows
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.draw.clipToBounds
@@ -29,14 +35,17 @@ import com.ks.utility.playbackengine.player.PlayerEngine
 
 @Composable
 actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean) {
-    val player = (engine as? ExoPlayerEngine)?.player ?: return
+    if (engine !is ExoPlayerEngine) return
+    val player = engine.player
     var aspect by remember { mutableFloatStateOf(0f) }
+    var height by remember { mutableIntStateOf(0) }
     var cues by remember { mutableStateOf(emptyList<Cue>()) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                    height = videoSize.height
                 }
             }
 
@@ -65,6 +74,10 @@ actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean)
         // Where the picture is in the window: picture-in-picture animates from there.
         Box(surface.onGloballyPositioned { VideoBounds.update(it.boundsInWindow()) }, contentAlignment = Alignment.Center) {
             PlayerSurface(player = player, surfaceType = SURFACE_TYPE_SURFACE_VIEW, modifier = Modifier.matchParentSize())
+            val broken = brokenBottomRows(engine.videoDecoder, height)
+            if (broken > 0) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(broken.toFloat() / height).background(Color.Black))
+            }
         }
         // Over a fitted picture; over a filled one against the screen, or they would grow with
         // the zoom and part of them would be cut off.

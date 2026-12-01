@@ -1,5 +1,8 @@
 package com.ks.utility.playbackengine.android
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -178,6 +181,10 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
     override val audioSupport = AudioSupport.Full
 
+    /** The video decoder in use, which the surface asks about. */
+    internal var videoDecoder by mutableStateOf<String?>(null)
+        private set
+
     override fun setAudioEffects(video: AudioChain?, music: AudioChain?) {
         videoEffects = video
         musicEffects = music
@@ -191,6 +198,10 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
     init {
         player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                videoDecoder = decoderName
+            }
+
             override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
                 passthrough = !Util.isEncodingLinearPcm(audioTrackConfig.encoding)
                 refresh()

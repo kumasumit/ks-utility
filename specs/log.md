@@ -1,5 +1,6 @@
 # 2026-12-01
 
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): the broken bottom rows of MediaTek's VP9 decoder are covered (KS StreamFlix's TV finding).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): on Android subtitles keep their size and place in Fill (KS StreamFlix's TV finding).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the media Play key only plays and the Pause key only pauses.
 * **Update**: [Playback contract](playback-contract.md) (on `dev`): on Android a phone call pauses playback and nothing starts during one; the engine logs why playback stopped by itself (the owner).
