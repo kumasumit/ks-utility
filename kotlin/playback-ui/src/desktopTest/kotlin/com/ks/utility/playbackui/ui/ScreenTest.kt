@@ -643,13 +643,15 @@ class ScreenTest {
             Triple("phone-upright", PlayerFormFactor.Phone, Triple(412, 892, 1f)),
             Triple("phone-dense", PlayerFormFactor.Phone, Triple(2400, 1080, 2.625f)),
         )
+        // Paused, so the controls stay: on a slow machine a large screen takes longer to draw than they show.
+        val paused = state.copy(playback = playing.copy(status = PlaybackStatus.Paused))
         for ((name, form, size) in sizes) {
             for (buttons in listOf(1, 3)) {
                 val (width, height, density) = size
                 var covered = 0f
                 val scene = ImageComposeScene(width, height, Density(density)) {
                     ThemedPlayer(
-                        state, {}, PlayerConfig(form, reduceMotion = true, episodeMenu = true, fullScreenButton = true),
+                        paused, {}, PlayerConfig(form, reduceMotion = true, episodeMenu = true, fullScreenButton = true),
                         PlayerSlots(
                             video = { m, _ ->
                                 covered = with(LocalDensity.current) { LocalSubtitleBottomInset.current.toPx() }
