@@ -33,15 +33,12 @@ internal class PlayerController(
         }
     }
 
-    fun seekBy(deltaMs: Long) {
-        val s = state
-        if (!s.canSeek) return
-        seekTo(s.positionMs + deltaMs)
-    }
+    fun seekBy(deltaMs: Long) = seekTo(state.positionMs + deltaMs)
 
+    /** Kept within the media. Media that allows no seeking still gets the call, which it counts as refused. */
     fun seekTo(positionMs: Long) {
         val s = state
-        if (!s.canSeek) return
+        if (s.durationMs <= 0) return
         engine.seekTo(positionMs.coerceIn(0, s.durationMs))
     }
 

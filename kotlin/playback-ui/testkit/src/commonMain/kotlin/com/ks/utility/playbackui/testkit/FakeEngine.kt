@@ -17,10 +17,12 @@ public class FakeEngine(initial: PlaybackState = PlaybackState()) : PlayerEngine
     }
 
     override fun open(media: MediaRef, startPositionMs: Long): Unit =
-        update("open ${media.uri}") { copy(media = media, status = PlaybackStatus.Playing, positionMs = startPositionMs, error = null) }
+        update("open ${media.uri}") { copy(media = media, status = PlaybackStatus.Playing, positionMs = startPositionMs, error = null, seekable = true, refusedSeeks = 0) }
     override fun play(): Unit = update("play") { copy(status = PlaybackStatus.Playing) }
     override fun pause(): Unit = update("pause") { copy(status = PlaybackStatus.Paused) }
-    override fun seekTo(positionMs: Long): Unit = update("seek $positionMs") { copy(positionMs = positionMs) }
+    override fun seekTo(positionMs: Long): Unit = update("seek $positionMs") {
+        if (seekable) copy(positionMs = positionMs) else copy(refusedSeeks = refusedSeeks + 1)
+    }
     override fun setVolume(volume: Int): Unit = update("volume $volume") { copy(volume = volume) }
     override fun setMuted(muted: Boolean): Unit = update("muted $muted") { copy(muted = muted) }
     override fun setSpeed(speed: Float): Unit = update("speed $speed") { copy(speed = speed) }

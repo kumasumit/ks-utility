@@ -129,6 +129,11 @@ public class PlayerStateHolder internal constructor(
             dropSaved()
             return
         }
+        // Nowhere to resume to: it plays from the start.
+        if (playback.status == PlaybackStatus.Playing && !playback.seekable) {
+            dropSaved()
+            return
+        }
         if (!s.asking || playback.status != PlaybackStatus.Playing || playback.durationMs <= 0) return
         s.asking = false
         if (isResumable(s.positionMs, playback.durationMs)) {

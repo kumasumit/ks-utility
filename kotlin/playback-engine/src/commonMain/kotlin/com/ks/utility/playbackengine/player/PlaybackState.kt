@@ -67,7 +67,14 @@ data class PlaybackState(
     val chapters: List<Chapter> = emptyList(),
     /** Where the sound comes out, for the sound modes' tuning; null where it is not known (desktop). */
     val audioOutput: com.ks.utility.playbackengine.audio.AudioOutput? = null,
+    /**
+     * False once the media is known to allow no seeking (a stream without ranges, a file without
+     * an index); true until then. [durationMs] may still be known.
+     */
+    val seekable: Boolean = true,
+    /** Counts the seeks of this media that were not carried out, so a host can say so. */
+    val refusedSeeks: Int = 0,
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.Playing
-    val canSeek: Boolean get() = durationMs > 0
+    val canSeek: Boolean get() = durationMs > 0 && seekable
 }

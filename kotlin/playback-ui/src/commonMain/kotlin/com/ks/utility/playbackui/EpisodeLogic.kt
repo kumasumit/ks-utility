@@ -82,7 +82,7 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
     private fun nextCard(elapsed: Long, actions: MutableList<EpisodeAction>): NextEpisodeCard? {
         val next = episodes?.next ?: return null
         val ended = state.status == PlaybackStatus.Ended
-        if (!state.canSeek || (!ended && state.status != PlaybackStatus.Playing && state.status != PlaybackStatus.Paused)) return null
+        if (state.durationMs <= 0 || (!ended && state.status != PlaybackStatus.Playing && state.status != PlaybackStatus.Paused)) return null
         val credits = marks.firstOrNull { it.kind == MarkKind.Credits }
         val from = credits?.startMs ?: (state.durationMs - CARD_BEFORE_END_MS).coerceAtLeast(state.durationMs / 2)
         if (!ended && state.positionMs < from) {

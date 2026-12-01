@@ -465,7 +465,13 @@ private fun Player(
         }
         slots.overlay(this, state)
         // Above the controls, and shown even when they are hidden.
-        AudioNoticeBanner(playback, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 72.px))
+        Column(
+            Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 72.px),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AudioNoticeBanner(playback, Modifier)
+            SeekNoticeBanner(playback)
+        }
         // Reduce Motion (a system setting): the controls appear and go without fading.
         val reduce = config.reduceMotion
         AnimatedVisibility(
@@ -619,4 +625,25 @@ private fun AudioNoticeBanner(state: PlaybackState, modifier: Modifier) {
         AudioNotice.NoAudio -> Res.string.audio_notice_no_audio
     }
     Notice(modifier.padding(horizontal = 16.dp)) { Text(stringResource(message), color = Color.White, fontSize = 18.text) }
+}
+
+/** How long a message about seeking stays on screen. */
+private const val SEEK_NOTICE_MS = 5_000L
+
+/**
+ * Says that the video allows no seeking, when that becomes known and at each try after, and that a
+ * seek did not work.
+ */
+@Composable
+private fun SeekNoticeBanner(state: PlaybackState) {
+    val unseekable = !state.seekable && state.durationMs > 0
+    val refused = state.refusedSeeks
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(state.media, unseekable, refused) {
+        shown = unseekable || refused > 0
+        if (shown) { delay(SEEK_NOTICE_MS); shown = false }
+    }
+    if (!shown || state.error != null) return
+    val message = if (unseekable) Res.string.seek_unavailable else Res.string.seek_failed
+    Notice(Modifier.padding(horizontal = 16.dp)) { Text(stringResource(message), color = Color.White, fontSize = 18.text) }
 }

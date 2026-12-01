@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * The Android and Google TV engine: Media3 ExoPlayer with the device's hardware decoders. When a
@@ -200,6 +201,15 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
                 refresh()
             }
 
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                // Media3 put the position far from where the seek asked: the seek did not happen.
+                if (reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT &&
+                    abs(newPosition.positionMs - oldPosition.positionMs) > SEEK_REFUSED_MS
+                ) {
+                    refuseSeek()
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 if (recoverFromAudioError(error)) return
                 _state.update {
@@ -299,6 +309,8 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
                 audioPassthrough = passthrough,
                 audioOutput = output,
                 audioNotice = if (noSupportedAudio(tracks)) AudioNotice.NoAudio else audioNotice,
+                // Media3 knows only once it has read enough to play.
+                seekable = if (player.playbackState == Player.STATE_READY) player.isCurrentMediaItemSeekable else it.seekable,
             )
         }
     }
@@ -365,9 +377,13 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     override fun pause() = player.pause()
 
     override fun seekTo(positionMs: Long) {
+        // Media3 would start an unseekable file again from the beginning.
+        if (!_state.value.seekable) return refuseSeek()
         player.seekTo(positionMs)
         _state.update { it.copy(positionMs = positionMs) }
     }
+
+    private fun refuseSeek() = _state.update { it.copy(refusedSeeks = it.refusedSeeks + 1) }
 
     override fun setVolume(volume: Int) {
         this.volume = volume.coerceIn(0, 100)
@@ -443,5 +459,10 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         audioManager?.unregisterAudioDeviceCallback(outputsChanged)
         scope.cancel()
         player.release()
+    }
+
+    private companion object {
+        /** How far from the asked position Media3 may land before the seek counts as refused. */
+        const val SEEK_REFUSED_MS = 10_000L
     }
 }

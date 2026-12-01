@@ -89,6 +89,14 @@ Cues, are read as before. The test file
 `tools/chain-seekheads.mjs`; checked 2026-12-01 on the API 36 phone emulator: the old build went
 back to the start on a seek, the new one seeks and resumes at a saved position.
 
+`PlaybackState.seekable` is false once the engine knows the media allows no seeking (a stream
+without ranges, a file without an index); it is true until that is known, and `durationMs` may
+still be known. `canSeek` needs both a length and `seekable`. `seekTo` on such media does nothing
+(Media3 would start the file again) and raises `refusedSeeks`, which counts the seeks of this
+media that were not carried out: also one Media3 moved more than 10 s from where it was asked, and
+on desktop one after which playback went on from where it was (checked once libVLC has had its time
+and is not waiting for data).
+
 ## Capability report
 
 `PlayerEngine.capabilities()` returns `PlaybackCapabilities`:

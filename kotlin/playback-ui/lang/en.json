@@ -28,6 +28,8 @@
   "error.unsupported": "{name} is in a format that can't be played.",
   "audio.notice.otherTrack": "This device couldn't play that audio. Playing another audio track.",
   "audio.notice.noAudio": "This device can't play this file's audio. Playing the picture only.",
+  "seek.unavailable": "This video can't be skipped forward or back",
+  "seek.failed": "Couldn't jump to that point",
   "player.next": "Next episode",
   "player.previous": "Previous episode",
   "player.episodes": "Episodes",

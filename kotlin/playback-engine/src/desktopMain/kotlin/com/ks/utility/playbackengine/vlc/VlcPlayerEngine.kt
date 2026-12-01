@@ -88,6 +88,8 @@ class VlcPlayerEngine private constructor(
     private val pendingSeek = AtomicLong(-1)
     @Volatile private var seekTarget = -1L
     @Volatile private var seekShownUntil = 0L
+    /** Where playback was before the seek that is settling. */
+    @Volatile private var seekFrom = 0L
     /** Whether the current file decodes in hardware ([hardwareOption]); only touched on the libVLC thread. */
     private var hardwareNow = false
     private var currentPath: String? = null
@@ -158,8 +160,9 @@ class VlcPlayerEngine private constructor(
         _state.update {
             it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
                 hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(), timedOut = false, chapters = emptyList(),
-                audioTrackId = null, subtitleTrackId = null)
+                audioTrackId = null, subtitleTrackId = null, seekable = true, refusedSeeks = 0)
         }
+        seekTarget = -1
         scope.launch {
             val inst = instance ?: return@launch
             val mp = player ?: return@launch
@@ -265,6 +268,12 @@ class VlcPlayerEngine private constructor(
     override fun pause() = call { mp -> libvlc_media_player_set_pause(mp, 1) }
 
     override fun seekTo(positionMs: Long) {
+        if (!_state.value.seekable) {
+            _state.update { it.copy(refusedSeeks = it.refusedSeeks + 1) }
+            return
+        }
+        // A seek on top of a settling one still comes from where the first one did.
+        if (seekTarget < 0) seekFrom = _state.value.positionMs
         _state.update { it.copy(positionMs = positionMs) }
         seekShownUntil = System.nanoTime() + SEEK_SETTLE_NS
         seekTarget = positionMs
@@ -479,7 +488,13 @@ class VlcPlayerEngine private constructor(
                 // until it arrives (or a moment passes), so the bar never jumps back and forth.
                 val settling = seekTarget >= 0 && System.nanoTime() < seekShownUntil &&
                     kotlin.math.abs(polled - seekTarget) > SEEK_NEAR_MS
+                // The wait is over, the stream is not waiting for data, and playback went on from
+                // where it was: libVLC did not do the seek.
+                val refused = !settling && seekTarget >= 0 && status == PlaybackStatus.Playing && bufferedPercent >= 100f &&
+                    seekRefused(seekFrom, seekTarget, polled)
                 if (!settling) seekTarget = -1
+                // Known once the file plays and states its length.
+                val seekable = if (status in SEEK_KNOWN && length > 0) l.libvlc_media_player_is_seekable(mp) != 0 else current.seekable
                 val time = if (settling) current.positionMs else polled
                 _state.update {
                     var next = it.copy(
@@ -487,6 +502,8 @@ class VlcPlayerEngine private constructor(
                         buffering = status == PlaybackStatus.Opening || (status == PlaybackStatus.Playing && bufferedPercent < 100f),
                         positionMs = time,
                         durationMs = length,
+                        seekable = seekable,
+                        refusedSeeks = it.refusedSeeks + if (refused) 1 else 0,
                         hasVideo = frames.width > 0 || (nativeOutput?.videoWidth ?: 0) > 0,
                         error = when {
                             status != PlaybackStatus.Error -> it.error.takeIf { e -> e == PlayerError.EngineMissing }
@@ -581,6 +598,7 @@ class VlcPlayerEngine private constructor(
         internal const val STREAM_OPEN_TIMEOUT_MS = 30_000L
         private const val SEEK_SETTLE_NS = 1_500_000_000L
         private const val SEEK_NEAR_MS = 1_000L
+        private val SEEK_KNOWN = setOf(PlaybackStatus.Playing, PlaybackStatus.Paused)
         private val PLAYING_STATES = setOf(LibVlc.STATE_PLAYING, LibVlc.STATE_PAUSED)
         private val VLC_ARGS = arrayOf("--no-video-title-show", "--no-snapshot-preview")
 

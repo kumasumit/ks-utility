@@ -534,6 +534,17 @@ class ScreenTest {
         }
     }
 
+    @Test fun mediaThatCannotBeSoughtSaysSoAndKeysStillReportATry() {
+        draw("tv-not-seekable", PlayerFormFactor.Tv, state.copy(playback = playing.copy(seekable = false)))
+        draw("phone-seek-failed", PlayerFormFactor.Phone, state.copy(playback = playing.copy(refusedSeeks = 1)))
+        Screen(PlayerFormFactor.Desktop, state.copy(playback = playing.copy(seekable = false))).use { screen ->
+            screen.frames()
+            screen.press(Key.DirectionRight)
+            // The player turns the step into the engine's seek, which refuses and counts it.
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.SeekStep(forward = true)), screen.actions)
+        }
+    }
+
     @Test fun rulesOfTheButtons() {
         assertTrue(skipButtonShows(intro, controlsShown = false, faded = false))
         assertTrue(skipButtonShows(intro, controlsShown = true, faded = true))
