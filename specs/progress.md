@@ -19,9 +19,17 @@ tags: [progress]
 
 ## Phase 2
 
-Checkpoint 2026-12-01: the candidate is complete on `dev`, untagged, for StreamFlix and JaiPlayer to pin. Tag only after the owner passes both apps' hand tests.
+Checkpoint 2026-12-01: the candidate is `3dfb211` on `dev`, untagged, CI green, for StreamFlix and JaiPlayer to pin. Checked: the repository's tests; the phone emulator (MKV seek, a file that cannot be sought, songs); the real Mac with the bundled libVLC (subtitles above the controls, the song screen) and a packaged probe app (a foreign signature refused, a signed update installed and reopened). The Pixel and the TV were not available (owner, 2026-12-01). Tag only after the owner passes both apps' hand tests.
 
-The plan is the suite's [shared player screen](https://github.com/kumasumit/ks-suite/blob/main/specs/plan-playback-ui.md), "After tonight's release: phase 2": all of ks-utility's items in one candidate, then StreamFlix, then JaiPlayer.
+### Owner's hand check on real devices
+In each app's DEV build on the candidate:
+- **TV (55 inch, remote):** the Sound panel (Auto beside Custom equalizer, Left and Right between them, the hint on its own line, all readable from the sofa); an MKV that could not be sought before (for example "The Vvaan") skips and resumes; a video that cannot be sought says so and still plays; a song without a picture (cover, names, queue, Previous and Next, controls stay, Back leaves) and a music video; the next song follows by itself.
+- **Pixel:** the same MKV and songs; a song goes on playing with the screen off or the app in the background, with its media notification (the app's own part); the song screen held upright and on its side, with real cover art.
+- **Mac:** subtitles stand above the controls while they show and go back after, in a window, full screen, and with the video filling the window; songs.
+- **Mac in-app update:** only from the second signed release: the first signed version installs by dragging; then Update installs in `/Applications` and reopens. Check the release page lists `SHA256SUMS.sig` (a warning in the run says why if not).
+- **Windows (not tried on real hardware):** subtitles with controls shown; an update still opens the installer.
+
+Known limit seen on the Mac: for a web server that ignores byte ranges, libVLC says it can seek, and a seek ends playback (as before this phase).
 
 - [x] Mac-runner and Windows fixes (on `dev`, above; still to be seen in an app's DEV build).
 - [x] In-app updates with our own signature ([app updates](app-update.md#signed-updates), [release workflow](release-workflow.md#update-signature)): `DesktopInstaller.install` (Mac in place; Windows checked, then its installer), `UpdateSignature`, `update-sign.mjs`, signing after the approval. Tried end to end with a packaged probe app on the Mac. The suite's two public keys are in `DesktopInstaller`; the owner set `KS_UPDATE_KEY` in ks-streamflix and ks-jaiplayer (2026-12-01). **Not tried:** the signing steps in a real run (a production rehearsal shows the key path), an app's own build, `/Applications`. Android, Google TV and Windows without a prompt were not built; Rust later.
