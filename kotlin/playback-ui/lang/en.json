@@ -42,7 +42,7 @@
   "player.speedSlower": "Slower",
   "player.speedFaster": "Faster",
   "player.brightness": "Brightness",
-  "player.fillScreen": "Fill the screen",
+  "player.fillScreen": "Fill screen",
   "player.fitScreen": "Fit to screen",
   "player.timeOf": "{position} of {duration}",
   "error.vlcMissing.title": "The video player is missing",

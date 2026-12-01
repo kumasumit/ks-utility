@@ -159,7 +159,7 @@ internal fun BoxScope.MenuPanel(
             .width(if (menu == Menu.Speed) 300.px else 440.px)
             .fillMaxHeight()
             .clip(RoundedCornerShape(16.px))
-            .background(Overlay.panel)
+            .background(Overlay.panel.copy(alpha = 1f))
             // Touches on the panel stay on it.
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(20.px),

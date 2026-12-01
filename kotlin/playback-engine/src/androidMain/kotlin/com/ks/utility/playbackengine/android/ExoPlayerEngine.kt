@@ -2,6 +2,7 @@ package com.ks.utility.playbackengine.android
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import android.os.Handler
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -197,8 +198,18 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         })
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
+                pauseForCall()
                 if (events.contains(Player.EVENT_TRACKS_CHANGED)) applyEffects()
                 refresh()
+            }
+
+            // Why playback stopped by itself, for the system log: codes only, nothing of the media.
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                Log.i(LOG_TAG, "playWhenReady=$playWhenReady reason=$reason")
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                Log.i(LOG_TAG, "suppression=$playbackSuppressionReason")
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -221,6 +232,8 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         audioManager?.registerAudioDeviceCallback(outputsChanged, null)
         scope.launch {
             while (isActive) {
+                // A call can begin without the player hearing of it.
+                pauseForCall()
                 if (player.isPlaying) refresh()
                 delay(250)
             }
@@ -347,8 +360,23 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         pinnedSources = if (media.serverPins.isEmpty()) null else pinnedSourcesFor(media.serverPins, media.headers)
         setItem(item, startPositionMs.coerceAtLeast(0))
         player.prepare()
-        player.play()
+        startPlaying()
     }
+
+    /**
+     * A phone call, ringing, cellular or over the internet, pauses, and nothing starts during one
+     * (the owner): never quieter sound, and no going on by itself when the call ends.
+     */
+    private fun pauseForCall() {
+        if (!player.playWhenReady || !inCall()) return
+        Log.i(LOG_TAG, "paused for a call")
+        player.pause()
+    }
+
+    private fun inCall() = (audioManager?.mode ?: AudioManager.MODE_NORMAL) > AudioManager.MODE_NORMAL
+
+    /** Plays, unless a call is on: then it stays paused, without a moment of sound. */
+    private fun startPlaying() = if (inCall()) player.pause() else player.play()
 
     /**
      * Network reads of pinned media all go through [PinnedDataSource]; files the host hands over
@@ -371,7 +399,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
     override fun play() {
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-        player.play()
+        startPlaying()
     }
 
     override fun pause() = player.pause()
@@ -462,6 +490,8 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     }
 
     private companion object {
+        const val LOG_TAG = "playback-engine"
+
         /** How far from the asked position Media3 may land before the seek counts as refused. */
         const val SEEK_REFUSED_MS = 10_000L
     }

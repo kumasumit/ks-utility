@@ -459,7 +459,8 @@ private fun Player(
         // As laid out; the figures stand in only until the controls have been measured once.
         val laidOut = if (upright) maxOf(barMeasured, buttonsMeasured) else barMeasured
         // The controls keep clear of a system bar or cutout below them; the picture does not.
-        val below = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() }
+        val insets = controlInsets(form)
+        val below = with(LocalDensity.current) { insets.getBottom(this).toDp() }
         val bar = if (laidOut > 0.dp) laidOut + below else when {
             form == PlayerFormFactor.Tv -> 250.px
             form == PlayerFormFactor.Desktop -> 150.px

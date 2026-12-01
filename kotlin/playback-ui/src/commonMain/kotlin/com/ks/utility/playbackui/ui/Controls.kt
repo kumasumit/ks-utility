@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -144,7 +143,7 @@ private fun Modifier.measured(height: (Dp) -> Unit): Modifier {
 internal fun ControlsScope.Controls() {
     // A phone's picture darkens to the screen's edges, past a camera cutout; the controls keep clear.
     val dim = if (config.formFactor == PlayerFormFactor.Phone && !cover) Modifier.background(Overlay.dim.copy(alpha = 0.55f)) else Modifier
-    Box(Modifier.fillMaxSize().then(dim).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    Box(Modifier.fillMaxSize().then(dim).windowInsetsPadding(controlInsets(config.formFactor))) {
         when (config.formFactor) {
             PlayerFormFactor.Tv -> TvControls()
             PlayerFormFactor.Phone -> PhoneControls()

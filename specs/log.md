@@ -1,5 +1,7 @@
 # 2026-12-01
 
+* **Update**: [Playback contract](playback-contract.md) (on `dev`): on Android a phone call pauses playback and nothing starts during one; the engine logs why playback stopped by itself (the owner).
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): the Fit/Fill icon is a square's four corners; the Queue and speed panels are opaque; a phone's controls keep clear of system bars a swipe reveals.
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): a Fit/Fill button of its own on phone, TV and desktop, wherever there is a picture (the owner).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): a swipe from the top or bottom edge changes no volume or brightness, and picture-in-picture shows no gesture bar (KS JaiPlayer's finding).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): a file's only audio track is named by number, never by language, on the Audio button and in the list (the owner, "Hide the language whenever a file has only one audio track").

@@ -97,6 +97,15 @@ media that were not carried out: also one Media3 moved more than 10 s from where
 on desktop one after which playback went on from where it was (checked once libVLC has had its time
 and is not waiting for data).
 
+## Pausing by itself
+
+On Android the engine takes the audio focus and pauses when headphones or a speaker go away.
+A phone call (ringing, cellular or internet: any audio mode but normal) **pauses** playback and
+nothing starts during one: no quieter sound, and no going on by itself when the call ends (the
+owner, 2026-12-01). A passing loss without a call (the notification shade) stays Media3's: it
+goes on by itself. Why playback stopped is written to the system log under `playback-engine`
+(Media3's reason codes, nothing of the media).
+
 ## Capability report
 
 `PlayerEngine.capabilities()` returns `PlaybackCapabilities`:
