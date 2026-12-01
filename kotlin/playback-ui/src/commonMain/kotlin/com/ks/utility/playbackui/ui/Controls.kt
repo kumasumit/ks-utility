@@ -207,7 +207,7 @@ private fun ControlsScope.Chips() {
 
 /**
  * The audio button, always there: "Audio · Hindi" and how many tracks there are. With one it is
- * faded, and still opens the list that shows it. For a song: "Audio · 1 track", no language.
+ * "Audio · 1 track", faded, and still opens the list that shows it.
  */
 @Composable
 private fun ControlsScope.AudioButton(
@@ -217,10 +217,10 @@ private fun ControlsScope.AudioButton(
     val count = playback.audioTracks.size
     val audio = stringResource(Res.string.player_audio)
     val tracks = if (count > 0) pluralStringResource(Res.plurals.player_track_count, count, count.toString()) else null
-    // A song's button names the number of tracks where a film's names the language.
-    val named = if (song != null) tracks else audioName(state)
+    // With one track the button names the number of tracks where it would name the language.
+    val named = if (count == 1) tracks else audioName(state)
     val text = named?.let { "$audio · $it" } ?: audio
-    val badge = tracks.takeIf { song == null }
+    val badge = tracks.takeIf { count != 1 }
     Pill(
         text, { if (count > 0) open(Menu.Audio) }, modifier, icon = icon, label = listOfNotNull(text, badge).joinToString(", "),
         height = height, fontSize = fontSize, corner = corner, background = background, weight = FontWeight.Medium, padding = padding,

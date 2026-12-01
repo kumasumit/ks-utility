@@ -24,6 +24,13 @@ internal fun trackNames(languages: List<String?>, unnamed: (number: Int) -> Stri
     }
 }
 
+/**
+ * The audio tracks' names. A file's only track goes by number, never by language: with nothing
+ * to choose between, the tag says nothing and is often wrong.
+ */
+internal fun audioNames(languages: List<String?>, unnamed: (number: Int) -> String): List<String> =
+    if (languages.size == 1) listOf(unnamed(1)) else trackNames(languages, unnamed)
+
 /** One line of the subtitle list. */
 internal sealed interface SubtitleLine {
     /** Subtitles off. */

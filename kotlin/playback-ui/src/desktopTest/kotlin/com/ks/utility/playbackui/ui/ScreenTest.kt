@@ -485,6 +485,29 @@ class ScreenTest {
         }
     }
 
+    @Test fun anOnlyAudioTrackIsNamedByNumberAndSeveralByLanguage() {
+        val unnamed = { number: Int -> "Track $number" }
+        assertEquals(listOf("Track 1"), audioNames(listOf("eng"), unnamed))
+        assertEquals(trackNames(listOf("eng", "hin"), unnamed), audioNames(listOf("eng", "hin"), unnamed))
+        assertEquals(emptyList<String>(), audioNames(emptyList(), unnamed))
+        val one = state.copy(playback = playing.copy(audioTracks = listOf(Track(7, language = "eng")), audioTrackId = 7))
+        val sung = song.copy(playback = song.playback.copy(audioTracks = one.playback.audioTracks, audioTrackId = 7))
+        val before = Locale.getDefault()
+        try {
+            for (language in listOf("en", "hi")) {
+                Locale.setDefault(Locale.forLanguageTag(language))
+                for (form in PlayerFormFactor.entries) {
+                    for ((name, shown) in listOf("film" to one, "song" to sung)) {
+                        draw("only-audio-$name-$language", form, shown)
+                        draw("only-audio-list-$name-$language", form, shown, menu = Menu.Audio)
+                    }
+                }
+            }
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
     @Test fun resumeHasTheFocusSoOkResumes() {
         for (form in listOf(PlayerFormFactor.Tv, PlayerFormFactor.Desktop)) {
             Screen(form, state.copy(resume = ResumePrompt(754_000, 2_080_000))).use { s ->
@@ -595,31 +618,6 @@ class ScreenTest {
             repeat(30) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
             File("build/screens").apply { mkdirs() }.resolve("phone-upright-song.png").writeBytes(checkNotNull(scene.render(time).encodeToData(EncodedImageFormat.PNG)).bytes)
             scene.close()
-        }
-    }
-
-    @Test fun aSongNamesItsAudioTracksByNumberAndAFilmByLanguage() {
-        val tagged = playing.copy(audioTracks = listOf(Track(7, language = "eng"), Track(8, language = "hin")), audioTrackId = 7)
-        val film = state.copy(playback = tagged)
-        val sung = song.copy(playback = tagged.copy(hasVideo = false, subtitleTracks = emptyList(), subtitleTrackId = null))
-        assertEquals(listOf("eng", "hin"), listedAudio(film).map { it.language })
-        // The same for a music video, whose picture shows.
-        for (shown in listOf(sung, sung.copy(playback = sung.playback.copy(hasVideo = true)))) {
-            assertEquals(listOf(ListedTrack("7"), ListedTrack("8")), listedAudio(shown))
-        }
-        val one = sung.copy(playback = sung.playback.copy(audioTracks = listOf(Track(7, language = "eng"))))
-        val before = Locale.getDefault()
-        try {
-            for (language in listOf("en", "hi")) {
-                Locale.setDefault(Locale.forLanguageTag(language))
-                for (form in PlayerFormFactor.entries) {
-                    draw("song-audio-one-$language", form, one)
-                    draw("song-audio-two-$language", form, sung)
-                    draw("song-audio-list-$language", form, sung, menu = Menu.Audio)
-                }
-            }
-        } finally {
-            Locale.setDefault(before)
         }
     }
 

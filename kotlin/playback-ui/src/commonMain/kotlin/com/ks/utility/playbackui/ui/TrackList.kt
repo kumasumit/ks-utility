@@ -79,7 +79,7 @@ public fun PlayerSubtitleList(
     Themed(formFactor, theme) { SubtitlePanel(tracks, selected, onSelect, languages, modifier) }
 }
 
-/** The audio list: one line per track, named by its language. [PlayerSubtitleList]'s look. */
+/** The audio list: one line per track, named by its language (an only track "Track 1"). [PlayerSubtitleList]'s look. */
 @Composable
 public fun PlayerAudioList(
     tracks: List<ListedTrack>,
@@ -174,7 +174,7 @@ private fun FocusOnce(focus: FocusRequester) {
 
 @Composable
 internal fun AudioPanel(tracks: List<ListedTrack>, selected: String?, onSelect: (String) -> Unit, modifier: Modifier) {
-    val names = trackNames(tracks.map { it.language }, unnamedTrack())
+    val names = audioNames(tracks.map { it.language }, unnamedTrack())
     val start = tracks.indexOfFirst { it.id == selected }.coerceAtLeast(0)
     val focus = remember { FocusRequester() }
     ListPanel(stringResource(Res.string.player_audio), count = null, modifier, footer = null) {
