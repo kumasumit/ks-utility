@@ -72,7 +72,9 @@ internal fun subtitleEvent(id: String?): PlayerEvent = when {
     else -> PlayerEvent.SelectSubtitleTrack(id.removePrefix(TRACK).toInt())
 }
 
-internal fun listedAudio(state: PlayerUiState): List<ListedTrack> = state.playback.audioTracks.map { ListedTrack(it.id.toString(), it.language) }
+// A song's file often states a wrong language, so its tracks go by number only.
+internal fun listedAudio(state: PlayerUiState): List<ListedTrack> =
+    state.playback.audioTracks.map { ListedTrack(it.id.toString(), it.language.takeIf { state.song == null }) }
 
 /** What the audio button says: the chosen track's name. */
 @Composable

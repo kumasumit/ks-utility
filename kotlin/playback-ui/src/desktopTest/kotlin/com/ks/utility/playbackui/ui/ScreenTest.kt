@@ -598,6 +598,31 @@ class ScreenTest {
         }
     }
 
+    @Test fun aSongNamesItsAudioTracksByNumberAndAFilmByLanguage() {
+        val tagged = playing.copy(audioTracks = listOf(Track(7, language = "eng"), Track(8, language = "hin")), audioTrackId = 7)
+        val film = state.copy(playback = tagged)
+        val sung = song.copy(playback = tagged.copy(hasVideo = false, subtitleTracks = emptyList(), subtitleTrackId = null))
+        assertEquals(listOf("eng", "hin"), listedAudio(film).map { it.language })
+        // The same for a music video, whose picture shows.
+        for (shown in listOf(sung, sung.copy(playback = sung.playback.copy(hasVideo = true)))) {
+            assertEquals(listOf(ListedTrack("7"), ListedTrack("8")), listedAudio(shown))
+        }
+        val one = sung.copy(playback = sung.playback.copy(audioTracks = listOf(Track(7, language = "eng"))))
+        val before = Locale.getDefault()
+        try {
+            for (language in listOf("en", "hi")) {
+                Locale.setDefault(Locale.forLanguageTag(language))
+                for (form in PlayerFormFactor.entries) {
+                    draw("song-audio-one-$language", form, one)
+                    draw("song-audio-two-$language", form, sung)
+                    draw("song-audio-list-$language", form, sung, menu = Menu.Audio)
+                }
+            }
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
     @Test fun onTvASongKeepsItsControlsAndBackLeaves() {
         Screen(PlayerFormFactor.Tv, song).use { screen ->
             screen.frames()

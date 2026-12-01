@@ -1,5 +1,6 @@
 # 2026-12-01
 
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): a song's Audio button and list name no language, only the track (the owner, "Hide language on songs").
 * **Update**: [Shared player screen](playback-ui.md): songs have no Skip intro or credits buttons; the ±10 s buttons stay (wording only).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): subtitles clear the controls as measured on every screen; both resume answers show on an upright phone; a Sound level's name is no longer cut with large text.
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): on TV, subtitles stand above a control bar whose choices wrapped to two rows (KS JaiPlayer's finding).
