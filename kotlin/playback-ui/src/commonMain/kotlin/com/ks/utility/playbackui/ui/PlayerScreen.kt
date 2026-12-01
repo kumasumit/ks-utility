@@ -199,6 +199,8 @@ private fun Player(
     fun poke() { controlsShown = true; interaction++ }
     var menu by remember { mutableStateOf(initialMenu) }
     var appMenuOpen by remember { mutableStateOf(false) }
+    // TV: the height of the control bar, once it has been laid out.
+    var tvBar by remember { mutableStateOf(0.dp) }
     // A finger or button is down on the seek bar: the controls stay, and no gesture takes the touch.
     var scrubbing by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(initialHelp) }
@@ -452,7 +454,8 @@ private fun Player(
         // Subtitles stand clear of the control bar while it shows.
         val upright = form == PlayerFormFactor.Phone && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < UPRIGHT_BELOW
         val bar = when {
-            form == PlayerFormFactor.Tv -> 250.px
+            // As measured: with many choices they wrap to a second row.
+            form == PlayerFormFactor.Tv -> if (tvBar > 0.dp) tvBar else 250.px
             form == PlayerFormFactor.Desktop -> 150.px
             upright -> UPRIGHT_CONTROLS_HEIGHT
             else -> 84.px
@@ -492,6 +495,7 @@ private fun Player(
                 ControlsScope(
                     state, send, config, slots, logo, playFocus, seekFocus, open = { returnTo = it; menu = it },
                     opened = returnTo, openerFocus = openerFocus, scrubbing = { if (scrubbing != it) { scrubbing = it; poke() } },
+                    barHeight = { tvBar = it },
                 ).Controls()
             }
         }

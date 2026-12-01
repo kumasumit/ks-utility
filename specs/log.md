@@ -1,5 +1,6 @@
 # 2026-12-01
 
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): on TV, subtitles stand above a control bar whose choices wrapped to two rows (KS JaiPlayer's finding).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the TV resume hint follows the focused button.
 * **Update**: [App updates](app-update.md) and [Release workflow](release-workflow.md) (on `dev`): the suite's two update keys are in `DesktopInstaller`; the secret is `KS_UPDATE_KEY`; without it a release goes out unsigned.
 * **Update**: [App updates](app-update.md) and [Release workflow](release-workflow.md) (on `dev`): signed updates: the release workflow signs `SHA256SUMS`, and a Mac app installs the update itself.

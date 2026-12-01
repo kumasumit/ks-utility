@@ -1,5 +1,7 @@
 package com.ks.utility.playbackui.ui
 
+import com.ks.utility.playbackengine.ui.LocalSubtitleBottomInset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -603,6 +605,36 @@ class ScreenTest {
             screen.press(Key.DirectionCenter)
             screen.press(Key.Back)
             assertEquals(listOf(PlayerEvent.TogglePlay, PlayerEvent.Close), screen.actions)
+        }
+    }
+
+    @Test fun onTvSubtitlesAndTheSkipButtonStandAboveABarWhoseChoicesWrapped() {
+        // A series with several audio and subtitle tracks and the app's own button: two rows of choices.
+        for ((name, wraps) in listOf("tv-bar-one-row" to false, "tv-bar-two-rows" to true)) {
+            var covered = 0f
+            val shown = if (wraps) state else state.copy(playback = playing.copy(audioTracks = emptyList(), subtitleTracks = emptyList()), outsideSubtitles = emptyList(), sound = null, episodes = null)
+            val scene = ImageComposeScene(1280, 720, Density(4f / 3)) {
+                ThemedPlayer(
+                    shown, {}, PlayerConfig(PlayerFormFactor.Tv, reduceMotion = true, episodeMenu = wraps),
+                    PlayerSlots(
+                        video = { m, _ ->
+                            covered = with(LocalDensity.current) { LocalSubtitleBottomInset.current.toPx() }
+                            Box(m.background(Color(0xFF45546A)))
+                        },
+                        extras = { if (wraps) PlayerControlButton(PlayerIcons.Settings, "App", {}) },
+                    ),
+                    Modifier.fillMaxSize(),
+                )
+            }
+            var time = 0L
+            repeat(40) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+            val image = scene.render(time)
+            save(name, image)
+            // The highest row of the seek bar's played part (the accent colour, long and thin).
+            val pixels = Bitmap.makeFromImage(image)
+            val bar = (360 until 720).first { y -> (60 until 400).count { pixels.getColor(it, y) == 0xFF4C8DFF.toInt() } > 150 }
+            scene.close()
+            assertTrue(covered >= 720 - bar, "$name: the seek bar is ${720 - bar} up, subtitles stand $covered up")
         }
     }
 

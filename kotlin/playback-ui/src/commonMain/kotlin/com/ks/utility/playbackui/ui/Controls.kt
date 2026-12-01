@@ -2,6 +2,8 @@
 
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -106,6 +108,8 @@ internal class ControlsScope(
     val openerFocus: FocusRequester = FocusRequester(),
     /** Told while a finger or button is down on the seek bar. */
     val scrubbing: (Boolean) -> Unit = {},
+    /** TV: told how tall the seek bar and buttons are, which grow when the buttons wrap. */
+    val barHeight: (Dp) -> Unit = {},
 ) {
     fun opener(menu: Menu): Modifier = if (opened == menu) Modifier.focusRequester(openerFocus) else Modifier
 
@@ -149,7 +153,11 @@ private fun ControlsScope.TvControls() {
                 Text(clockText(rememberNow()), Modifier.padding(start = 16.px), color = Color.White, fontSize = 28.text, fontWeight = FontWeight.Medium)
             }
         }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 48.px)) {
+        val density = LocalDensity.current
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .onSizeChanged { barHeight(with(density) { it.height.toDp() }) }.padding(horizontal = 48.px),
+        ) {
             SeekBar(trackHeight = 8, thumb = 20)
             Row(Modifier.fillMaxWidth().padding(top = 8.px), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 20.text)
