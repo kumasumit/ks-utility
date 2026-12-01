@@ -44,7 +44,7 @@ internal fun runningBundle(appPath: String? = System.getProperty("jpackage.app-p
 
 /** Why [app] cannot be replaced where it is; null when it can. */
 internal fun blockedBy(app: File): DesktopInstaller.Why? {
-    val path = app.absolutePath
+    val path = app.absoluteFile.invariantSeparatorsPath
     val parent = app.absoluteFile.parentFile
     return when {
         "/AppTranslocation/" in path -> DesktopInstaller.Why.TRANSLOCATED
