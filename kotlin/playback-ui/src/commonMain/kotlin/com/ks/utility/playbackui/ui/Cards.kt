@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -95,7 +98,8 @@ internal fun ResumeQuestion(prompt: ResumePrompt, title: String, detail: String?
             }
             // TV: the hint names what OK does on the button that has the focus.
             var startOverFocused by remember { mutableStateOf(false) }
-            Row(horizontalArrangement = Arrangement.spacedBy(20.px)) {
+            // A phone held upright has no room for both side by side: they go under each other.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.px, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(12.px)) {
                 Pill(
                     stringResource(Res.string.player_resume_from, formatPlaybackTime(prompt.positionMs)), { send(PlayerEvent.Resume) },
                     Modifier.focusRequester(focus), icon = PlayerIcons.Play, height = 72.px, fontSize = 24.text, padding = 32.px,

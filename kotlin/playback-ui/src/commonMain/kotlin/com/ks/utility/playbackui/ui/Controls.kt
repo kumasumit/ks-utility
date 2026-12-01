@@ -108,8 +108,13 @@ internal class ControlsScope(
     val openerFocus: FocusRequester = FocusRequester(),
     /** Told while a finger or button is down on the seek bar. */
     val scrubbing: (Boolean) -> Unit = {},
-    /** TV: told how tall the seek bar and buttons are, which grow when the buttons wrap. */
+    /**
+     * Told how much of the bottom the controls take, as laid out: [barHeight] the seek bar and
+     * what stands with it (choices may wrap to more rows), [buttonsHeight] the play buttons of a
+     * phone held upright, with the room below them.
+     */
     val barHeight: (Dp) -> Unit = {},
+    val buttonsHeight: (Dp) -> Unit = {},
 ) {
     fun opener(menu: Menu): Modifier = if (opened == menu) Modifier.focusRequester(openerFocus) else Modifier
 
@@ -121,6 +126,13 @@ internal class ControlsScope(
         ?: song?.let { listOfNotNull(it.artist, it.album).joinToString(" · ").ifEmpty { null } }
     /** A song without a picture: its cover and names fill the screen, so the controls do not repeat them. */
     val cover: Boolean get() = showsCover(state)
+}
+
+/** Tells [height] how tall this is, the padding that follows included. */
+@Composable
+private fun Modifier.measured(height: (Dp) -> Unit): Modifier {
+    val density = LocalDensity.current
+    return onSizeChanged { height(with(density) { it.height.toDp() }) }
 }
 
 @Composable
@@ -153,11 +165,7 @@ private fun ControlsScope.TvControls() {
                 Text(clockText(rememberNow()), Modifier.padding(start = 16.px), color = Color.White, fontSize = 28.text, fontWeight = FontWeight.Medium)
             }
         }
-        val density = LocalDensity.current
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .onSizeChanged { barHeight(with(density) { it.height.toDp() }) }.padding(horizontal = 48.px),
-        ) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(horizontal = 48.px)) {
             SeekBar(trackHeight = 8, thumb = 20)
             Row(Modifier.fillMaxWidth().padding(top = 8.px), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 20.text)
@@ -336,11 +344,11 @@ private fun ControlsScope.PhoneControls() {
         // Held upright the picture is in the middle, subtitles and all: the buttons go below it.
         // Held upright, or over a song's cover, the middle is taken: the buttons go below it.
         Transport(
-            if (upright || cover) Modifier.align(Alignment.BottomCenter).padding(bottom = if (upright) UPRIGHT_BUTTONS_BOTTOM else LOW_BUTTONS_BOTTOM) else Modifier.align(Alignment.Center), small = if (upright) 52 else 64, smallIcon = if (upright) 26 else 30,
+            if (upright || cover) Modifier.align(Alignment.BottomCenter).measured(buttonsHeight).padding(bottom = if (upright) UPRIGHT_BUTTONS_BOTTOM else LOW_BUTTONS_BOTTOM) else Modifier.align(Alignment.Center), small = if (upright) 52 else 64, smallIcon = if (upright) 26 else 30,
             large = if (upright) 68 else 76, largeIcon = if (upright) 30 else 34, gap = if (upright) 12 else 28,
             largeFilled = true, ends = Color.Transparent, seconds = null,
         )
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
             SeekBar(trackHeight = 6, thumb = 18)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 13.text)
@@ -366,7 +374,7 @@ private fun ControlsScope.DesktopControls() {
             Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { slots.top(this, state) }
         }
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(24.dp).clip(RoundedCornerShape(16.dp))
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(24.dp).clip(RoundedCornerShape(16.dp))
                 .background(Color(0xE612161C)).padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

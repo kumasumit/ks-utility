@@ -199,8 +199,9 @@ private fun Player(
     fun poke() { controlsShown = true; interaction++ }
     var menu by remember { mutableStateOf(initialMenu) }
     var appMenuOpen by remember { mutableStateOf(false) }
-    // TV: the height of the control bar, once it has been laid out.
-    var tvBar by remember { mutableStateOf(0.dp) }
+    // How much of the bottom the controls take, once laid out ([ControlsScope.barHeight]).
+    var barMeasured by remember(form) { mutableStateOf(0.dp) }
+    var buttonsMeasured by remember(form) { mutableStateOf(0.dp) }
     // A finger or button is down on the seek bar: the controls stay, and no gesture takes the touch.
     var scrubbing by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(initialHelp) }
@@ -453,9 +454,12 @@ private fun Player(
         if (small) Box(Modifier.fillMaxSize().background(Color(0xFF151A21)))
         // Subtitles stand clear of the control bar while it shows.
         val upright = form == PlayerFormFactor.Phone && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < UPRIGHT_BELOW
-        val bar = when {
-            // As measured: with many choices they wrap to a second row.
-            form == PlayerFormFactor.Tv -> if (tvBar > 0.dp) tvBar else 250.px
+        // As laid out; the figures stand in only until the controls have been measured once.
+        val laidOut = if (upright) maxOf(barMeasured, buttonsMeasured) else barMeasured
+        // The controls keep clear of a system bar or cutout below them; the picture does not.
+        val below = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() }
+        val bar = if (laidOut > 0.dp) laidOut + below else when {
+            form == PlayerFormFactor.Tv -> 250.px
             form == PlayerFormFactor.Desktop -> 150.px
             upright -> UPRIGHT_CONTROLS_HEIGHT
             else -> 84.px
@@ -495,7 +499,7 @@ private fun Player(
                 ControlsScope(
                     state, send, config, slots, logo, playFocus, seekFocus, open = { returnTo = it; menu = it },
                     opened = returnTo, openerFocus = openerFocus, scrubbing = { if (scrubbing != it) { scrubbing = it; poke() } },
-                    barHeight = { tvBar = it },
+                    barHeight = { barMeasured = it }, buttonsHeight = { buttonsMeasured = it },
                 ).Controls()
             }
         }

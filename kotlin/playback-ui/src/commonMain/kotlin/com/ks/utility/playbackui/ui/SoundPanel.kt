@@ -1,5 +1,6 @@
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.focusProperties
@@ -335,7 +336,8 @@ private fun Level(
     ) {
         val colour = LocalContentColor.current.copy(alpha = if (enabled) 1f else 0.4f)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.px), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.px)) {
-            Text(name, Modifier.width(96.px), color = colour, fontSize = 17.text, maxLines = 1)
+            // At least this wide, so bars line up; a longer name or larger text takes what it needs.
+            Text(name, Modifier.widthIn(min = 96.px), color = colour, fontSize = 17.text, maxLines = 1)
             val change by rememberUpdatedState(set)
             // A taller strip than the bar, so a finger can find it.
             Box(
@@ -359,7 +361,7 @@ private fun Level(
                         drawRoundRect(accent, top, Size(size.width * part, height), round)
                     },
             )
-            Text(level.toString(), Modifier.width(24.px), color = colour, fontSize = 17.text)
+            Text(level.toString(), Modifier.widthIn(min = 24.px), color = colour, fontSize = 17.text, maxLines = 1)
         }
     }
 }

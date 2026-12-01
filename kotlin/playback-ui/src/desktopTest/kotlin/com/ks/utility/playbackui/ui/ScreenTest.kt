@@ -608,33 +608,98 @@ class ScreenTest {
         }
     }
 
-    @Test fun onTvSubtitlesAndTheSkipButtonStandAboveABarWhoseChoicesWrapped() {
-        // A series with several audio and subtitle tracks and the app's own button: two rows of choices.
-        for ((name, wraps) in listOf("tv-bar-one-row" to false, "tv-bar-two-rows" to true)) {
-            var covered = 0f
-            val shown = if (wraps) state else state.copy(playback = playing.copy(audioTracks = emptyList(), subtitleTracks = emptyList()), outsideSubtitles = emptyList(), sound = null, episodes = null)
-            val scene = ImageComposeScene(1280, 720, Density(4f / 3)) {
+    @Test fun subtitlesStandAboveTheControlsAsLaidOutOnEveryScreen() {
+        // A series with several audio and subtitle tracks and the app's own buttons: the choices wrap.
+        val sizes = listOf(
+            Triple("tv", PlayerFormFactor.Tv, Triple(1280, 720, 4f / 3)),
+            Triple("tv-4k", PlayerFormFactor.Tv, Triple(3840, 2160, 4f)),
+            Triple("desktop", PlayerFormFactor.Desktop, Triple(1280, 800, 1f)),
+            Triple("desktop-narrow", PlayerFormFactor.Desktop, Triple(760, 600, 1f)),
+            Triple("phone", PlayerFormFactor.Phone, Triple(844, 390, 1f)),
+            Triple("phone-upright", PlayerFormFactor.Phone, Triple(412, 892, 1f)),
+            Triple("phone-dense", PlayerFormFactor.Phone, Triple(2400, 1080, 2.625f)),
+        )
+        for ((name, form, size) in sizes) {
+            for (buttons in listOf(1, 3)) {
+                val (width, height, density) = size
+                var covered = 0f
+                val scene = ImageComposeScene(width, height, Density(density)) {
+                    ThemedPlayer(
+                        state, {}, PlayerConfig(form, reduceMotion = true, episodeMenu = true, fullScreenButton = true),
+                        PlayerSlots(
+                            video = { m, _ ->
+                                covered = with(LocalDensity.current) { LocalSubtitleBottomInset.current.toPx() }
+                                Box(m.background(Color(0xFF45546A)))
+                            },
+                            extras = { repeat(buttons) { PlayerControlButton(PlayerIcons.Settings, "App", {}) } },
+                        ),
+                        Modifier.fillMaxSize(),
+                    )
+                }
+                var time = 0L
+                repeat(40) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+                val image = scene.render(time)
+                save("covered-$name-$buttons", image)
+                val pixels = Bitmap.makeFromImage(image)
+                // The highest row, in the lower half, of the seek bar's played part (the accent colour)
+                // and, on a phone held upright, of the white play button above it.
+                val accent = 0xFF4C8DFF.toInt()
+                val upright = name == "phone-upright"
+                val top = (height / 2 until height).first { y ->
+                    (0 until width / 2).count { pixels.getColor(it, y) == accent } > width / 8 ||
+                        upright && (width * 3 / 8 until width * 5 / 8).count { pixels.getColor(it, y) == 0xFFFFFFFF.toInt() } > 20
+                }
+                scene.close()
+                assertTrue(covered >= height - top, "$name with $buttons: controls reach ${height - top} up, subtitles stand $covered up")
+                // And not far above them: the picture's middle stays the subtitles' way out.
+                assertTrue(covered <= height - top + 90 * density, "$name with $buttons: subtitles stand $covered up for controls ${height - top} up")
+            }
+        }
+    }
+
+    @Test fun onAnUprightPhoneBothResumeAnswersCanBePressed() {
+        var pressed = mutableListOf<PlayerEvent>()
+        val scene = ImageComposeScene(412, 892, Density(1f)) {
+            ThemedPlayer(
+                state.copy(resume = ResumePrompt(754_000, 2_080_000)), { pressed += it },
+                PlayerConfig(PlayerFormFactor.Phone, reduceMotion = true), PlayerSlots(video = { m, _ -> Box(m.background(Color.Black)) }), Modifier.fillMaxSize(),
+            )
+        }
+        var time = 0L
+        fun frames() { repeat(10) { time += 16_000_000; scene.render(time); Thread.sleep(5) } }
+        frames(); frames()
+        save("phone-upright-resume", scene.render(time))
+        // Down the middle of the screen, every 20: both answers are under one of these taps.
+        for (y in 440..700 step 20) {
+            scene.sendPointerEvent(PointerEventType.Press, Offset(206f, y.toFloat()), timeMillis = time / 1_000_000, type = PointerType.Touch)
+            frames()
+            scene.sendPointerEvent(PointerEventType.Release, Offset(206f, y.toFloat()), timeMillis = time / 1_000_000, type = PointerType.Touch)
+            frames()
+        }
+        scene.close()
+        val answers = pressed.filter { it == PlayerEvent.Resume || it == PlayerEvent.StartOver }.distinct()
+        assertEquals(listOf(PlayerEvent.Resume, PlayerEvent.StartOver), answers)
+    }
+
+    @Test fun theSoundPanelWithLargeTextKeepsItsNamesWhole() {
+        // A TV set to large text, the widest figures: the level names are looked at in the pictures.
+        for ((language, name) in listOf("en" to "tv-sound-large-text", "hi" to "tv-sound-large-text-hindi")) {
+            val before = Locale.getDefault()
+            Locale.setDefault(Locale.forLanguageTag(language))
+            val scene = ImageComposeScene(1280, 720, Density(4f / 3, fontScale = 1.3f)) {
                 ThemedPlayer(
-                    shown, {}, PlayerConfig(PlayerFormFactor.Tv, reduceMotion = true, episodeMenu = wraps),
-                    PlayerSlots(
-                        video = { m, _ ->
-                            covered = with(LocalDensity.current) { LocalSubtitleBottomInset.current.toPx() }
-                            Box(m.background(Color(0xFF45546A)))
-                        },
-                        extras = { if (wraps) PlayerControlButton(PlayerIcons.Settings, "App", {}) },
-                    ),
-                    Modifier.fillMaxSize(),
+                    state.copy(sound = sound.copy(bass = 10, dialogue = 10)), {}, PlayerConfig(PlayerFormFactor.Tv, reduceMotion = true),
+                    PlayerSlots(video = { m, _ -> Box(m.background(Color(0xFF45546A))) }), Modifier.fillMaxSize(), initialMenu = Menu.Sound,
                 )
             }
             var time = 0L
-            repeat(40) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
-            val image = scene.render(time)
-            save(name, image)
-            // The highest row of the seek bar's played part (the accent colour, long and thin).
-            val pixels = Bitmap.makeFromImage(image)
-            val bar = (360 until 720).first { y -> (60 until 400).count { pixels.getColor(it, y) == 0xFF4C8DFF.toInt() } > 150 }
+            repeat(30) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+            // To the bottom of the panel, where the levels and the Auto choice are.
+            repeat(8) { scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(Key.Tab, KeyEventType.KeyDown)); time += 16_000_000; scene.render(time) }
+            repeat(30) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+            save(name, scene.render(time))
             scene.close()
-            assertTrue(covered >= 720 - bar, "$name: the seek bar is ${720 - bar} up, subtitles stand $covered up")
+            Locale.setDefault(before)
         }
     }
 
