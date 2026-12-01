@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -226,6 +227,7 @@ private fun Player(
         if (scrollHintAt > 0) { delay(SCROLL_HINT_MS); if (fastSpeedBefore == null) hint = null }
     }
     val scroll = remember { DesktopScroll() }
+    val systemEdges = WindowInsets.systemGestures
     // A song without a picture leaves nothing to clear the screen for: the controls stay.
     val cover = showsCover(state)
     LaunchedEffect(interaction, playback.isPlaying, appMenuOpen, scrubbing, cover) {
@@ -421,7 +423,7 @@ private fun Player(
                 if (form == PlayerFormFactor.Phone && config.gestures && !modal) Modifier.phoneGestures(
                     state = { latest.playback }, onEvent = { send }, brightnessNow = { brightness },
                     fill = { fill }, onFill = { fill = it }, onHint = { hint = it }, taken = { scrubbing },
-                    onLevel = { levelHeld = it },
+                    onLevel = { levelHeld = it }, systemEdges = { systemEdges },
                 ) else Modifier,
             )
             .pointerInput(form, config.gestures, modal) {
@@ -504,7 +506,9 @@ private fun Player(
             }
         }
         // A phone's volume and brightness: a bar on the side the finger works, out from under it.
-        val level = hint.takeIf { form == PlayerFormFactor.Phone }
+        // The small picture-in-picture window shows the video only.
+        val gestureHint = hint.takeUnless { config.inPictureInPicture }
+        val level = gestureHint.takeIf { form == PlayerFormFactor.Phone }
         val side = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 32.dp)
         if (level is GestureHint.Brightness) {
             LevelBar(stringResource(Res.string.player_brightness), level.level, side.align(Alignment.CenterStart))
@@ -512,7 +516,7 @@ private fun Player(
         if (level is GestureHint.Volume) {
             LevelBar(stringResource(Res.string.player_volume), level.level / PlayerController.MAX_VOLUME.toFloat(), side.align(Alignment.CenterEnd))
         }
-        hint?.takeUnless { level is GestureHint.Brightness || level is GestureHint.Volume }?.let {
+        gestureHint?.takeUnless { level is GestureHint.Brightness || level is GestureHint.Volume }?.let {
             // A long press lasts, so its badge stays above the middle buttons.
             // Held upright, below the title, which has lines of its own there.
             val place = if (it == GestureHint.Fast) Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 250.dp else 64.dp)

@@ -2,9 +2,11 @@ package com.ks.utility.playbackui.ui
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackui.BrightnessControl
 import com.ks.utility.playbackui.PlayerEvent
@@ -26,6 +28,8 @@ internal sealed interface GestureHint {
  *   with the target time shown, seeking when the finger lifts;
  * - drag up or down on the right half for volume, on the left half for brightness;
  * - pinch out to fill the screen (edges cut off), pinch in to fit the whole picture.
+ * A drag that starts at the top or bottom edge is the system's (Home, the app switcher, the
+ * notification shade) and does nothing here.
  * Taps, double taps and the long press for 2× are handled by the player's tap detector; a
  * gesture here consumes its events, so a drag is never also a tap.
  */
@@ -41,11 +45,17 @@ internal fun Modifier.phoneGestures(
     taken: () -> Boolean = { false },
     /** Told while a volume or brightness drag lasts. */
     onLevel: (Boolean) -> Unit = {},
+    /** The system's gesture areas, asked at each touch. */
+    systemEdges: () -> WindowInsets = { WindowInsets(0, 0, 0, 0) },
 ): Modifier = pointerInput(Unit) {
     // Never restarted by a recomposition: that would drop the drag in hand and leave its hint up.
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val start = down.position
+        // The system may report nothing while its bars are hidden, so each edge has a least width.
+        val least = EDGE.toPx()
+        val atEdge = start.y < maxOf(systemEdges().getTop(this@pointerInput).toFloat(), least) ||
+            start.y > size.height - maxOf(systemEdges().getBottom(this@pointerInput).toFloat(), least)
         val s0 = state()
         val brightness = brightnessNow()
         val startVolume = s0.volume
@@ -80,6 +90,7 @@ internal fun Modifier.phoneGestures(
                     val d: Offset = pressed[0].position - start
                     if (d.getDistance() > viewConfiguration.touchSlop) {
                         mode = when {
+                            atEdge -> Mode.Edge
                             abs(d.x) > abs(d.y) -> if (s0.canSeek) Mode.Seek else Mode.Ignore
                             start.x > size.width / 2 -> Mode.Volume
                             brightness != null -> Mode.Brightness
@@ -116,11 +127,13 @@ internal fun Modifier.phoneGestures(
             // Also when the gesture is cut off (a question takes the screen): nothing stays up.
             // A level stays a while after the finger, which the screen times.
             if (mode == Mode.Volume || mode == Mode.Brightness) onLevel(false)
-            else if (mode != null && mode != Mode.Ignore) onHint(null)
+            else if (mode != null && mode != Mode.Ignore && mode != Mode.Edge) onHint(null)
         }
     }
 }
 
-private enum class Mode { Seek, Volume, Brightness, Pinch, Ignore }
+/** [Edge] is consumed, so that it is not a tap or a long press either, and does nothing. */
+private enum class Mode { Seek, Volume, Brightness, Pinch, Edge, Ignore }
 
 private const val SEEK_SPAN_MS = 90_000L
+private val EDGE = 32.dp

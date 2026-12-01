@@ -453,6 +453,28 @@ class ScreenTest {
         }
     }
 
+    @Test fun aPhonesDragFromTheTopOrBottomEdgeIsTheSystems() {
+        val levels = mutableListOf<Float>()
+        Screen(PlayerFormFactor.Phone, state, levels = levels).use { s ->
+            s.frames(800) // the controls are gone
+            // Home, the shade and a sideways swipe along the bottom, on both halves.
+            for (x in listOf(250f, 600f)) {
+                s.drag(Offset(x, 389f), Offset(x, 200f))
+                s.drag(Offset(x, 4f), Offset(x, 200f))
+                s.drag(Offset(x, 375f), Offset(x + 150f, 375f))
+            }
+            assertEquals(emptyList<PlayerEvent>(), s.actions)
+            assertEquals(emptyList<Float>(), levels)
+            // Just inside the picture the same drags work.
+            s.frames(800)
+            s.drag(Offset(600f, 340f), Offset(600f, 200f))
+            assertTrue(s.actions.any { it is PlayerEvent.SetVolume })
+            s.frames(800)
+            s.drag(Offset(250f, 50f), Offset(250f, 200f))
+            assertTrue(levels.isNotEmpty())
+        }
+    }
+
     @Test fun theAudioButtonIsThereWithOneTrackAndOpensTheList() {
         val one = state.copy(playback = playing.copy(audioTracks = listOf(Track(7, language = "en")), audioTrackId = 7))
         // A tap on it opens the list, which pauses.
