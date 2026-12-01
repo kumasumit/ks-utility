@@ -3,6 +3,13 @@ package com.ks.utility.playbackengine.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -12,6 +19,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import com.ks.utility.playbackengine.player.PlayerEngine
 import com.ks.utility.playbackengine.vlc.FrameStats
+import com.ks.utility.playbackengine.vlc.SubtitleClearance
 import com.ks.utility.playbackengine.vlc.VideoColour
 import com.ks.utility.playbackengine.vlc.VideoFrames
 import com.ks.utility.playbackengine.vlc.VlcPlayerEngine
@@ -204,6 +212,14 @@ private fun matrixOf(layout: VideoFrames.Layout): FloatArray = when (layout.colo
 actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean) {
     val vlc = engine as? VlcPlayerEngine ?: return
     val frames = vlc.frames
+    // libVLC draws the subtitles into the picture, so it is told what covers the picture.
+    val covered = with(LocalDensity.current) { LocalSubtitleBottomInset.current.toPx() }
+    var view by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(vlc, covered, view, fill) {
+        vlc.clearSubtitles(if (covered > 0) SubtitleClearance(view.width.toFloat(), view.height.toFloat(), covered, fill) else null)
+    }
+    DisposableEffect(vlc) { onDispose { vlc.clearSubtitles(null) } }
+    val sized = modifier.onSizeChanged { view = it }
     vlc.nativeOutput?.let { output ->
         // The platform shows the video in its own layer under the window (macOS): leave a
         // see-through hole for it, and show it only while the player is on screen.
@@ -211,11 +227,11 @@ actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean)
             output.show(visible = true, fill = fill)
             onDispose { output.show(visible = false, fill = fill) }
         }
-        Canvas(modifier) { drawRect(Color.Transparent, blendMode = BlendMode.Clear) }
+        Canvas(sized) { drawRect(Color.Transparent, blendMode = BlendMode.Clear) }
         return
     }
     val paint = remember { Paint() }
-    Canvas(modifier.clipToBounds()) {
+    Canvas(sized.clipToBounds()) {
         frames.version.longValue // Read while drawing: a new frame redraws, without recomposing.
         val start = System.nanoTime()
         val frame = frames.frameToDraw() ?: return@Canvas

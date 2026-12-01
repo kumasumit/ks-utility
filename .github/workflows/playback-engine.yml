@@ -87,13 +87,15 @@ jobs:
           ffmpeg -v error -y -i "$RUNNER_TEMP/two-audio.mp4" -map 0:v -map 0:a:0 -c copy -f hls -hls_time 4 -hls_playlist_type vod "$RUNNER_TEMP/hls/index.m3u8"
           printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=10000\ntitle=Intro\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=10000\nEND=70000\ntitle=Story\n' > "$RUNNER_TEMP/chapters.txt"
           ffmpeg -v error -y -i "$RUNNER_TEMP/two-audio.mp4" -i "$RUNNER_TEMP/chapters.txt" -map_metadata 1 -map_chapters 1 -map 0 -c copy "$RUNNER_TEMP/chapters.mkv"
+          # Black, so a drawn subtitle is the only bright thing in it.
+          ffmpeg -v error -y -f lavfi -i color=c=black:s=640x360:r=25:d=70 -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/black.mp4"
       - name: The sample host bundles libVLC and plays
         run: ./gradlew :sample-host:desktop:run "-Pmedia=$RUNNER_TEMP/two-audio.mp4"
       - name: Tests with libVLC
         run: |
           export JAIPLAYER_TEST_VLC="$PWD/sample-host/desktop/build/vlc-resources/common/vlc"
           export JAIPLAYER_TEST_MEDIA="$RUNNER_TEMP/two-audio.mp4" JAIPLAYER_TEST_HLS="$RUNNER_TEMP/hls"
-          export JAIPLAYER_TEST_CHAPTERS="$RUNNER_TEMP/chapters.mkv"
+          export JAIPLAYER_TEST_CHAPTERS="$RUNNER_TEMP/chapters.mkv" JAIPLAYER_TEST_DARK="$RUNNER_TEMP/black.mp4"
           ./gradlew desktopTest
       # A crash in native code leaves a report: its thread and the Java frames say which test.
       - name: The crash report

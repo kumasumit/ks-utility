@@ -52,6 +52,62 @@ class VlcEngineIntegrationTest {
         }
     }
 
+    /**
+     * Subtitles move up out of the way of controls and back, while the file plays and in the next
+     * one. JAIPLAYER_TEST_DARK names a black video of at least 40 s.
+     */
+    @Test fun subtitlesStandClearOfWhatCoversThePicture(): Unit = runBlocking {
+        val dark = System.getenv("JAIPLAYER_TEST_DARK")?.let(::File)
+        if (!vlcDir.isDirectory || dark?.isFile != true) return@runBlocking println("Skipped: VLC or JAIPLAYER_TEST_DARK missing")
+        val engine = VlcPlayerEngine.create(listOf(VlcLocation(File(vlcDir, "lib"), File(vlcDir, "plugins"))), listOf("--codec=avcodec,all", "--avcodec-hw=none"))
+        try {
+            val srt = File.createTempFile("playback", ".srt").apply {
+                writeText((0 until 600).joinToString("") { i ->
+                    val at = "00:%02d:%02d".format(i / 60, i % 60)
+                    "${i + 1}\n$at,000 --> $at,990\nA subtitle line\n\n"
+                })
+                deleteOnExit()
+            }
+            engine.open(mediaRefOf(dark))
+            engine.await("playing") { it.status == PlaybackStatus.Playing && it.hasVideo }
+            engine.addSubtitle(fileUri(srt))
+            engine.await("subtitle track") { it.subtitleTracks.isNotEmpty() }
+            val height = engine.frames.height
+            val below = lowestSubtitleRow(engine) { it > 0 }
+            // A window the size of the video, its bottom quarter covered.
+            val quarter = SubtitleClearance(engine.frames.width.toFloat(), height.toFloat(), height / 4f, fill = false)
+            engine.clearSubtitles(quarter)
+            val raised = lowestSubtitleRow(engine) { it in 1 until below - height / 8 }
+            assertTrue(raised < height * 3 / 4, "still under the cover: row $raised of $height (was $below)")
+            // The next file's video output starts raised.
+            engine.open(mediaRefOf(dark))
+            engine.await("playing again") { it.status == PlaybackStatus.Playing && it.hasVideo }
+            engine.addSubtitle(fileUri(srt))
+            engine.await("subtitle track again") { it.subtitleTracks.isNotEmpty() }
+            lowestSubtitleRow(engine) { it in 1 until height * 3 / 4 }
+            engine.clearSubtitles(null)
+            lowestSubtitleRow(engine) { it > height * 3 / 4 }
+        } finally {
+            engine.release()
+        }
+    }
+
+    /** The lowest row with near-white pixels in the lower half, once [wanted] holds for it. */
+    private suspend fun lowestSubtitleRow(engine: VlcPlayerEngine, wanted: (Int) -> Boolean): Int {
+        var last = 0
+        repeat(80) {
+            delay(100)
+            val frame = engine.frames.frameToDraw() ?: return@repeat
+            val l = frame.layout
+            val luma = frame.memory.getByteArray(0, l.lumaPitch * l.visibleHeight)
+            last = (l.visibleHeight - 1 downTo l.visibleHeight / 2).firstOrNull { y ->
+                (0 until l.visibleWidth).count { x -> (luma[y * l.lumaPitch + x].toInt() and 0xFF) > 220 } > 3
+            } ?: 0
+            if (wanted(last)) return last
+        }
+        error("subtitle row stayed at $last of ${engine.frames.height}")
+    }
+
     @Test fun playsSeeksChangesSpeedAndTracks(): Unit = runBlocking {
         val engine = engineOrNull() ?: return@runBlocking println("Skipped: VLC or JAIPLAYER_TEST_MEDIA missing")
         try {

@@ -12,6 +12,7 @@ import com.ks.utility.playbackengine.player.PlayerError
 import com.ks.utility.playbackengine.player.Track
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import com.sun.jna.ptr.IntByReference
 import com.ks.utility.playbackengine.net.PinnedProxy
 import com.ks.utility.playbackengine.net.classifyStreamFailure
 import kotlinx.coroutines.Deferred
@@ -96,6 +97,12 @@ class VlcPlayerEngine private constructor(
     private var slaveAfterSwitch: String? = null
     private var spuAfterSwitch: Int? = null
 
+    /** What covers the video's bottom, as the surface last said; null while nothing does. */
+    @Volatile private var subtitleClearance: SubtitleClearance? = null
+    private var subtitleMargin: SubtitleMargin? = null
+    /** The margin last set; only touched on the libVLC thread. */
+    private var appliedMargin = 0
+
     /** How full libVLC's buffer is, in percent, from its buffering events. */
     @Volatile private var bufferedPercent = 100f
 
@@ -128,10 +135,32 @@ class VlcPlayerEngine private constructor(
             TestSteps.start(this@VlcPlayerEngine)
             instance = inst
             player = mp
+            subtitleMargin = location?.let { SubtitleMargin.load(it.libDir) }?.also { it.prepare(mp) }
             applyEffects(lib, mp, audioOnly = false)
             FrameStats.mark("libvlcReady")
             poll()
         }
+    }
+
+    /** From the surface: [clearance] of the video is under controls, so subtitles stand above them. */
+    internal fun clearSubtitles(clearance: SubtitleClearance?) {
+        subtitleClearance = clearance
+        scope.launch { player?.let { applySubtitleMargin(it, always = false) } }
+    }
+
+    /** [always] sets it even when unchanged: a new video output starts from the player's value. */
+    private fun applySubtitleMargin(mp: Pointer, always: Boolean) {
+        val l = lib ?: return
+        val margin = subtitleMargin ?: return
+        val clearance = subtitleClearance
+        val pixels = if (clearance == null) 0 else {
+            val width = IntByReference()
+            val height = IntByReference()
+            if (l.libvlc_video_get_size(mp, 0, width, height) != 0) 0 else subtitleLift(clearance, width.value, height.value)
+        }
+        if (pixels == appliedMargin && !(always && pixels != 0)) return
+        appliedMargin = pixels
+        margin.set(mp, pixels)
     }
 
     private inline fun call(crossinline block: LibVlc.(Pointer) -> Unit) {
@@ -529,6 +558,8 @@ class VlcPlayerEngine private constructor(
                 }
             }
             if (vlcState == LibVlc.STATE_PLAYING) applyEffects(l, mp, audioOnly = isAudioOnly())
+            // The video's size, and with it the margin, is known only once it plays.
+            if (vlcState == LibVlc.STATE_PLAYING && subtitleClearance != null) applySubtitleMargin(mp, always = lastVlcState != vlcState || ticks % 5 == 0)
             lastVlcState = vlcState
             ticks++
             delay(POLL_MS)

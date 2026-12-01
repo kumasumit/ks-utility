@@ -1,5 +1,6 @@
 # 2026-12-01
 
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): on desktop too, subtitles stand above the control bar.
 * **Update**: [Playback contract](playback-contract.md) and [Shared player screen](playback-ui.md) (on `dev`): the engine says when media cannot be sought and counts refused seeks; the screen says both.
 * **Update**: [Playback contract](playback-contract.md) "Seeking" (on `dev`): Android seeks Matroska files that name their Cues only in a chained SeekHead.
 

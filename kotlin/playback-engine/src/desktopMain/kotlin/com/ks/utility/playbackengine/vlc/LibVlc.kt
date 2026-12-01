@@ -3,6 +3,7 @@ package com.ks.utility.playbackengine.vlc
 import com.sun.jna.Callback
 import com.sun.jna.Library
 import com.sun.jna.Pointer
+import com.sun.jna.ptr.IntByReference
 
 /**
  * The part of the libVLC 3.x C API that KS JaiPlayer uses, called through JNA. libVLC is
@@ -48,6 +49,8 @@ internal interface LibVlc : Library {
     fun libvlc_media_player_get_time(player: Pointer): Long
     fun libvlc_media_player_set_time(player: Pointer, time: Long)
     fun libvlc_media_player_is_seekable(player: Pointer): Int
+    /** 0 when the size of video [num] was written to [width] and [height]. */
+    fun libvlc_video_get_size(player: Pointer, num: Int, width: IntByReference, height: IntByReference): Int
     fun libvlc_media_player_get_state(player: Pointer): Int
 
     fun libvlc_media_player_set_rate(player: Pointer, rate: Float): Int
