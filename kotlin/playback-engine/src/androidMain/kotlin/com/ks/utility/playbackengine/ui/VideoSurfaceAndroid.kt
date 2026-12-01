@@ -65,6 +65,10 @@ actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean)
         // Where the picture is in the window: picture-in-picture animates from there.
         Box(surface.onGloballyPositioned { VideoBounds.update(it.boundsInWindow()) }, contentAlignment = Alignment.Center) {
             PlayerSurface(player = player, surfaceType = SURFACE_TYPE_SURFACE_VIEW, modifier = Modifier.matchParentSize())
+        }
+        // Over a fitted picture; over a filled one against the screen, or they would grow with
+        // the zoom and part of them would be cut off.
+        Box(if (fill) Modifier.fillMaxSize() else surface, contentAlignment = Alignment.Center) {
             Subtitles(cues, lift = lift)
         }
     }
