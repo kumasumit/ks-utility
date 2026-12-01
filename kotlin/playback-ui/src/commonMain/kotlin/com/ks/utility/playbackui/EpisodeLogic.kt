@@ -40,6 +40,8 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
     private var inputHere = false
     private var quietEpisodes = 0
     private var pauseOnArrival = false
+    /** This item has been seen playing: only then does its end count (a song). */
+    private var playedHere = false
 
     fun update(item: String?, state: PlaybackState, episodes: EpisodeList?, marks: List<PlaybackMark>, nowMs: Long): List<EpisodeAction> {
         val actions = mutableListOf<EpisodeAction>()
@@ -51,6 +53,21 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
         lastTickMs = nowMs
 
         val playing = state.status == PlaybackStatus.Playing
+        if (episodes?.current?.song != null) {
+            // A queue of songs: no marks, no card and no question; the next song follows at the end.
+            skippable = null
+            card = null
+            asking = false
+            pauseOnArrival = false
+            if (playing) playedHere = true
+            val next = episodes.next
+            // Not the end the song before left in the engine, while this one is still opening.
+            if (state.status == PlaybackStatus.Ended && playedHere && !advanced && next != null && settings().playNextAutomatically) {
+                advanced = true
+                actions += EpisodeAction.Play(next.id)
+            }
+            return actions
+        }
         if (pauseOnArrival && playing) {
             pauseOnArrival = false
             asking = true
@@ -118,6 +135,7 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
         countedMs = 0
         creditsKept = false
         advanced = false
+        playedHere = false
         skipped.clear()
         skippable = null
         card = null

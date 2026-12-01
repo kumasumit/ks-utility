@@ -1,5 +1,6 @@
 # 2026-12-01
 
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): songs on the shared player (U21): song controls and a queue, music videos as video, a cover view for songs without a picture.
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the Sound panel's Auto choice stands beside Custom equalizer and the compare hint has its own line, so they no longer meet on a TV.
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): on desktop too, subtitles stand above the control bar.
 * **Update**: [Playback contract](playback-contract.md) and [Shared player screen](playback-ui.md) (on `dev`): the engine says when media cannot be sought and counts refused seeks; the screen says both.

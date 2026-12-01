@@ -127,7 +127,11 @@ internal fun BoxScope.MenuPanel(
         }
         Menu.Audio, Menu.Subtitles, Menu.Sound -> emptyList()
         Menu.Episodes -> state.episodes?.let { list ->
-            list.items.mapIndexed { i, item -> Choice("${i + 1}.  ${item.title}", selected = i == list.index, event = PlayerEvent.PlayEpisode(item.id)) }
+            list.items.mapIndexed { i, item ->
+                // A queue's lines name the artist too.
+                val name = listOfNotNull(item.title, item.song?.artist).joinToString(" · ")
+                Choice("${i + 1}.  $name", selected = i == list.index, event = PlayerEvent.PlayEpisode(item.id))
+            }
         }.orEmpty()
     }
     val title = stringResource(
@@ -135,7 +139,7 @@ internal fun BoxScope.MenuPanel(
             Menu.Speed -> Res.string.player_speed
             Menu.Audio -> Res.string.player_audio
             Menu.Subtitles -> Res.string.player_subtitles
-            Menu.Episodes -> Res.string.player_episodes
+            Menu.Episodes -> if (state.song != null) Res.string.player_queue else Res.string.player_episodes
             Menu.Sound -> Res.string.player_sound
         },
     )

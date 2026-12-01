@@ -36,6 +36,7 @@ import com.ks.utility.playbackui.PlayerFormFactor
 import com.ks.utility.playbackui.PlayerSlots
 import com.ks.utility.playbackui.PlayerUiState
 import com.ks.utility.playbackui.ResumePrompt
+import com.ks.utility.playbackui.SongDetails
 import com.ks.utility.playbackui.SoundMode
 import com.ks.utility.playbackui.SoundState
 import com.ks.utility.playbackui.player.PlayerAction
@@ -542,6 +543,40 @@ class ScreenTest {
             screen.press(Key.DirectionRight)
             // The player turns the step into the engine's seek, which refuses and counts it.
             assertEquals(listOf<PlayerEvent>(PlayerEvent.SeekStep(forward = true)), screen.actions)
+        }
+    }
+
+    private val queue = EpisodeList(
+        listOf(
+            EpisodeItem("s1", "Monsoon Evening", song = SongDetails("Asha Rao", "First Rain")),
+            EpisodeItem("s2", "River Road", song = SongDetails("Asha Rao", "First Rain")),
+        ), 0,
+    )
+    private val song = state.copy(playback = playing.copy(hasVideo = false, subtitleTracks = emptyList(), subtitleTrackId = null), episodes = queue, marks = emptyList(), outsideSubtitles = emptyList())
+
+    @Test fun aSongDrawsItsCoverAndAMusicVideoItsPicture() {
+        for (form in PlayerFormFactor.entries) {
+            draw("song", form, song)
+            draw("song-queue", form, song, menu = Menu.Episodes)
+            draw("song-video", form, song.copy(playback = song.playback.copy(hasVideo = true)))
+        }
+        ImageComposeScene(412, 892, Density(1f)) {
+            ThemedPlayer(song, {}, PlayerConfig(PlayerFormFactor.Phone, reduceMotion = true, episodeMenu = true), PlayerSlots(video = { m, _ -> Box(m.background(Color.Black)) }), Modifier.fillMaxSize())
+        }.let { scene ->
+            var time = 0L
+            repeat(30) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+            File("build/screens").apply { mkdirs() }.resolve("phone-upright-song.png").writeBytes(checkNotNull(scene.render(time).encodeToData(EncodedImageFormat.PNG)).bytes)
+            scene.close()
+        }
+    }
+
+    @Test fun onTvASongKeepsItsControlsAndBackLeaves() {
+        Screen(PlayerFormFactor.Tv, song).use { screen ->
+            screen.frames()
+            // OK on the focused Play button, then Back, with the controls never hidden.
+            screen.press(Key.DirectionCenter)
+            screen.press(Key.Back)
+            assertEquals(listOf(PlayerEvent.TogglePlay, PlayerEvent.Close), screen.actions)
         }
     }
 

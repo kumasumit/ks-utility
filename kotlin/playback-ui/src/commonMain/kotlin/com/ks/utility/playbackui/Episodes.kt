@@ -14,7 +14,16 @@ public data class EpisodeItem(
     public val detail: String? = null,
     /** Its length, if the app knows it before it plays; 0 otherwise. */
     public val durationMs: Long = 0,
+    /**
+     * Given for a song, music video or not: the screen then shows the song controls (the list is
+     * a queue), and for one without a picture its cover, artist and album.
+     */
+    public val song: SongDetails? = null,
 )
+
+/** What a song says about itself beside its name, which is its [EpisodeItem.title]. */
+@Immutable
+public data class SongDetails(public val artist: String? = null, public val album: String? = null)
 
 /** What plays one after another, and which of them plays now. */
 @Immutable

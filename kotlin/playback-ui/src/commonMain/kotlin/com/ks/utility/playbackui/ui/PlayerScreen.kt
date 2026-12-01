@@ -223,8 +223,10 @@ private fun Player(
         if (scrollHintAt > 0) { delay(SCROLL_HINT_MS); if (fastSpeedBefore == null) hint = null }
     }
     val scroll = remember { DesktopScroll() }
-    LaunchedEffect(interaction, playback.isPlaying, appMenuOpen, scrubbing) {
-        if (playback.isPlaying && !appMenuOpen && !scrubbing) {
+    // A song without a picture leaves nothing to clear the screen for: the controls stay.
+    val cover = showsCover(state)
+    LaunchedEffect(interaction, playback.isPlaying, appMenuOpen, scrubbing, cover) {
+        if (playback.isPlaying && !appMenuOpen && !scrubbing && !cover) {
             delay(HIDE_AFTER_MS)
             controlsShown = false
         } else {
@@ -244,7 +246,7 @@ private fun Player(
     val skipShown = !question && menu == null && card == null && skipButtonShows(state.skippable, controlsShown, skipFaded)
     val offers = skipShown || card != null
     val modal = question || menu != null
-    val showControls = controlsShown && !modal && !config.inPictureInPicture && card == null
+    val showControls = (controlsShown || cover) && !modal && !config.inPictureInPicture && card == null
 
     PauseWhilePanelOpen(
         // The Sound panel plays on: its modes are judged by ear.
@@ -324,7 +326,7 @@ private fun Player(
             // The skip button alone is hidden by Back.
             form == PlayerFormFactor.Tv && skipShown && !controlsShown -> skipFaded = true
             config.fullScreen && form == PlayerFormFactor.Desktop -> send(PlayerEvent.ToggleFullScreen)
-            form == PlayerFormFactor.Tv && controlsShown && playback.isPlaying -> { controlsShown = false; skipFaded = true }
+            form == PlayerFormFactor.Tv && controlsShown && playback.isPlaying && !cover -> { controlsShown = false; skipFaded = true }
             else -> send(PlayerEvent.Close)
         }
     }
@@ -459,7 +461,12 @@ private fun Player(
         CompositionLocalProvider(LocalSubtitleBottomInset provides covered) {
             slots.video(if (small) Modifier.padding(start = 48.px, top = 48.px).size(620.px, 350.px) else Modifier.fillMaxSize(), fill)
         }
-        if (!playback.hasVideo && playback.status == PlaybackStatus.Playing) AudioOnly(playback)
+        val song = state.episodes?.current
+        if (cover && song != null) {
+            if (!config.inPictureInPicture) SongCover(song, form, upright, slots.artwork) else slots.artwork?.invoke(song, Modifier.fillMaxSize())
+        } else if (!playback.hasVideo && playback.status == PlaybackStatus.Playing) {
+            AudioOnly(playback)
+        }
         if (playback.buffering && playback.error == null && resume == null) {
             Notice(Modifier.align(Alignment.Center)) { Text(stringResource(Res.string.common_loading), color = Color.White, fontSize = 20.text) }
         }

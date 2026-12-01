@@ -81,6 +81,7 @@ import com.ks.utility.playbackui.PlayerEvent
 import com.ks.utility.playbackui.PlayerFormFactor
 import com.ks.utility.playbackui.PlayerSlots
 import com.ks.utility.playbackui.PlayerUiState
+import com.ks.utility.playbackui.SongDetails
 import com.ks.utility.playbackui.player.PlayerController
 import com.ks.utility.playbackui.player.formatPlaybackTime
 import com.ks.utility.playbackui.player.formatSpeed
@@ -111,13 +112,17 @@ internal class ControlsScope(
     val playback: PlaybackState get() = state.playback
     val list get() = state.episodes?.takeIf { it.items.size > 1 }
     val title: String get() = state.episodes?.current?.title ?: playback.media?.title.orEmpty()
+    val song: SongDetails? get() = state.song
     val detail: String? get() = state.episodes?.current?.detail
+        ?: song?.let { listOfNotNull(it.artist, it.album).joinToString(" · ").ifEmpty { null } }
+    /** A song without a picture: its cover and names fill the screen, so the controls do not repeat them. */
+    val cover: Boolean get() = showsCover(state)
 }
 
 @Composable
 internal fun ControlsScope.Controls() {
     // A phone's picture darkens to the screen's edges, past a camera cutout; the controls keep clear.
-    val dim = if (config.formFactor == PlayerFormFactor.Phone) Modifier.background(Overlay.dim.copy(alpha = 0.55f)) else Modifier
+    val dim = if (config.formFactor == PlayerFormFactor.Phone && !cover) Modifier.background(Overlay.dim.copy(alpha = 0.55f)) else Modifier
     Box(Modifier.fillMaxSize().then(dim).windowInsetsPadding(WindowInsets.safeDrawing)) {
         when (config.formFactor) {
             PlayerFormFactor.Tv -> TvControls()
@@ -136,8 +141,8 @@ private fun ControlsScope.TvControls() {
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = 48.px, end = 48.px, top = 32.px)) {
             logo?.let { Box(Modifier.padding(end = 16.px)) { it() } }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.px)) {
-                Text(title, color = Color.White, fontSize = 30.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                detail?.let { Text(it, color = Overlay.softer, fontSize = 20.text, maxLines = 1) }
+                if (!cover) Text(title, color = Color.White, fontSize = 30.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                detail?.takeUnless { cover }?.let { Text(it, color = Overlay.softer, fontSize = 20.text, maxLines = 1) }
             }
             slots.top(this, state)
             if (config.clock) {
@@ -180,7 +185,7 @@ private fun ControlsScope.Chips() {
     }
     if (config.speedMenu) Chip(formatSpeed(playback.speed), null, stringResource(Res.string.player_speed), opener(Menu.Speed)) { open(Menu.Speed) }
     if (config.episodeMenu && list != null) {
-        Chip(null, PlayerIcons.Episodes, stringResource(Res.string.player_episodes), opener(Menu.Episodes)) { open(Menu.Episodes) }
+        Chip(null, PlayerIcons.Episodes, listName(), opener(Menu.Episodes)) { open(Menu.Episodes) }
     }
 }
 
@@ -238,8 +243,11 @@ private fun Chip(
     }
 }
 
-private fun ControlsScope.hasSubtitles() = config.trackMenus &&
+private fun ControlsScope.hasSubtitles() = config.trackMenus && !cover &&
     (playback.subtitleTracks.isNotEmpty() || state.outsideSubtitles.isNotEmpty() || config.addSubtitle)
+
+@Composable
+private fun ControlsScope.listName() = stringResource(if (song != null) Res.string.player_queue else Res.string.player_episodes)
 
 /** Previous, back 10, play or pause, forward 10, next. */
 @Composable
@@ -250,7 +258,7 @@ private fun ControlsScope.Transport(
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap.px), verticalAlignment = Alignment.CenterVertically) {
         // The first episode has no Previous button; the last has no Next.
         if (list?.previous != null) {
-            RoundButton(PlayerIcons.Previous, stringResource(Res.string.player_previous), { send(PlayerEvent.Previous) }, size = small.px, iconSize = smallIcon.px, background = ends)
+            RoundButton(PlayerIcons.Previous, stringResource(if (song != null) Res.string.player_previous_song else Res.string.player_previous), { send(PlayerEvent.Previous) }, size = small.px, iconSize = smallIcon.px, background = ends)
         }
         RoundButton(PlayerIcons.Back10, pluralStringResource(Res.plurals.player_seek_back, 10, "10"), { send(PlayerEvent.SeekBy(-SEEK_STEP_MS)) }, size = small.px, iconSize = smallIcon.px, background = sides, inside = seconds)
         RoundButton(
@@ -260,7 +268,7 @@ private fun ControlsScope.Transport(
         )
         RoundButton(PlayerIcons.Forward10, pluralStringResource(Res.plurals.player_seek_forward, 10, "10"), { send(PlayerEvent.SeekBy(SEEK_STEP_MS)) }, size = small.px, iconSize = smallIcon.px, background = sides, inside = seconds)
         if (list?.next != null) {
-            RoundButton(PlayerIcons.Next, stringResource(Res.string.player_next), { send(PlayerEvent.Next) }, size = small.px, iconSize = smallIcon.px, background = ends)
+            RoundButton(PlayerIcons.Next, stringResource(if (song != null) Res.string.player_next_song else Res.string.player_next), { send(PlayerEvent.Next) }, size = small.px, iconSize = smallIcon.px, background = ends)
         }
     }
 }
@@ -271,6 +279,9 @@ internal val UPRIGHT_BELOW = 600.dp
 /** Upright: where the play buttons stand above the seek bar, and how much of the bottom the controls then take. */
 private val UPRIGHT_BUTTONS_BOTTOM = 100.dp
 internal val UPRIGHT_CONTROLS_HEIGHT = 180.dp
+
+/** On its side, over a song's cover: where the play buttons stand above the seek bar. */
+private val LOW_BUTTONS_BOTTOM = 76.dp
 
 /** How tall a phone's seek bar is to the finger. */
 private val TOUCH_HEIGHT = 48.dp
@@ -287,6 +298,7 @@ private fun ControlsScope.PhoneControls() {
         val upright = wide < UPRIGHT_BELOW
         val name: @Composable (Modifier) -> Unit = { m ->
             Column(m) {
+                if (cover) return@Column
                 Text(title, color = Color.White, fontSize = 16.text, fontWeight = FontWeight.SemiBold, maxLines = if (upright) 2 else 1, overflow = TextOverflow.Ellipsis)
                 detail?.let { Text(it, color = Overlay.softer, fontSize = 12.text, maxLines = 1) }
             }
@@ -303,19 +315,20 @@ private fun ControlsScope.PhoneControls() {
             if (config.speedMenu) {
                 Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 48.dp, fontSize = 15.text, background = Color.Transparent, padding = 10.dp)
             }
-            if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, stringResource(Res.string.player_episodes), { open(Menu.Episodes) })
+            if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, listName(), { open(Menu.Episodes) })
         }
         if (upright) {
             name(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 4.dp))
             PhoneChoices(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp), Alignment.Start)
         }
-        if (config.gestures) {
+        if (config.gestures && !cover) {
             Text(stringResource(Res.string.player_double_tap), Modifier.padding(start = 24.dp, top = 12.dp), color = Overlay.softer, fontSize = 12.text)
         }
         }
         // Held upright the picture is in the middle, subtitles and all: the buttons go below it.
+        // Held upright, or over a song's cover, the middle is taken: the buttons go below it.
         Transport(
-            if (upright) Modifier.align(Alignment.BottomCenter).padding(bottom = UPRIGHT_BUTTONS_BOTTOM) else Modifier.align(Alignment.Center), small = if (upright) 52 else 64, smallIcon = if (upright) 26 else 30,
+            if (upright || cover) Modifier.align(Alignment.BottomCenter).padding(bottom = if (upright) UPRIGHT_BUTTONS_BOTTOM else LOW_BUTTONS_BOTTOM) else Modifier.align(Alignment.Center), small = if (upright) 52 else 64, smallIcon = if (upright) 26 else 30,
             large = if (upright) 68 else 76, largeIcon = if (upright) 30 else 34, gap = if (upright) 12 else 28,
             largeFilled = true, ends = Color.Transparent, seconds = null,
         )
@@ -339,7 +352,7 @@ private fun ControlsScope.DesktopControls() {
                 logo?.let { Box(Modifier.padding(start = 8.dp)) { it() } }
             }
             Text(
-                listOfNotNull(title, detail).joinToString(" · "), Modifier.align(Alignment.Center).padding(horizontal = 180.dp),
+                if (cover) "" else listOfNotNull(title, detail).joinToString(" · "), Modifier.align(Alignment.Center).padding(horizontal = 180.dp),
                 color = Overlay.soft, fontSize = 14.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { slots.top(this, state) }
@@ -375,7 +388,7 @@ private fun ControlsScope.DesktopControls() {
                     if (config.speedMenu) {
                         Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 8.dp)
                     }
-                    if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, stringResource(Res.string.player_episodes), { open(Menu.Episodes) })
+                    if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, listName(), { open(Menu.Episodes) })
                     if (config.fullScreenButton) {
                         PlayerControlButton(
                             if (config.fullScreen) PlayerIcons.ExitFullScreen else PlayerIcons.FullScreen,

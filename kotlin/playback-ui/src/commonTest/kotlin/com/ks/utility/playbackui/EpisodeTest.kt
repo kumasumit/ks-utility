@@ -28,8 +28,8 @@ private val intro = PlaybackMark(MarkKind.Intro, 58_000, 148_000, MarkSource.Cha
 private val credits = PlaybackMark(MarkKind.Credits, 540_000, LENGTH)
 
 /** Three episodes whose navigator opens them in the engine. */
-private class Show(val engine: FakeEngine, count: Int = 3) : EpisodeNavigator {
-    private val items = (1..count).map { EpisodeItem("e$it", "Episode $it") }
+private class Show(val engine: FakeEngine, count: Int = 3, song: SongDetails? = null) : EpisodeNavigator {
+    private val items = (1..count).map { EpisodeItem("e$it", "Episode $it", song = song) }
     override val episodes = MutableStateFlow<EpisodeList?>(EpisodeList(items, 0))
     override fun play(id: String) {
         val i = items.indexOfFirst { it.id == id }
@@ -41,9 +41,9 @@ private class Show(val engine: FakeEngine, count: Int = 3) : EpisodeNavigator {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EpisodeTest {
-    private class Setup(val scope: TestScope, count: Int, marks: List<PlaybackMark>, var settings: EpisodeSettings) {
+    private class Setup(val scope: TestScope, count: Int, marks: List<PlaybackMark>, var settings: EpisodeSettings, song: SongDetails?) {
         val engine = FakeEngine()
-        val show = Show(engine, count)
+        val show = Show(engine, count, song)
         val log = PlayerDebugLog()
         val holder = PlayerStateHolder(
             engine, scope.backgroundScope, show, { flowOf(marks) }, { settings }, log, { ResumePolicy.Ask }, null, null, null,
@@ -61,9 +61,40 @@ class EpisodeTest {
 
     private fun episodes(
         count: Int = 3, marks: List<PlaybackMark> = listOf(intro, credits), settings: EpisodeSettings = EpisodeSettings(),
+        song: SongDetails? = null,
         test: Setup.() -> Unit,
     ) = runTest {
-        Setup(this, count, marks, settings).apply { runCurrent(); show.play("e1"); runCurrent(); test() }
+        Setup(this, count, marks, settings, song).apply { runCurrent(); show.play("e1"); runCurrent(); test() }
+    }
+
+    @Test fun aQueueOfSongsPlaysOnAtEachEndWithoutMarksCardOrQuestion() = episodes(count = 5, song = SongDetails("Asha Rao")) {
+        at(60_000)
+        assertNull(ui.skippable)
+        at(LENGTH - 5_000)
+        assertNull(ui.nextEpisode)
+        for (next in 2..5) {
+            at(LENGTH, PlaybackStatus.Ended)
+            assertEquals("e$next", episode)
+            at(1_000)
+            assertFalse(ui.askStillWatching)
+        }
+        // The last one stays where it ended.
+        at(LENGTH, PlaybackStatus.Ended)
+        assertEquals("e5", episode)
+    }
+
+    @Test fun aSongDoesNotTakeTheOldSongsEndForItsOwnAndStaysWhenAutoPlayIsOff() = episodes(song = SongDetails()) {
+        // The list moves to the next song while the engine still reports the last one ended.
+        at(LENGTH, PlaybackStatus.Ended)
+        assertEquals("e2", episode)
+        show.episodes.value = show.episodes.value!!.copy(index = 2)
+        at(LENGTH, PlaybackStatus.Ended)
+        assertEquals("e3", episode)
+        settings = EpisodeSettings(playNextAutomatically = false)
+        show.play("e1"); scope.runCurrent()
+        at(1_000)
+        at(LENGTH, PlaybackStatus.Ended)
+        assertEquals("e1", episode)
     }
 
     @Test fun skipIntroShowsInsideTheIntroAndJumpsToItsEnd() = episodes {
