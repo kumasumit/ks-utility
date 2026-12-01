@@ -6,6 +6,9 @@ package com.ks.utility.playbackui.player
  */
 internal enum class PlayerAction {
     TogglePlay,
+    /** A key that only plays, or only pauses: nothing when that is so already. */
+    Play,
+    Pause,
     SeekBack,
     SeekForward,
     SeekBackLong,

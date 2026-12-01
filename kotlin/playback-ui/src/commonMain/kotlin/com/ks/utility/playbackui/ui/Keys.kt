@@ -12,7 +12,10 @@ import com.ks.utility.playbackui.player.PlayerAction
  */
 internal fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boolean = false): PlayerAction? {
     when (key) {
-        Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> return PlayerAction.TogglePlay
+        Key.MediaPlayPause -> return PlayerAction.TogglePlay
+        // A headset or the system may send Play while playing; it must not pause.
+        Key.MediaPlay -> return PlayerAction.Play
+        Key.MediaPause -> return PlayerAction.Pause
         Key.MediaFastForward -> return PlayerAction.SeekForward
         Key.MediaRewind -> return PlayerAction.SeekBack
         Key.Escape, Key.Back -> return PlayerAction.Back

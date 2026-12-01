@@ -475,6 +475,22 @@ class ScreenTest {
         }
     }
 
+    @Test fun theMediaPlayKeyOnlyPlaysAndThePauseKeyOnlyPauses() {
+        val paused = state.copy(playback = playing.copy(status = PlaybackStatus.Paused))
+        for (form in PlayerFormFactor.entries) {
+            for ((shown, acting, idle) in listOf(Triple(state, Key.MediaPause, Key.MediaPlay), Triple(paused, Key.MediaPlay, Key.MediaPause))) {
+                Screen(form, shown).use { screen ->
+                    screen.frames()
+                    screen.press(idle)
+                    assertEquals(emptyList<PlayerEvent>(), screen.actions, "$idle on $form")
+                    screen.press(acting)
+                    screen.press(Key.MediaPlayPause)
+                    assertEquals(listOf<PlayerEvent>(PlayerEvent.TogglePlay, PlayerEvent.TogglePlay), screen.actions, "$acting on $form")
+                }
+            }
+        }
+    }
+
     @Test fun theFitAndFillButtonIsThereWhereverThereIsAPicture() {
         val musicVideo = song.copy(playback = song.playback.copy(hasVideo = true))
         // Where the button stands on each screen.

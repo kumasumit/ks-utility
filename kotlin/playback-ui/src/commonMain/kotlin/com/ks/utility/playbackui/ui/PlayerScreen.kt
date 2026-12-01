@@ -126,6 +126,8 @@ internal class DesktopScroll {
 /** The event a key's [action] stands for; null for what the screen does itself and volume keys on TV. */
 internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: PlayerFormFactor): PlayerEvent? = when (action) {
     PlayerAction.TogglePlay -> PlayerEvent.TogglePlay
+    PlayerAction.Play -> PlayerEvent.TogglePlay.takeIf { playback.status != PlaybackStatus.Playing }
+    PlayerAction.Pause -> PlayerEvent.TogglePlay.takeIf { playback.status == PlaybackStatus.Playing }
     PlayerAction.SeekBack -> PlayerEvent.SeekStep(forward = false)
     PlayerAction.SeekForward -> PlayerEvent.SeekStep(forward = true)
     PlayerAction.SeekBackLong -> PlayerEvent.SeekBy(-PlayerController.SEEK_LONG_STEP_MS)
