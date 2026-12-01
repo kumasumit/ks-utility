@@ -1,5 +1,6 @@
 # 2026-12-01
 
+* **Update**: [App updates](app-update.md) and [Release workflow](release-workflow.md) (on `dev`): the suite's two update keys are in `DesktopInstaller`; the secret is `KS_UPDATE_KEY`; without it a release goes out unsigned.
 * **Update**: [App updates](app-update.md) and [Release workflow](release-workflow.md) (on `dev`): signed updates: the release workflow signs `SHA256SUMS`, and a Mac app installs the update itself.
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): songs on the shared player (U21): song controls and a queue, music videos as video, a cover view for songs without a picture.
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the Sound panel's Auto choice stands beside Custom equalizer and the compare hint has its own line, so they no longer meet on a TV.

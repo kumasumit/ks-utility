@@ -32,10 +32,13 @@ class DesktopInstaller(
     enum class Opened { MAC, WINDOWS }
 
     /**
-     * What an app trusts: the update key's public keys ([UpdateSignature.check]; the one in use
-     * and a spare), its own macOS bundle ID, and the version it runs.
+     * What an app trusts: the update key's public keys ([UpdateSignature.check]), its own macOS
+     * bundle ID, and the version it runs.
      */
-    class Trust(val publicKeys: List<String>, val bundleId: String, val currentVersion: String)
+    class Trust(val publicKeys: List<String>, val bundleId: String, val currentVersion: String) {
+        /** What a KS-Suite app trusts: the suite's keys ([SUITE_PUBLIC_KEYS]). */
+        constructor(bundleId: String, currentVersion: String) : this(SUITE_PUBLIC_KEYS, bundleId, currentVersion)
+    }
 
     /** Why an update was not installed in place but handed to the system as [open] does. */
     enum class Why {
@@ -175,6 +178,16 @@ class DesktopInstaller(
 
         /** How long the Mac app shows that it installs before it quits to be replaced (1.5 s). */
         const val INSTALL_QUIT_AFTER_MS = 1_500L
+
+        /**
+         * The public keys of the KS-Suite update key, the one in use and the spare (made
+         * 2026-12-01); a release signed by either is accepted. Public: the private keys are the
+         * owner's (specs/release-workflow.md, "Update signature").
+         */
+        val SUITE_PUBLIC_KEYS: List<String> = listOf(
+            "MCowBQYDK2VwAyEA6mIx9vHeHPRrm15yIMKhVJW+t8bbUAa0FVx5/gkKxRQ=",
+            "MCowBQYDK2VwAyEAtrGyXoLmofDh0lzNt4J4FGHUqG8mdovcIqk6W1UnWwA=",
+        )
 
         /** The command that starts a Windows installer. */
         fun windowsCommand(file: File): List<String> =

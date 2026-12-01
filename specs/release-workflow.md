@@ -291,7 +291,7 @@ From `v0.20.0` (the owner's decision, 2026-11-29: a release must never need a pr
 | builds | The files, from the tagged commit. From `v0.23.0` the Kotlin `mac` job also runs the macOS checks below on the dmg it built ([macOS runners](#macos-runners)) | no |
 | `draft` | Exactly the expected files, `SHA256SUMS`, build-provenance attestations, a **draft** release (a draft of an earlier run is replaced; a published release stops the run). The draft is **never downloaded**: the files as built are verified, and GitHub's digest of every draft file must be theirs | the release |
 | `verify-release`, `verify-windows` (Tauri: also `verify-mac`) | The checks below, by `typescript/tools/release-verify.mjs` | no |
-| `publish` | Environment `production` (the owner's approval). The draft must still hold exactly the verified files; with `update-public-keys`, `SHA256SUMS.sig` is signed and attached ([update signature](#update-signature)); it is published (a plain tag as the latest release, a platform tag not); then the releases API must show it published, not a draft or pre-release, and the latest if the tag is plain | the release |
+| `publish` | Environment `production` (the owner's approval). The draft must still hold exactly the verified files; with `KS_UPDATE_KEY`, `SHA256SUMS.sig` is signed and attached ([update signature](#update-signature)); it is published (a plain tag as the latest release, a platform tag not); then the releases API must show it published, not a draft or pre-release, and the latest if the tag is plain | the release |
 | `baseline` | After `publish`: attaches `download-baseline.json` ([download counts](#download-counts)) | the release |
 | `discard` | A failed or cancelled draft or verification deletes the draft. The tag stays | the release |
 
@@ -352,18 +352,17 @@ A Tauri app passes the same input to the check, checks out its `production-commi
 A DEV build (a manual run without `production-commit`) runs the same verify jobs on its own files; every problem is a warning, so a DEV build's expected differences (its ID, name and version) show there. Nothing is attested, drafted or published. Publishing itself first runs on a real tag.
 
 ## Update signature
-For [signed updates](app-update.md#signed-updates). A caller gives `update-public-keys` (the public keys its app carries, separated by spaces) and passes the secret `UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}`. Without the input nothing changes.
+For [signed updates](app-update.md#signed-updates). The secret `KS_UPDATE_KEY` (Ed25519, PKCS#8 PEM, unencrypted) is a secret of the app repository's environment `production`, and the caller passes it: `KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}`.
 
-- `publish`, after the approval and after the draft is checked unchanged, signs the verified `SHA256SUMS` (`typescript/tools/update-sign.mjs`) when the release has desktop files, attaches `SHA256SUMS.sig` to the draft and publishes. It is the one file publishing adds. A missing key, or one that belongs to none of the app's public keys, stops the run before anything is published.
+- `publish`, after the approval and after the draft is checked unchanged, signs the verified `SHA256SUMS` (`typescript/tools/update-sign.mjs`) when the release has desktop files, attaches `SHA256SUMS.sig` to the draft and publishes. It is the one file publishing adds.
+- Without the secret, or when the app's ks-utility pin is from before signing, the release is published unsigned, with a warning and a line in the run's summary; apps then hand it to the system (drag install).
+- A key that does not belong to the suite's public keys (or to `update-public-keys`, only for an app with keys of its own) stops the run before anything is published: the apps would refuse that release.
 - A production rehearsal tries the key the same way on a stand-in file, right after its approval.
-- The step that holds the key holds no token. The key is never printed or written to a file.
+- The step that holds the key holds no token. The key is never printed or written to a file. A DEV build never reads it.
 
-**The owner sets up, once** (the key must never be in a repository or a chat):
-1. In a folder outside every repository: `node <ks-utility>/typescript/tools/update-sign.mjs keygen ks-update.pem`, and again for `ks-update-spare.pem`. Each prints its public key; the two public keys go into the apps (they are not secret).
-2. Keep both `.pem` files in a password manager or an offline backup. The spare is stored nowhere else.
-3. In each app repository that releases a Mac app: the environment `production` (with the owner as required reviewer) and its secret: `gh secret set UPDATE_SIGNING_KEY --env production --repo kumasumit/<app> < ks-update.pem`. Set it on the environment, not the repository, so only an approved job can read it.
+**Keys** (owner, 2026-12-01): made by the owner with `ks-suite-private/scripts/make-update-keys.sh`, which set `KS_UPDATE_KEY` in the `production` environment of ks-streamflix and ks-jaiplayer and keeps both private keys encrypted on the owner's Mac (to be copied to an offline backup). A new Mac app repository needs the secret set the same way. To use the spare: set it as the secret; installed apps accept it.
 
-Not yet tried: whether the environment's secret reaches the shared workflow's job from a caller that passes it as above (GitHub documents that the environment's secret is used); the first production rehearsal with the input shows it.
+Tested with throwaway keys and with the secret missing (the publishing step's script, run in the tests). Not yet run on GitHub: whether the environment's secret reaches the shared workflow's job (GitHub documents that the environment's secret is used); the first production rehearsal or release shows it.
 
 ## Faster DEV builds
 From `v0.21.0`. A DEV build is made to be quick; no check, signing step or verification is left out. These shortcuts leave a release and a production rehearsal as they are.

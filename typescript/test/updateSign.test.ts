@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error: a plain JavaScript tool
-import { accepted, publicKeyText, signed } from "../tools/update-sign.mjs";
+import { accepted, publicKeyText, signed, SUITE_PUBLIC_KEYS } from "../tools/update-sign.mjs";
 
+const root = fileURLToPath(new URL("../../", import.meta.url));
 const tool = fileURLToPath(new URL("../tools/update-sign.mjs", import.meta.url));
 const pem = () => generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+const throwaway = pem();
 const data = Buffer.from("0".repeat(64) + "  app-v1.1.0-macos-arm64.dmg\n");
 
 test("the signature the Kotlin updater is tested with is accepted here too", () => {
@@ -43,12 +45,60 @@ test("keygen writes a private file once and prints only the public key; sign rea
     const sums = join(dir, "SHA256SUMS");
     writeFileSync(sums, data);
     const keys = ["--public-keys", printed];
-    execFileSync(process.execPath, [tool, "sign", sums, sums + ".sig", ...keys], { env: { ...process.env, UPDATE_SIGNING_KEY: key } });
+    execFileSync(process.execPath, [tool, "sign", sums, sums + ".sig", ...keys], { env: { ...process.env, KS_UPDATE_KEY: key } });
     execFileSync(process.execPath, [tool, "verify", sums, sums + ".sig", ...keys]);
-    const unset = spawnSync(process.execPath, [tool, "sign", sums, sums + ".sig", ...keys], { env: { ...process.env, UPDATE_SIGNING_KEY: "" }, encoding: "utf8" });
+    const unset = spawnSync(process.execPath, [tool, "sign", sums, sums + ".sig", ...keys], { env: { ...process.env, KS_UPDATE_KEY: "" }, encoding: "utf8" });
     assert.equal(unset.status, 1);
-    assert.match(unset.stderr, /UPDATE_SIGNING_KEY is not set/);
+    assert.match(unset.stderr, /KS_UPDATE_KEY is not set/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the tool and the Kotlin updater hold the same two suite keys", () => {
+  const kotlin = readFileSync(join(root, "kotlin/utility-app-update/src/main/kotlin/com/ks/utility/appupdate/DesktopInstaller.kt"), "utf8");
+  const held = [...kotlin.matchAll(/"(MCowBQYDK2VwAyEA[A-Za-z0-9+/]+=)"/g)].map((m) => m[1]);
+  assert.deepEqual(held, SUITE_PUBLIC_KEYS.split(" "));
+  assert.equal(held.length, 2);
+  // Each is a readable Ed25519 key, and a stranger's signature is not accepted.
+  assert.ok(!accepted(data, signed(data, throwaway, publicKeyText(throwaway)), SUITE_PUBLIC_KEYS));
+});
+
+/** The publishing job's signing step, run as the workflow would. */
+function signingStep(env: Record<string, string>, tools = true) {
+  const workflow = readFileSync(join(root, ".github/workflows/kotlin-app-release.yml"), "utf8");
+  const step = workflow.slice(workflow.indexOf("      - name: Sign SHA256SUMS\n"), workflow.indexOf("      - name: Attach the signature\n"));
+  const script = step.slice(step.indexOf("        run: |\n") + "        run: |\n".length).split("\n").map((line) => line.slice(10)).join("\n");
+  const dir = mkdtempSync(join(tmpdir(), "ks-step-"));
+  mkdirSync(join(dir, "release/meta"), { recursive: true });
+  writeFileSync(join(dir, "release/meta/SHA256SUMS"), data);
+  if (tools) symlinkSync(root, join(dir, "ks-utility-tools"));
+  const summary = join(dir, "summary");
+  const run = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH!, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, KS_UPDATE_KEY: "", KEYS: "", ...env },
+  });
+  const file = join(dir, "release/meta/SHA256SUMS.sig");
+  const result = { status: run.status, out: run.stdout + run.stderr, signature: existsSync(file) ? readFileSync(file, "utf8") : null, summary: existsSync(summary) ? readFileSync(summary, "utf8") : "" };
+  rmSync(dir, { recursive: true, force: true });
+  return result;
+}
+
+test("the publishing step signs with the key, and releases unsigned without it", { skip: process.platform === "win32" }, () => {
+  const keys = publicKeyText(throwaway);
+  const done = signingStep({ KS_UPDATE_KEY: throwaway, KEYS: keys });
+  assert.equal(done.status, 0, done.out);
+  assert.ok(accepted(data, done.signature!, keys));
+  assert.ok(!done.out.includes("PRIVATE"));
+  const missing = signingStep({});
+  assert.equal(missing.status, 0, missing.out);
+  assert.equal(missing.signature, null);
+  assert.match(missing.summary, /not signed: no KS_UPDATE_KEY/);
+  const old = signingStep({ KS_UPDATE_KEY: throwaway }, false);
+  assert.equal(old.status, 0, old.out);
+  assert.match(old.summary, /pin cannot sign/);
+  // A key the apps do not carry stops the publishing: here the suite's keys, by default.
+  const foreign = signingStep({ KS_UPDATE_KEY: throwaway });
+  assert.notEqual(foreign.status, 0);
+  assert.equal(foreign.signature, null);
+  assert.ok(!foreign.out.includes("PRIVATE"));
 });

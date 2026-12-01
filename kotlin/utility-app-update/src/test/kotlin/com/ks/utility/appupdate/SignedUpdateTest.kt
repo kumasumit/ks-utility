@@ -67,6 +67,17 @@ class SignedUpdateTest {
         assertEquals(UpdateSignature.Check.VALID, UpdateSignature.check(bytes, NODE_SIGNATURE, listOf(NODE_PUBLIC_KEY)))
     }
 
+    @Test fun aSuiteAppTrustsTheSuitesTwoKeysAndNoOther() {
+        val suite = DesktopInstaller.Trust(ID, "1.0.0")
+        assertEquals(2, suite.publicKeys.toSet().size)
+        assertEquals(DesktopInstaller.SUITE_PUBLIC_KEYS, suite.publicKeys)
+        for (key in suite.publicKeys) {
+            // Readable keys: a stranger's signature is judged, and refused.
+            assertEquals(UpdateSignature.Check.INVALID, UpdateSignature.check(ByteArray(1), sign(ByteArray(1)), listOf(key)))
+            java.security.KeyFactory.getInstance("Ed25519").generatePublic(java.security.spec.X509EncodedKeySpec(Base64.getDecoder().decode(key)))
+        }
+    }
+
     @Test fun theChecksumIsTheOneListedForTheName() {
         val a = "a".repeat(64)
         val b = "B".repeat(64)

@@ -92,7 +92,7 @@ Mac apps install their own updates (the owner, 2026-11-30; the suite's [versioni
 The app downloads three assets of the release, each checked against GitHub's digest as usual: the `.dmg` (keeping its name), `SHA256SUMS` and `SHA256SUMS.sig` (`release.find { it == UpdateSignature.SUMS_NAME }`, `SIGNATURE_NAME`). Then, off the interface's thread:
 
 ```kotlin
-val trust = DesktopInstaller.Trust(listOf(KEY, SPARE_KEY), "com.ks.app", currentVersion)
+val trust = DesktopInstaller.Trust("com.ks.app", currentVersion) // the suite's keys
 when (val result = DesktopInstaller("KS App", beforeQuit = ::save).install(dmg, sumsBytes, signatureTextOrNull, trust)) {
     DesktopInstaller.Installation.Installing -> // show common.appUpdate.installing; the app quits in 1.5 s
     is DesktopInstaller.Installation.Handed -> // show openedMacCloses or openedWindows, by result.how
@@ -103,7 +103,8 @@ when (val result = DesktopInstaller("KS App", beforeQuit = ::save).install(dmg, 
 - **Refused** (nothing is opened or changed): the signature is by neither key; the file's SHA-256 is not the one signed for its name; on a Mac, the app in the image has another bundle ID, or its `CFBundleShortVersionString` is not higher than the running app's (an old signed release cannot be played again).
 - **In place** (Mac): the image is mounted out of sight, the new app is copied beside the running one (`ditto`), its quarantine mark is removed, and after the app has quit a script moves the old app aside, moves the new one in and opens it; if either fails, the old app is put back and opened. The old copy is deleted once the new one opened.
 - **Handed to the system** instead, as `open` does, with Gatekeeper's check (`Installation.Handed.why`): no signature (releases made before signing), a runtime without Ed25519, a DEV build, a program not run from an app bundle, the app on a read-only disk image or translocated, the app or its folder not writable, and **Windows** after the checks (it shows its installer).
-- **The app's part:** two public keys in its code (the key in use and a spare, so a lost or leaked key can be replaced without every user installing by hand); the JDK module `jdk.crypto.ec` in `nativeDistributions { modules(…) }` (JDK 17: without it nothing can be checked and every update is handed to the system); `update-public-keys` and the secret in its release caller. A version already installed cannot install itself until it carries this code: the first signed version arrives by the drag install.
+- **Keys:** the suite's two public keys, the one in use and a spare, are in `DesktopInstaller.SUITE_PUBLIC_KEYS`, so a lost or leaked key can be replaced without every user installing by hand; a signature by either is accepted.
+- **The app's part:** the JDK module `jdk.crypto.ec` in `nativeDistributions { modules(…) }` (JDK 17: without it nothing can be checked and every update is handed to the system); the secret `KS_UPDATE_KEY` passed in its release caller. A version already installed cannot install itself until it carries this code: the first signed version arrives by the drag install.
 - **What the signature protects:** corrupted or swapped files and leaked tokens, not a takeover of the owner's GitHub account (the owner chose signing in CI).
 - **Android and Google TV** are unchanged: the system installer asks. **Windows** still shows its installer; installing there without it was not built or tried.
 

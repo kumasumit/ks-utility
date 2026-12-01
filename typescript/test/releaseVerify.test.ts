@@ -247,13 +247,16 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
     const publish = all.get("publish")!.replace('gh release upload "$KS_TAG" release/meta/SHA256SUMS.sig --clobber', "");
     assert.doesNotMatch(publish, /upload-artifact|gradlew|gh release (create|upload)/, `${name}: nothing is rebuilt or replaced`);
     // The update key: only behind the approval, and never in a step that also holds a token.
+    let held = 0;
     for (const [job, text] of all) {
       for (const step of text.split("\n      - ")) {
-        if (!step.includes("secrets.UPDATE_SIGNING_KEY")) continue;
+        if (!step.includes("secrets.KS_UPDATE_KEY")) continue;
+        held++;
         assert.ok(job === "approve" || job === "publish", `${name} ${job} reads the update key`);
         assert.doesNotMatch(step, /GH_TOKEN|github\.token|upload/, `${name} ${job}: the key's step only signs`);
       }
     }
+    assert.equal(held, name.startsWith("kotlin") ? 2 : 0, `${name}: the rehearsal and the publishing step hold the key`);
     assert.match(all.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published/);
     assert.match(all.get("discard")!, /gh release delete/);
     // A production rehearsal: its draft has its own name, is always deleted, and publishing needs a tag.
