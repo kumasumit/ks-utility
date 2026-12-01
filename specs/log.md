@@ -1,3 +1,7 @@
+# 2026-12-01
+
+* **Update**: [Playback contract](playback-contract.md) "Seeking" (on `dev`): Android seeks Matroska files that name their Cues only in a chained SeekHead.
+
 # 2026-11-30
 
 * **Creation**: [Progress](progress.md): the checkpoint after `v0.22.0`, with phase 2's list.

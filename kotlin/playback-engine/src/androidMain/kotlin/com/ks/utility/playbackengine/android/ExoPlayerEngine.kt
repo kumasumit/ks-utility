@@ -116,6 +116,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             }
         }.setEnableDecoderFallback(true).setMediaCodecSelector(brokenDecoders.selector),
     )
+        .setMediaSourceFactory(DefaultMediaSourceFactory(context.applicationContext, SeekableExtractorsFactory()))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,
@@ -344,7 +345,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     private fun pinnedSourcesFor(pins: Set<ServerPin>, headers: Map<String, String>): MediaSource.Factory {
         val http = PinnedHttp(pins)
         val sources = DefaultDataSource.Factory(context, DataSource.Factory { PinnedDataSource(http, headers) })
-        return DefaultMediaSourceFactory(sources)
+        return DefaultMediaSourceFactory(sources, SeekableExtractorsFactory())
     }
 
     private fun setItem(item: MediaItem, positionMs: Long) {

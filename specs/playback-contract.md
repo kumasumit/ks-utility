@@ -75,6 +75,20 @@ engine sets none of its own (`timedOut` stays false there).
 
 An audio failure alone is not an error: see `audioNotice`.
 
+## Seeking
+
+On Android and Google TV, a Matroska file whose first SeekHead names only a second, chained
+SeekHead, which names the Cues (mkvmerge writes such files), can be sought: the engine reads that
+SeekHead before Media3 reads the file and hands it the Cues' position. Media3 1.11.1 and
+1.12.0-rc01 read the first SeekHead only and call such a file unseekable; upstream pull requests
+for this were open on 2026-12-01 (androidx/media 3588 among them). The wrapper
+(`ChainedCues.kt`) goes when a Media3 release does it. Up to four chained SeekHeads are followed,
+nothing outside the file is read, and files of unknown length, or whose first SeekHead names the
+Cues, are read as before. The test file
+`src/desktopTest/resources/matroska/chained-seekheads.mkv` is made by
+`tools/chain-seekheads.mjs`; checked 2026-12-01 on the API 36 phone emulator: the old build went
+back to the start on a seek, the new one seeks and resumes at a saved position.
+
 ## Capability report
 
 `PlayerEngine.capabilities()` returns `PlaybackCapabilities`:
