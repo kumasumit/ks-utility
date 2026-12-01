@@ -102,3 +102,35 @@ test("the publishing step signs with the key, and releases unsigned without it",
   assert.equal(foreign.signature, null);
   assert.ok(!foreign.out.includes("PRIVATE"));
 });
+
+/** An openssl that makes Ed25519 keys (the Mac's own LibreSSL does not). */
+const openssl = ["openssl", "/opt/homebrew/bin/openssl"].find((path) => spawnSync(path, ["genpkey", "-algorithm", "ed25519"]).status === 0);
+
+// The suite's keys are made with openssl (ks-suite-private/scripts/make-update-keys.sh).
+test("a key made by openssl signs, and its public key in base64 DER accepts the signature", { skip: openssl === undefined && process.platform !== "linux" }, () => {
+  assert.ok(openssl, "no openssl with Ed25519");
+  const dir = mkdtempSync(join(tmpdir(), "ks-openssl-"));
+  try {
+    const file = join(dir, "key.pem");
+    execFileSync(openssl, ["genpkey", "-algorithm", "ed25519", "-out", file]);
+    const der = execFileSync(openssl, ["pkey", "-in", file, "-pubout", "-outform", "DER"]);
+    assert.equal(der.length, 44);
+    const publicKey = der.toString("base64");
+    const key = readFileSync(file, "utf8");
+    assert.match(key, /^-----BEGIN PRIVATE KEY-----/);
+    const sums = join(dir, "SHA256SUMS");
+    writeFileSync(sums, data);
+    execFileSync(process.execPath, [tool, "sign", sums, sums + ".sig", "--public-keys", publicKey], { env: { ...process.env, KS_UPDATE_KEY: key } });
+    assert.ok(accepted(data, readFileSync(sums + ".sig", "utf8"), publicKey));
+    // openssl agrees with the signature.
+    writeFileSync(join(dir, "sig.bin"), Buffer.from(readFileSync(sums + ".sig", "utf8").trim(), "base64"));
+    writeFileSync(join(dir, "pub.der"), der);
+    execFileSync(openssl, ["pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER", "-inkey", join(dir, "pub.der"), "-in", sums, "-sigfile", join(dir, "sig.bin")]);
+    // What keygen makes for a later rotation has the same two forms.
+    const own = join(dir, "own.pem");
+    const printed = execFileSync(process.execPath, [tool, "keygen", own], { encoding: "utf8" }).trim();
+    assert.equal(execFileSync(openssl, ["pkey", "-in", own, "-pubout", "-outform", "DER"]).toString("base64"), printed);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

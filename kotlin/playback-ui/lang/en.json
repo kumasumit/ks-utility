@@ -56,6 +56,7 @@
   "player.resumeFrom": "Resume from {time}",
   "player.startOver": "Start over",
   "player.stoppedAt": "You stopped at {position} of {duration}",
+  "player.resumeHint.startOver": "OK starts over · Back returns to the list",
   "player.resumeHint": "OK resumes · Back returns to the list",
   "player.pausedAt": "Paused at the start of {title}",
   "player.keepWatching": "Keep watching",

@@ -1,5 +1,10 @@
 package com.ks.utility.playbackui.ui
 
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -88,14 +93,23 @@ internal fun ResumeQuestion(prompt: ResumePrompt, title: String, detail: String?
                     )
                 }
             }
+            // TV: the hint names what OK does on the button that has the focus.
+            var startOverFocused by remember { mutableStateOf(false) }
             Row(horizontalArrangement = Arrangement.spacedBy(20.px)) {
                 Pill(
                     stringResource(Res.string.player_resume_from, formatPlaybackTime(prompt.positionMs)), { send(PlayerEvent.Resume) },
                     Modifier.focusRequester(focus), icon = PlayerIcons.Play, height = 72.px, fontSize = 24.text, padding = 32.px,
                 )
-                Pill(stringResource(Res.string.player_start_over), { send(PlayerEvent.StartOver) }, icon = PlayerIcons.Back10, height = 72.px, fontSize = 24.text, padding = 32.px)
+                Pill(
+                    stringResource(Res.string.player_start_over), { send(PlayerEvent.StartOver) },
+                    Modifier.onFocusChanged { startOverFocused = it.hasFocus },
+                    icon = PlayerIcons.Back10, height = 72.px, fontSize = 24.text, padding = 32.px,
+                )
             }
-            if (form == PlayerFormFactor.Tv) Text(stringResource(Res.string.player_resume_hint), color = Overlay.faint, fontSize = 16.text)
+            if (form == PlayerFormFactor.Tv) {
+                val hint = if (startOverFocused) Res.string.player_resume_hint_start_over else Res.string.player_resume_hint
+                Text(stringResource(hint), color = Overlay.faint, fontSize = 16.text)
+            }
         }
     }
 }

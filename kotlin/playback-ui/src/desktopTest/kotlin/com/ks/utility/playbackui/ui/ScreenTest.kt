@@ -137,6 +137,11 @@ class ScreenTest {
         override fun close() = scene.close()
     }
 
+    private fun save(name: String, image: org.jetbrains.skia.Image) {
+        val png = checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes
+        File("build/screens").apply { mkdirs() }.resolve("$name.png").writeBytes(png)
+    }
+
     private fun draw(name: String, form: PlayerFormFactor, state: PlayerUiState, menu: Menu? = null, help: Boolean = false, equalizer: Boolean = false) =
         Screen(form, state, menu, help, equalizer).use { screen ->
             val image = screen.frames(60)
@@ -487,6 +492,27 @@ class ScreenTest {
                 s.press(if (form == PlayerFormFactor.Tv) Key.Back else Key.Escape)
                 assertEquals<PlayerEvent?>(PlayerEvent.Close, s.actions.last())
             }
+        }
+    }
+
+    @Test fun onTvTheResumeHintFollowsTheFocusedButton() {
+        Screen(PlayerFormFactor.Tv, state.copy(resume = ResumePrompt(754_000, 2_080_000))).use { s ->
+            /** The hint's row under the two buttons, saved as a picture too. */
+            fun hint(name: String): List<Int> {
+                val image = s.frames(40)
+                save(name, image)
+                val pixels = Bitmap.makeFromImage(image)
+                return (490 until 525).flatMap { y -> (300 until 980).map { x -> pixels.getColor(x, y) } }
+            }
+            val resume = hint("tv-resume-hint")
+            assertEquals(resume, hint("tv-resume-hint"))
+            assertTrue(resume.toSet().size > 1, "no hint drawn")
+            // A computer's Compose moves the focus with Tab; on a TV Android does it for the remote.
+            s.press(Key.Tab)
+            val startOver = hint("tv-resume-hint-start-over")
+            assertTrue(startOver != resume, "the hint did not change with the focus")
+            s.press(Key.DirectionCenter)
+            assertEquals(listOf<PlayerEvent>(PlayerEvent.StartOver), s.actions)
         }
     }
 

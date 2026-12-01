@@ -67,6 +67,25 @@ class SignedUpdateTest {
         assertEquals(UpdateSignature.Check.VALID, UpdateSignature.check(bytes, NODE_SIGNATURE, listOf(NODE_PUBLIC_KEY)))
     }
 
+    /** The suite's keys are made with openssl; skipped where there is none that makes Ed25519. */
+    @Test fun aSignatureByAnOpensslKeyIsAcceptedWithItsPublicKeyInBase64() {
+        val openssl = listOf("openssl", "/opt/homebrew/bin/openssl").firstOrNull { path ->
+            runCatching { ProcessBuilder(path, "genpkey", "-algorithm", "ed25519").redirectErrorStream(true).start().apply { inputStream.readBytes() }.waitFor() == 0 }.getOrDefault(false)
+        } ?: return println("Skipped: no openssl with Ed25519")
+        fun run(vararg args: String) = assertEquals(0, ProcessBuilder(openssl, *args).redirectErrorStream(true).start().apply { inputStream.readBytes() }.waitFor(), args.joinToString(" "))
+        val pem = File(folder, "key.pem")
+        val der = File(folder, "pub.der")
+        val sums = File(folder, "SHA256SUMS").apply { writeText("${"a".repeat(64)}  app.dmg\n") }
+        val signature = File(folder, "sig.bin")
+        run("genpkey", "-algorithm", "ed25519", "-out", pem.path)
+        run("pkey", "-in", pem.path, "-pubout", "-outform", "DER", "-out", der.path)
+        run("pkeyutl", "-sign", "-rawin", "-inkey", pem.path, "-in", sums.path, "-out", signature.path)
+        assertEquals(44, der.length().toInt())
+        val encoder = Base64.getEncoder()
+        val trust = DesktopInstaller.Trust(listOf(encoder.encodeToString(der.readBytes())), ID, "1.0.0")
+        assertEquals(UpdateSignature.Check.VALID, UpdateSignature.check(sums.readBytes(), encoder.encodeToString(signature.readBytes()), trust.publicKeys))
+    }
+
     @Test fun aSuiteAppTrustsTheSuitesTwoKeysAndNoOther() {
         val suite = DesktopInstaller.Trust(ID, "1.0.0")
         assertEquals(2, suite.publicKeys.toSet().size)

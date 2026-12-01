@@ -56,6 +56,7 @@
   "player.resumeFrom": "{time} से फिर शुरू करें",
   "player.startOver": "शुरू से चलाएं",
   "player.stoppedAt": "आप {duration} में से {position} पर रुके थे",
+  "player.resumeHint.startOver": "OK दबाने पर शुरू से चलेगा · Back दबाने पर पिछली स्क्रीन खुलेगी",
   "player.resumeHint": "OK दबाने पर आगे चलेगा · Back दबाने पर पिछली स्क्रीन खुलेगी",
   "player.pausedAt": "{title} की शुरुआत पर रुका हुआ है",
   "player.keepWatching": "देखते रहें",

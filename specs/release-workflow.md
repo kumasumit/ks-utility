@@ -360,7 +360,9 @@ For [signed updates](app-update.md#signed-updates). The secret `KS_UPDATE_KEY` (
 - A production rehearsal tries the key the same way on a stand-in file, right after its approval.
 - The step that holds the key holds no token. The key is never printed or written to a file. A DEV build never reads it.
 
-**Keys** (owner, 2026-12-01): made by the owner with `ks-suite-private/scripts/make-update-keys.sh`, which set `KS_UPDATE_KEY` in the `production` environment of ks-streamflix and ks-jaiplayer and keeps both private keys encrypted on the owner's Mac (to be copied to an offline backup). A new Mac app repository needs the secret set the same way. To use the spare: set it as the secret; installed apps accept it.
+**Keys** (owner, 2026-12-01): made by the owner with `ks-suite-private/scripts/make-update-keys.sh`, which set `KS_UPDATE_KEY` in the `production` environment of ks-streamflix and ks-jaiplayer and keeps both private keys encrypted on the owner's Mac (to be copied to an offline backup). A new Mac app repository needs the secret set the same way. The keys exist; the owner has nothing to make.
+
+**Formats.** The private key: unencrypted PKCS#8 PEM, as `openssl genpkey -algorithm ed25519` writes it. A public key: base64 of its X.509 `SubjectPublicKeyInfo` DER (44 bytes), as `openssl pkey -pubout -outform DER | base64` prints it. An app passes nothing for the suite's keys (`DesktopInstaller.Trust(bundleId, currentVersion)`); one with keys of its own passes them as such strings (`Trust(listOf(current, spare), bundleId, currentVersion)`) and the same two, separated by a space, as the workflow's `update-public-keys`. For a rotation, `update-sign.mjs keygen <new file>` makes a key in the same two forms. To use the spare: set it as the secret; installed apps accept it.
 
 Tested with throwaway keys and with the secret missing (the publishing step's script, run in the tests). Not yet run on GitHub: whether the environment's secret reaches the shared workflow's job (GitHub documents that the environment's secret is used); the first production rehearsal or release shows it.
 
