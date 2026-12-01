@@ -114,6 +114,23 @@ internal object PlayerIcons {
     })
 
     /** A screen with a small picture in its lower right corner. */
+    // A screen with arrows to its sides: outwards to fill it, inwards to fit the picture.
+    private fun PathBuilder.screen() {
+        moveTo(3f, 5f); lineTo(21f, 5f); lineTo(21f, 19f); lineTo(3f, 19f); close()
+    }
+
+    val FillScreen = icon("fillscreen", stroked = {
+        screen()
+        moveTo(9f, 9f); lineTo(6f, 12f); lineTo(9f, 15f)
+        moveTo(15f, 9f); lineTo(18f, 12f); lineTo(15f, 15f)
+    })
+
+    val FitScreen = icon("fitscreen", stroked = {
+        screen()
+        moveTo(7f, 9f); lineTo(10f, 12f); lineTo(7f, 15f)
+        moveTo(17f, 9f); lineTo(14f, 12f); lineTo(17f, 15f)
+    })
+
     val PictureInPicture = icon("pictureinpicture", filled = {
         moveTo(12.5f, 12.5f); lineTo(19f, 12.5f); lineTo(19f, 17f); lineTo(12.5f, 17f); close()
     }, stroked = {

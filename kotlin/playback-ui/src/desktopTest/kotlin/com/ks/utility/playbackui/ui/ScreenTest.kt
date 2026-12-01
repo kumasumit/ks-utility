@@ -475,6 +475,46 @@ class ScreenTest {
         }
     }
 
+    @Test fun theFitAndFillButtonIsThereWhereverThereIsAPicture() {
+        val musicVideo = song.copy(playback = song.playback.copy(hasVideo = true))
+        // Where the button stands on each screen.
+        val places = listOf(
+            Triple(PlayerFormFactor.Phone, Triple(844, 390, 1f), Offset(808f, 32f)),
+            Triple(PlayerFormFactor.Desktop, Triple(1280, 800, 1f), Offset(1174f, 742f)),
+            Triple(PlayerFormFactor.Tv, Triple(1280, 720, 4f / 3), Offset(1204f, 636f)),
+        )
+        for ((form, size, place) in places) {
+            // A TV's choices move with their number, so its songs are looked at in the pictures.
+            val shownOnes = if (form == PlayerFormFactor.Tv) listOf("film" to state) else listOf("film" to state, "music-video" to musicVideo, "song" to song)
+            for ((name, shown) in shownOnes) {
+                var fill = false
+                val scene = ImageComposeScene(size.first, size.second, Density(size.third)) {
+                    ThemedPlayer(
+                        // Paused, so the controls stay.
+                        shown.copy(playback = shown.playback.copy(status = PlaybackStatus.Paused)), {},
+                        PlayerConfig(form, reduceMotion = true, fullScreenButton = true),
+                        PlayerSlots(video = { m, f -> fill = f; Box(m.background(Color(0xFF45546A))) }, extras = { PlayerControlButton(PlayerIcons.Settings, "App", {}) }),
+                        Modifier.fillMaxSize(),
+                    )
+                }
+                var time = 0L
+                fun frames() { repeat(20) { time += 16_000_000; scene.render(time); Thread.sleep(5) } }
+                fun tap() {
+                    scene.sendPointerEvent(PointerEventType.Press, place, timeMillis = time / 1_000_000, type = PointerType.Touch)
+                    frames()
+                    scene.sendPointerEvent(PointerEventType.Release, place, timeMillis = time / 1_000_000, type = PointerType.Touch)
+                    frames()
+                }
+                frames(); frames()
+                tap()
+                save("fill-${form.name.lowercase()}-$name", scene.render(time))
+                assertEquals(name != "song", fill, "$name on $form")
+                if (name != "song") { tap(); assertFalse(fill, "$name on $form fits again") }
+                scene.close()
+            }
+        }
+    }
+
     @Test fun theAudioButtonIsThereWithOneTrackAndOpensTheList() {
         val one = state.copy(playback = playing.copy(audioTracks = listOf(Track(7, language = "en")), audioTrackId = 7))
         // A tap on it opens the list, which pauses.

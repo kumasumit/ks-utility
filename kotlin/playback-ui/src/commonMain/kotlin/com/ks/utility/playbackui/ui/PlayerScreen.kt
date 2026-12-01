@@ -502,6 +502,8 @@ private fun Player(
                     state, send, config, slots, logo, playFocus, seekFocus, open = { returnTo = it; menu = it },
                     opened = returnTo, openerFocus = openerFocus, scrubbing = { if (scrubbing != it) { scrubbing = it; poke() } },
                     barHeight = { barMeasured = it }, buttonsHeight = { buttonsMeasured = it },
+                    // The badge names the new state for a moment, as after a pinch.
+                    fill = fill, setFill = { fill = it; hint = GestureHint.Fill(it); scrollHintAt++; poke() },
                 ).Controls()
             }
         }

@@ -1,5 +1,6 @@
 # 2026-12-01
 
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): a Fit/Fill button of its own on phone, TV and desktop, wherever there is a picture (the owner).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): a swipe from the top or bottom edge changes no volume or brightness, and picture-in-picture shows no gesture bar (KS JaiPlayer's finding).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): a file's only audio track is named by number, never by language, on the Audio button and in the list (the owner, "Hide the language whenever a file has only one audio track").
 * **Update**: [Shared player screen](playback-ui.md): songs have no Skip intro or credits buttons; the ±10 s buttons stay (wording only).

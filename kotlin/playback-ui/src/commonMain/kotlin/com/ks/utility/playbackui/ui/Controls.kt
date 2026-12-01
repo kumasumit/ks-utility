@@ -115,6 +115,9 @@ internal class ControlsScope(
      */
     val barHeight: (Dp) -> Unit = {},
     val buttonsHeight: (Dp) -> Unit = {},
+    /** Whether the picture fills the screen (edges cut off) or shows whole; [setFill] changes it. */
+    val fill: Boolean = false,
+    val setFill: (Boolean) -> Unit = {},
 ) {
     fun opener(menu: Menu): Modifier = if (opened == menu) Modifier.focusRequester(openerFocus) else Modifier
 
@@ -126,6 +129,8 @@ internal class ControlsScope(
         ?: song?.let { listOfNotNull(it.artist, it.album).joinToString(" · ").ifEmpty { null } }
     /** A song without a picture: its cover and names fill the screen, so the controls do not repeat them. */
     val cover: Boolean get() = showsCover(state)
+    /** There is a picture to fit or fill: only a song without one has none. */
+    val picture: Boolean get() = song == null || playback.hasVideo
 }
 
 /** Tells [height] how tall this is, the padding that follows included. */
@@ -200,6 +205,7 @@ private fun ControlsScope.Chips() {
         Chip(subtitleName(state), PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), opener(Menu.Subtitles)) { open(Menu.Subtitles) }
     }
     if (config.speedMenu) Chip(formatSpeed(playback.speed), null, stringResource(Res.string.player_speed), opener(Menu.Speed)) { open(Menu.Speed) }
+    if (picture) FillButton(size = 56.px, iconSize = 26.px, background = Overlay.button)
     if (config.episodeMenu && list != null) {
         Chip(null, PlayerIcons.Episodes, listName(), opener(Menu.Episodes)) { open(Menu.Episodes) }
     }
@@ -225,6 +231,16 @@ private fun ControlsScope.AudioButton(
         text, { if (count > 0) open(Menu.Audio) }, modifier, icon = icon, label = listOfNotNull(text, badge).joinToString(", "),
         height = height, fontSize = fontSize, corner = corner, background = background, weight = FontWeight.Medium, padding = padding,
         badge = badge, dimmed = count < 2,
+    )
+}
+
+/** Fits the whole picture or fills the screen with it, named by what a press does; pinching does the same. */
+@Composable
+private fun ControlsScope.FillButton(size: Dp, iconSize: Dp, background: Color = Color.Transparent) {
+    RoundButton(
+        if (fill) PlayerIcons.FitScreen else PlayerIcons.FillScreen,
+        stringResource(if (fill) Res.string.player_fit_screen else Res.string.player_fill_screen),
+        { setFill(!fill) }, size = size, iconSize = iconSize, background = background,
     )
 }
 
@@ -334,6 +350,7 @@ private fun ControlsScope.PhoneControls() {
             if (config.speedMenu) {
                 Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 48.dp, fontSize = 15.text, background = Color.Transparent, padding = 10.dp)
             }
+            if (picture) FillButton(size = 48.dp, iconSize = 22.dp)
             if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, listName(), { open(Menu.Episodes) })
         }
         if (upright) {
@@ -408,6 +425,7 @@ private fun ControlsScope.DesktopControls() {
                         Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 8.dp)
                     }
                     if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, listName(), { open(Menu.Episodes) })
+                    if (picture) FillButton(size = 40.dp, iconSize = 22.dp)
                     if (config.fullScreenButton) {
                         PlayerControlButton(
                             if (config.fullScreen) PlayerIcons.ExitFullScreen else PlayerIcons.FullScreen,
