@@ -214,44 +214,45 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
         } else {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.px), horizontalArrangement = Arrangement.spacedBy(24.px)) { bass(Modifier.weight(1f)); dialogue(Modifier.weight(1f)) }
         }
-        Pill(
-            (if (sound.playing == SoundMode.Custom) "✓ " else "") + stringResource(Res.string.sound_custom_row),
-            { send(PlayerEvent.SelectSound(SoundMode.Custom)); showEqualizer(true) },
-            // Where the shown mode has no line of its own, this one takes the focus.
-            (if (sound.playing == SoundMode.Custom) Modifier.focusRequester(focus) else Modifier)
-                .focusRequester(custom).focusProperties { right = auto; down = auto },
-            height = 40.px, fontSize = 16.text, padding = 18.px, background = Color.Transparent,
-        )
-        Box(Modifier.fillMaxWidth().padding(horizontal = 6.px)) {
-            val name = stringResource(sound.playing.title)
-            val hint: @Composable (Modifier) -> Unit = { m ->
-                Text(
-                    stringResource(
-                        when (form) {
-                            PlayerFormFactor.Tv -> Res.string.sound_compare_tv
-                            PlayerFormFactor.Phone -> Res.string.sound_compare_phone
-                            PlayerFormFactor.Desktop -> Res.string.sound_compare_desktop
-                        },
-                        name,
-                    ),
-                    m.padding(start = 12.px), color = Overlay.faint, fontSize = 14.text,
-                )
-            }
-            val automatic: @Composable () -> Unit = {
-                Pill(
-                    (if (sound.mode == SoundMode.Auto) "✓ " else "") +
-                        stringResource(if (sound.toneOnly) Res.string.sound_auto_description_tone else Res.string.sound_auto_description),
-                    { send(PlayerEvent.SelectSound(SoundMode.Auto)) }, Modifier.focusRequester(auto).focusProperties { left = custom },
-                    height = 40.px, fontSize = 14.text, weight = FontWeight.Normal, padding = 14.px, background = Color.Transparent,
-                )
-            }
-            // A narrow panel (a phone held upright) puts the choice under the hint.
-            if (narrow) {
-                Column { hint(Modifier.fillMaxWidth()); automatic() }
-            } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { hint(Modifier.weight(1f)); automatic() }
+        val customRow: @Composable () -> Unit = {
+            Pill(
+                (if (sound.playing == SoundMode.Custom) "✓ " else "") + stringResource(Res.string.sound_custom_row),
+                { send(PlayerEvent.SelectSound(SoundMode.Custom)); showEqualizer(true) },
+                // Where the shown mode has no line of its own, this one takes the focus.
+                (if (sound.playing == SoundMode.Custom) Modifier.focusRequester(focus) else Modifier)
+                    .focusRequester(custom).focusProperties { right = auto; if (narrow) down = auto },
+                height = 40.px, fontSize = 16.text, padding = 18.px, background = Color.Transparent,
+            )
+        }
+        val automatic: @Composable () -> Unit = {
+            Pill(
+                (if (sound.mode == SoundMode.Auto) "✓ " else "") +
+                    stringResource(if (sound.toneOnly) Res.string.sound_auto_description_tone else Res.string.sound_auto_description),
+                { send(PlayerEvent.SelectSound(SoundMode.Auto)) }, Modifier.focusRequester(auto).focusProperties { left = custom },
+                height = 40.px, fontSize = 14.text, weight = FontWeight.Normal, padding = 14.px, background = Color.Transparent,
+            )
+        }
+        // A narrow panel (a phone held upright) puts the two choices under each other.
+        if (narrow) {
+            Column(verticalArrangement = Arrangement.spacedBy(lineGap)) { customRow(); automatic() }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(end = 6.px), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                customRow()
+                automatic()
             }
         }
+        // A line of its own, so that it never meets the Auto choice.
+        Text(
+            stringResource(
+                when (form) {
+                    PlayerFormFactor.Tv -> Res.string.sound_compare_tv
+                    PlayerFormFactor.Phone -> Res.string.sound_compare_phone
+                    PlayerFormFactor.Desktop -> Res.string.sound_compare_desktop
+                },
+                stringResource(sound.playing.title),
+            ),
+            Modifier.padding(horizontal = 18.px), color = Overlay.faint, fontSize = 14.text,
+        )
         val note = when {
             sound.passthrough -> Res.string.sound_passthrough
             sound.toneOnly -> Res.string.sound_tone_only
