@@ -1,5 +1,6 @@
 # 2026-12-02
 
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): the TV resume card stays on one row with a large system font; the Fill badge on TV and desktop is under the title, clear of subtitles (KS JaiPlayer).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the phone queue rows end in an ellipsis, and a long dotted name on the resume card breaks after its dots (KS JaiPlayer).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): desktop subtitles keep their size when the picture is filled (the owner, via the next-build list).
 

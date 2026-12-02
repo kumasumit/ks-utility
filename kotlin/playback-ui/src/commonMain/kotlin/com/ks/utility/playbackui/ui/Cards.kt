@@ -80,7 +80,8 @@ internal fun ResumeQuestion(prompt: ResumePrompt, title: String, detail: String?
     val form = LocalFormFactor.current
     Question(0.72f) {
         Column(
-            Modifier.widthIn(max = 700.px).padding(horizontal = 24.px),
+            // Wide enough for the buttons side by side with a large system font.
+            Modifier.widthIn(max = 1000.px).padding(horizontal = 24.px),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(28.px),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.px)) {
@@ -88,11 +89,11 @@ internal fun ResumeQuestion(prompt: ResumePrompt, title: String, detail: String?
                 Text(title.breakableName(), color = Color.White, fontSize = 40.text, lineHeight = 50.text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (prompt.durationMs > 0) {
-                Column(Modifier.width(420.px), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.px)) {
+                Column(Modifier.widthIn(min = 420.px), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.px)) {
                     Progress(prompt.positionMs.toFloat() / prompt.durationMs, Modifier.fillMaxWidth(), 6, MaterialTheme.colorScheme.primary)
                     Text(
                         stringResource(Res.string.player_stopped_at, formatPlaybackTime(prompt.positionMs), formatPlaybackTime(prompt.durationMs)),
-                        color = Overlay.softer, fontSize = 18.text,
+                        color = Overlay.softer, fontSize = 18.text, maxLines = 1, softWrap = false,
                     )
                 }
             }

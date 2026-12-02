@@ -503,6 +503,61 @@ class ScreenTest {
         for (form in PlayerFormFactor.entries) draw("long-resume", form, film)
     }
 
+    @Test fun theResumeAnswersStandSideBySideWithALargeSystemFont() {
+        val before = Locale.getDefault()
+        try {
+            for ((width, height, density) in listOf(Triple(1280, 720, 4f / 3), Triple(1920, 1080, 2f), Triple(1280, 720, 1f))) {
+                for (scale in listOf(1f, 1.3f)) {
+                    val scene = ImageComposeScene(width, height, Density(density, fontScale = scale)) {
+                        ThemedPlayer(
+                            state.copy(resume = ResumePrompt(43_000, 3_260_000)), {}, PlayerConfig(PlayerFormFactor.Tv, reduceMotion = true),
+                            PlayerSlots(video = { m, _ -> Box(m.background(Color(0xFF45546A))) }), Modifier.fillMaxSize(),
+                        )
+                    }
+                    var time = 0L
+                    repeat(30) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+                    val image = scene.render(time)
+                    save("tv-resume-$width-$density-font$scale", image)
+                    val pixels = Bitmap.makeFromImage(image)
+                    // The white Resume button's rows: the other answer's grey is on the same rows when side by side.
+                    val white = (0 until height).filter { y -> (0 until width).count { pixels.getColor(it, y) == 0xFFFFFFFF.toInt() } > width / 10 }
+                    assertTrue(white.isNotEmpty(), "$width x $height, font $scale: no Resume button")
+                    val middle = white[white.size / 2]
+                    val greys = (0 until width).count { x -> val c = pixels.getColor(x, middle); (c and 0xFF) in 0x28..0x50 && ((c shr 8) and 0xFF) in 0x28..0x50 && ((c shr 16) and 0xFF) in 0x28..0x50 }
+                    assertTrue(greys > width / 12, "$width x $height, font $scale: Start over is not beside Resume")
+                    scene.close()
+                }
+            }
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
+    @Test fun theFillToastOnATvIsClearOfTheMiddleWhereSubtitlesStand() {
+        val place = Offset(1204f, 636f)
+        val scene = ImageComposeScene(1280, 720, Density(4f / 3)) {
+            ThemedPlayer(
+                state.copy(playback = playing.copy(status = PlaybackStatus.Paused)), {}, PlayerConfig(PlayerFormFactor.Tv, reduceMotion = true),
+                PlayerSlots(video = { m, _ -> Box(m.background(Color(0xFF45546A))) }), Modifier.fillMaxSize(),
+            )
+        }
+        var time = 0L
+        fun frames() { repeat(20) { time += 16_000_000; scene.render(time); Thread.sleep(5) } }
+        frames(); frames()
+        val quiet = Bitmap.makeFromImage(scene.render(time))
+        scene.sendPointerEvent(PointerEventType.Press, place, timeMillis = time / 1_000_000, type = PointerType.Touch)
+        frames()
+        scene.sendPointerEvent(PointerEventType.Release, place, timeMillis = time / 1_000_000, type = PointerType.Touch)
+        val shown = scene.render(time)
+        frames()
+        val toast = Bitmap.makeFromImage(shown)
+        save("tv-fill-toast", shown)
+        // The middle band, where subtitles are lifted to above the controls, is as it was.
+        val changed = (300 until 480).sumOf { y -> (300 until 980).count { x -> toast.getColor(x, y) != quiet.getColor(x, y) } }
+        assertEquals(0, changed, "the toast covers the middle of the picture")
+        scene.close()
+    }
+
     @Test fun theFitAndFillButtonIsThereWhereverThereIsAPicture() {
         val musicVideo = song.copy(playback = song.playback.copy(hasVideo = true))
         // Where the button stands on each screen.
