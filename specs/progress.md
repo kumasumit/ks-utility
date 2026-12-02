@@ -36,6 +36,7 @@ All device checks below are on emulators with `sample-host`; nothing in the batc
 | Opaque Queue and speed panels | Tests | Not looked at on a device |
 | Phone controls clear of revealed system bars | Phone emulator, bars hidden then swiped in | Three-button navigation |
 | Subtitles keep fitted size, laid out against the screen in Fill (Android) | Phone emulator (16:9); 55 inch TV emulator (2.39:1 file: same size and place in Fit and Fill) | A real TV; bitmap subtitles. Desktop still zooms them (libVLC draws them into the picture) |
+| Desktop (libVLC) subtitle text keeps its size in Fill | The Mac, with the bundled libVLC: a test measures the text drawn at half scale and back | A real window with a wide film; Windows |
 | TV: Fit/Fill reached by remote, OK toggles, named below the rows while focused | 55 inch TV emulator | A real TV. With five choices and the button, the episodes button wraps to a second row |
 | MediaTek VP9: rows covered only where the decoder's picture is taller than the stream | Unit test | **Whether the green line goes.** JaiPlayer saw none on the same files and TV (crop 0 0 3840 2026). With a crop that is correct, as there, nothing is covered: if the line shows with such a crop, it stays open. StreamFlix compares its crop |
 

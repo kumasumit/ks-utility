@@ -111,13 +111,13 @@ class VlcEngineIntegrationTest {
             engine.await("subtitle track") { it.subtitleTracks.isNotEmpty() }
             val w = engine.frames.width.toFloat()
             val h = engine.frames.height.toFloat()
-            val full = textHeight(engine) { it > 0 }
+            val full = textHeight(engine, "full size") { it > 0 }
             // A window twice as tall as the picture, filled: zoomed by two, so the text is drawn at half.
             engine.clearSubtitles(SubtitleClearance(w, h * 2, 0f, fill = true))
-            val half = textHeight(engine) { it in 1 until full * 3 / 4 }
+            val half = textHeight(engine, "half scale") { it in 1 until full * 3 / 4 }
             assertTrue(half < full * 3 / 4, "text $half rows high at half scale, $full at full")
             engine.clearSubtitles(null)
-            val back = textHeight(engine) { it >= full * 9 / 10 }
+            val back = textHeight(engine, "back to full") { it >= full * 9 / 10 }
             assertTrue(back >= full * 9 / 10, "text $back rows high again, was $full")
         } finally {
             engine.release()
@@ -125,7 +125,7 @@ class VlcEngineIntegrationTest {
     }
 
     /** How many rows the near-white subtitle text spans in the lower half, once [wanted] holds. */
-    private suspend fun textHeight(engine: VlcPlayerEngine, wanted: (Int) -> Boolean): Int {
+    private suspend fun textHeight(engine: VlcPlayerEngine, stage: String, wanted: (Int) -> Boolean): Int {
         var last = 0
         repeat(80) {
             delay(100)
@@ -133,12 +133,12 @@ class VlcEngineIntegrationTest {
             val l = frame.layout
             val luma = frame.memory.getByteArray(0, l.lumaPitch * l.visibleHeight)
             val rows = (l.visibleHeight / 2 until l.visibleHeight).filter { y ->
-                (0 until l.visibleWidth).count { x -> (luma[y * l.lumaPitch + x].toInt() and 0xFF) > 220 } > 3
+                (0 until l.visibleWidth).count { x -> (luma[y * l.lumaPitch + x].toInt() and 0xFF) > 140 } > 1
             }
             last = if (rows.isEmpty()) 0 else rows.last() - rows.first() + 1
             if (wanted(last)) return last
         }
-        error("text stayed $last rows high")
+        error("$stage: text stayed $last rows high")
     }
 
     /** The lowest row with near-white pixels in the lower half, once [wanted] holds for it. */

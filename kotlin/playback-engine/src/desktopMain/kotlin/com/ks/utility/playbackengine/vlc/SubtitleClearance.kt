@@ -59,7 +59,9 @@ internal class SubtitleMargin private constructor(private val core: Core) {
     /** Lets video outputs made later start with the margin set on [player]. Once for each player. */
     fun prepare(player: Pointer) {
         core.var_Create(player, NAME, INTEGER)
+        // A new variable is 0, which would draw no text at all.
         core.var_Create(player, SCALE, INTEGER)
+        core.var_SetChecked(player, SCALE, INTEGER, 100L)
     }
 
     /** Moves [player]'s subtitles up by [pixels], now and in outputs made later. */

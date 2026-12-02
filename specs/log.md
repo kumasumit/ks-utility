@@ -1,3 +1,7 @@
+# 2026-12-02
+
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): desktop subtitles keep their size when the picture is filled (the owner, via the next-build list).
+
 # 2026-12-01
 
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the TV Fit/Fill button is named while focused; subtitles keep their fitted size in Fill; MediaTek VP9 rows are covered only where the decoder's picture is taller than the stream.
