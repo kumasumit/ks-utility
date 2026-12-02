@@ -85,7 +85,7 @@ internal fun ResumeQuestion(prompt: ResumePrompt, title: String, detail: String?
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.px)) {
                 detail?.let { Text(it, color = Overlay.softer, fontSize = 20.text) }
-                Text(title, color = Color.White, fontSize = 40.text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(title.breakableName(), color = Color.White, fontSize = 40.text, lineHeight = 50.text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (prompt.durationMs > 0) {
                 Column(Modifier.width(420.px), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.px)) {

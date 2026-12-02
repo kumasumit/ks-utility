@@ -491,6 +491,18 @@ class ScreenTest {
         }
     }
 
+    @Test fun longNamesEndInAnEllipsisAndBreakAtDots() {
+        val long = "The.Good.Taste.Of.Rain.And.Thunder.2024.1080p.WEB-DL.DDP5.1.H.264-GROUP"
+        val items = listOf(
+            EpisodeItem("l1", "A very long song title that cannot fit on one line of the queue", song = SongDetails("Asha Rao", "First Rain")),
+            EpisodeItem("l2", "River Road", song = SongDetails("Asha Rao", "First Rain")),
+        )
+        val queued = song.copy(episodes = EpisodeList(items, 0))
+        for (form in PlayerFormFactor.entries) draw("long-queue", form, queued, menu = Menu.Episodes)
+        val film = state.copy(episodes = EpisodeList(listOf(EpisodeItem("f1", long), EpisodeItem("f2", "Next")), 0), resume = ResumePrompt(754_000, 2_080_000))
+        for (form in PlayerFormFactor.entries) draw("long-resume", form, film)
+    }
+
     @Test fun theFitAndFillButtonIsThereWhereverThereIsAPicture() {
         val musicVideo = song.copy(playback = song.playback.copy(hasVideo = true))
         // Where the button stands on each screen.

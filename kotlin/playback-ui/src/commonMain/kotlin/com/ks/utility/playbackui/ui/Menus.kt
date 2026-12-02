@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import com.ks.utility.playbackui.PlayerFormFactor
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ks.utility.playbackengine.player.MAX_SPEED
 import com.ks.utility.playbackengine.player.MIN_SPEED
@@ -156,7 +157,8 @@ internal fun BoxScope.MenuPanel(
     Column(
         Modifier.align(if (menu == Menu.Speed) Alignment.CenterStart else Alignment.CenterEnd)
             .padding(48.px)
-            .width(if (menu == Menu.Speed) 300.px else 440.px)
+            // A phone's lists are as wide as its audio and subtitle lists.
+            .width(if (menu == Menu.Speed) 300.px else if (config.formFactor == PlayerFormFactor.Phone) 420.dp else 440.px)
             .fillMaxHeight()
             .clip(RoundedCornerShape(16.px))
             .background(Overlay.panel.copy(alpha = 1f))
@@ -194,9 +196,9 @@ private fun Row2(choice: Choice, modifier: Modifier, onClick: () -> Unit) {
     Pressable(onClick, modifier.fillMaxWidth().height(56.px), corner = 10.px, background = if (choice.selected) Overlay.chosen else Color.Transparent, arrangement = Arrangement.Start) {
         val colour = LocalContentColor.current
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.px), verticalAlignment = Alignment.CenterVertically) {
-            Text(choice.name, color = colour, fontSize = 21.text, fontWeight = FontWeight.Medium, maxLines = 1)
-            Spacer(Modifier.weight(1f))
-            if (choice.selected) Text("✓", color = colour, fontSize = 21.text)
+            // A long line ends in an ellipsis, and keeps room for the tick.
+            Text(choice.name, Modifier.weight(1f), color = colour, fontSize = 21.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (choice.selected) Text("✓", Modifier.padding(start = 12.px), color = colour, fontSize = 21.text)
         }
     }
 }

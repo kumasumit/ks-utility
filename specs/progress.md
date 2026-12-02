@@ -23,7 +23,7 @@ Checkpoint 2026-12-01: the candidate is the `dev` commit "fix(playback-ui): the 
 
 ### Next build, 2026-12-02 (checkpoint, 2026-12-01 night)
 
-The owner moved the next build to 2026-12-02. Round 1 of the next build: code `8844510` (all three CI workflows green, including the libVLC tests on a Mac runner), untagged; sent to the orchestrator, StreamFlix and JaiPlayer on 2026-12-02. **Sent to no app yet:** on 2026-12-02 the orchestrator sends KS JaiPlayer's TV findings; add them, then send **one** commit to the orchestrator, StreamFlix and JaiPlayer. The apps were last given `0d6f2df` (the one-track audio rule and the edge swipe).
+The owner moved the next build to 2026-12-02. Round 1 of the next build: code `8844510` (all three CI workflows green, including the libVLC tests on a Mac runner), untagged; sent to the orchestrator, StreamFlix and JaiPlayer on 2026-12-02. **Sent:** `14bcbdd` (round 1's final commit) went to the orchestrator, StreamFlix and JaiPlayer on 2026-12-02; JaiPlayer has pinned it and StreamFlix was pinning it. Round 2 (collected findings, one commit): so far the phone queue rows end in an ellipsis (and the list is as wide as the audio list), and a long dotted file name on the resume card breaks after its dots; both with tests and pictures, not sent.
 
 All device checks below are on emulators with `sample-host`; nothing in the batch was tried on a real Pixel, TV, Mac window or Windows.
 
