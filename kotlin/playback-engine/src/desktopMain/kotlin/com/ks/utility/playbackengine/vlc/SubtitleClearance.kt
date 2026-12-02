@@ -27,6 +27,20 @@ internal fun subtitleLift(clearance: SubtitleClearance, videoWidth: Int, videoHe
 }
 
 /**
+ * The size, in percent, to draw subtitle text at so that, after the picture is zoomed to fill the
+ * window, it stands as large as over a fitted picture. 100 where nothing is zoomed.
+ */
+internal fun subtitleScalePercent(clearance: SubtitleClearance, videoWidth: Int, videoHeight: Int): Int {
+    if (!clearance.fill || clearance.viewWidth <= 0 || clearance.viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return 100
+    val across = clearance.viewWidth / videoWidth
+    val down = clearance.viewHeight / videoHeight
+    return (100 * min(across, down) / max(across, down)).toInt().coerceIn(MIN_SCALE, 100)
+}
+
+/** libVLC's own lower limit for the text scale is 10; below a third the text could not be read. */
+private const val MIN_SCALE = 30
+
+/**
  * libVLC 3 draws subtitles into the picture and its public API cannot move them while a file
  * plays. libVLC's core can: every video output has a "sub-margin" variable, in pixels of the
  * picture, and is a child of the media player (both read from VLC 3.0's sources; the structures
@@ -45,11 +59,17 @@ internal class SubtitleMargin private constructor(private val core: Core) {
     /** Lets video outputs made later start with the margin set on [player]. Once for each player. */
     fun prepare(player: Pointer) {
         core.var_Create(player, NAME, INTEGER)
+        core.var_Create(player, SCALE, INTEGER)
     }
 
     /** Moves [player]'s subtitles up by [pixels], now and in outputs made later. */
-    fun set(player: Pointer, pixels: Int) {
-        core.var_SetChecked(player, NAME, INTEGER, pixels.toLong())
+    fun set(player: Pointer, pixels: Int) = setEverywhere(player, NAME, pixels)
+
+    /** Draws [player]'s subtitle text at [percent] of its size, now and in outputs made later. */
+    fun setScale(player: Pointer, percent: Int) = setEverywhere(player, SCALE, percent)
+
+    private fun setEverywhere(player: Pointer, name: String, value: Int) {
+        core.var_SetChecked(player, name, INTEGER, value.toLong())
         val list = core.vlc_list_children(player) ?: return
         try {
             // vlc_list_t: int i_type, int i_count, vlc_value_t *p_values (8 bytes each).
@@ -58,7 +78,10 @@ internal class SubtitleMargin private constructor(private val core: Core) {
             for (i in 0 until count) {
                 val child = values.getPointer(i * 8L) ?: continue
                 // An object starts with the name of its type.
-                if (child.getPointer(0)?.getString(0) == VIDEO_OUTPUT) core.var_SetChecked(child, NAME, INTEGER, pixels.toLong())
+                if (child.getPointer(0)?.getString(0) == VIDEO_OUTPUT) {
+                    core.var_Create(child, name, INTEGER)
+                    core.var_SetChecked(child, name, INTEGER, value.toLong())
+                }
             }
         } finally {
             core.vlc_list_release(list)
@@ -67,6 +90,7 @@ internal class SubtitleMargin private constructor(private val core: Core) {
 
     companion object {
         private const val NAME = "sub-margin"
+        private const val SCALE = "sub-text-scale"
         private const val VIDEO_OUTPUT = "video output"
         private const val INTEGER = 0x30
 

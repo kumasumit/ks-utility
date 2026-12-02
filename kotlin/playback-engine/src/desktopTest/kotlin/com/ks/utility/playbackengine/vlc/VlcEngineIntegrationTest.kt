@@ -92,6 +92,55 @@ class VlcEngineIntegrationTest {
         }
     }
 
+    /** Subtitle text is drawn smaller for a zoomed (filled) picture, and full size again after. */
+    @Test fun subtitleTextKeepsItsSizeWhenThePictureIsZoomed(): Unit = runBlocking {
+        val dark = System.getenv("JAIPLAYER_TEST_DARK")?.let(::File)
+        if (!vlcDir.isDirectory || dark?.isFile != true) return@runBlocking println("Skipped: VLC or JAIPLAYER_TEST_DARK missing")
+        val engine = VlcPlayerEngine.create(listOf(VlcLocation(File(vlcDir, "lib"), File(vlcDir, "plugins"))), listOf("--codec=avcodec,all", "--avcodec-hw=none"))
+        try {
+            val srt = File.createTempFile("playback", ".srt").apply {
+                writeText((0 until 600).joinToString("") { i ->
+                    val at = "00:%02d:%02d".format(i / 60, i % 60)
+                    "${i + 1}\n$at,000 --> $at,990\nA subtitle line\n\n"
+                })
+                deleteOnExit()
+            }
+            engine.open(mediaRefOf(dark))
+            engine.await("playing") { it.status == PlaybackStatus.Playing && it.hasVideo }
+            engine.addSubtitle(fileUri(srt))
+            engine.await("subtitle track") { it.subtitleTracks.isNotEmpty() }
+            val w = engine.frames.width.toFloat()
+            val h = engine.frames.height.toFloat()
+            val full = textHeight(engine) { it > 0 }
+            // A window twice as tall as the picture, filled: zoomed by two, so the text is drawn at half.
+            engine.clearSubtitles(SubtitleClearance(w, h * 2, 0f, fill = true))
+            val half = textHeight(engine) { it in 1 until full * 3 / 4 }
+            assertTrue(half < full * 3 / 4, "text $half rows high at half scale, $full at full")
+            engine.clearSubtitles(null)
+            val back = textHeight(engine) { it >= full * 9 / 10 }
+            assertTrue(back >= full * 9 / 10, "text $back rows high again, was $full")
+        } finally {
+            engine.release()
+        }
+    }
+
+    /** How many rows the near-white subtitle text spans in the lower half, once [wanted] holds. */
+    private suspend fun textHeight(engine: VlcPlayerEngine, wanted: (Int) -> Boolean): Int {
+        var last = 0
+        repeat(80) {
+            delay(100)
+            val frame = engine.frames.frameToDraw() ?: return@repeat
+            val l = frame.layout
+            val luma = frame.memory.getByteArray(0, l.lumaPitch * l.visibleHeight)
+            val rows = (l.visibleHeight / 2 until l.visibleHeight).filter { y ->
+                (0 until l.visibleWidth).count { x -> (luma[y * l.lumaPitch + x].toInt() and 0xFF) > 220 } > 3
+            }
+            last = if (rows.isEmpty()) 0 else rows.last() - rows.first() + 1
+            if (wanted(last)) return last
+        }
+        error("text stayed $last rows high")
+    }
+
     /** The lowest row with near-white pixels in the lower half, once [wanted] holds for it. */
     private suspend fun lowestSubtitleRow(engine: VlcPlayerEngine, wanted: (Int) -> Boolean): Int {
         var last = 0

@@ -102,6 +102,7 @@ class VlcPlayerEngine private constructor(
     private var subtitleMargin: SubtitleMargin? = null
     /** The margin last set; only touched on the libVLC thread. */
     private var appliedMargin = 0
+    private var appliedScale = 100
 
     /** How full libVLC's buffer is, in percent, from its buffering events. */
     @Volatile private var bufferedPercent = 100f
@@ -153,10 +154,19 @@ class VlcPlayerEngine private constructor(
         val l = lib ?: return
         val margin = subtitleMargin ?: return
         val clearance = subtitleClearance
-        val pixels = if (clearance == null) 0 else {
+        var pixels = 0
+        var scale = 100
+        if (clearance != null) {
             val width = IntByReference()
             val height = IntByReference()
-            if (l.libvlc_video_get_size(mp, 0, width, height) != 0) 0 else subtitleLift(clearance, width.value, height.value)
+            if (l.libvlc_video_get_size(mp, 0, width, height) == 0) {
+                pixels = subtitleLift(clearance, width.value, height.value)
+                scale = subtitleScalePercent(clearance, width.value, height.value)
+            }
+        }
+        if (scale != appliedScale || (always && scale != 100)) {
+            appliedScale = scale
+            margin.setScale(mp, scale)
         }
         if (pixels == appliedMargin && !(always && pixels != 0)) return
         appliedMargin = pixels

@@ -216,7 +216,7 @@ actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean)
     val covered = with(LocalDensity.current) { LocalSubtitleBottomInset.current.toPx() }
     var view by remember { mutableStateOf(IntSize.Zero) }
     LaunchedEffect(vlc, covered, view, fill) {
-        vlc.clearSubtitles(if (covered > 0) SubtitleClearance(view.width.toFloat(), view.height.toFloat(), covered, fill) else null)
+        vlc.clearSubtitles(if (covered > 0 || fill) SubtitleClearance(view.width.toFloat(), view.height.toFloat(), covered, fill) else null)
     }
     DisposableEffect(vlc) { onDispose { vlc.clearSubtitles(null) } }
     val sized = modifier.onSizeChanged { view = it }
