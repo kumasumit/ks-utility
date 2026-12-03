@@ -236,10 +236,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
                     surfaceGone, width, height, player.playWhenReady, player.playbackState == Player.STATE_READY, _state.value.seekable,
                 )
                 surfaceGone = false
-                if (redraw) {
-                    Log.i(LOG_TAG, "surface back while paused: drawing the picture again")
-                    player.seekTo(player.currentPosition)
-                }
+                if (redraw) redrawPausedPicture()
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -394,6 +391,40 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         startPlaying()
     }
 
+    private var redrawJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * The surface came back while paused: ask for the picture again. A seek to where it stands
+     * draws it where the decoder obliges; where it does not (a MediaTek TV drew nothing for
+     * it), the video plays on, silent, until one frame is drawn, and pauses again.
+     */
+    private fun redrawPausedPicture() {
+        redrawJob?.cancel()
+        redrawJob = scope.launch {
+            val drawn = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val listener = object : Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    drawn.complete(Unit)
+                }
+            }
+            player.addListener(listener)
+            try {
+                Log.i(LOG_TAG, "surface back while paused: drawing the picture again")
+                player.seekTo(player.currentPosition)
+                if (kotlinx.coroutines.withTimeoutOrNull(REDRAW_SEEK_MS) { drawn.await() } != null) return@launch
+                if (player.playWhenReady) return@launch
+                Log.i(LOG_TAG, "the seek drew nothing: playing on silently for one frame")
+                player.volume = 0f
+                player.play()
+                kotlinx.coroutines.withTimeoutOrNull(REDRAW_PLAY_MS) { drawn.await() }
+                player.pause()
+            } finally {
+                player.removeListener(listener)
+                applyVolume()
+            }
+        }
+    }
+
     /**
      * A phone call, ringing, cellular or over the internet, pauses, and nothing starts during one
      * (the owner): never quieter sound, and no going on by itself when the call ends.
@@ -524,6 +555,10 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
     private companion object {
         const val LOG_TAG = "playback-engine"
+
+        /** How long a paused picture gets to be drawn after a seek, and then after playing on. */
+        const val REDRAW_SEEK_MS = 700L
+        const val REDRAW_PLAY_MS = 2_000L
 
         /** How far from the asked position Media3 may land before the seek counts as refused. */
         const val SEEK_REFUSED_MS = 10_000L
