@@ -411,16 +411,12 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             try {
                 Log.i(LOG_TAG, "surface back while paused: drawing the picture again")
                 player.seekTo(player.currentPosition)
-                // MediaTek's decoders: the seek reports a frame, yet the panel stayed black (seen in
-                // KS StreamFlix on a MediaTek TV), so they always get a moment of playing.
-                val mediaTek = videoDecoder?.contains("mtk", ignoreCase = true) == true
-                if (!mediaTek && kotlinx.coroutines.withTimeoutOrNull(REDRAW_SEEK_MS) { drawn.await() } != null) return@launch
-                if (mediaTek) kotlinx.coroutines.delay(REDRAW_SETTLE_MS)
+                if (kotlinx.coroutines.withTimeoutOrNull(REDRAW_SEEK_MS) { drawn.await() } != null) return@launch
                 if (player.playWhenReady) return@launch
-                Log.i(LOG_TAG, "playing on silently for a moment to draw the picture")
+                Log.i(LOG_TAG, "the seek drew nothing: playing on silently for one frame")
                 player.volume = 0f
                 player.play()
-                if (mediaTek) kotlinx.coroutines.delay(REDRAW_PLAY_MOMENT_MS) else kotlinx.coroutines.withTimeoutOrNull(REDRAW_PLAY_MS) { drawn.await() }
+                kotlinx.coroutines.withTimeoutOrNull(REDRAW_PLAY_MS) { drawn.await() }
                 player.pause()
             } finally {
                 player.removeListener(listener)
@@ -563,10 +559,6 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         /** How long a paused picture gets to be drawn after a seek, and then after playing on. */
         const val REDRAW_SEEK_MS = 700L
         const val REDRAW_PLAY_MS = 2_000L
-
-        /** MediaTek: the wait for the new surface to be shown, and the moment of playing (a few frames). */
-        const val REDRAW_SETTLE_MS = 300L
-        const val REDRAW_PLAY_MOMENT_MS = 300L
 
         /** How far from the asked position Media3 may land before the seek counts as refused. */
         const val SEEK_REFUSED_MS = 10_000L
