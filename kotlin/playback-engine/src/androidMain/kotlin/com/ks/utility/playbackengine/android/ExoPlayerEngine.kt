@@ -243,6 +243,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                Log.i(LOG_TAG, "position ${oldPosition.positionMs} -> ${newPosition.positionMs} reason=$reason")
                 // Media3 put the position far from where the seek asked: the seek did not happen.
                 if (reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT &&
                     abs(newPosition.positionMs - oldPosition.positionMs) > SEEK_REFUSED_MS
@@ -437,6 +438,8 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     override fun seekTo(positionMs: Long) {
         // Media3 would start an unseekable file again from the beginning.
         if (!_state.value.seekable) return refuseSeek()
+        // Positions only, for the system log: what a seek asked and what it found.
+        Log.i(LOG_TAG, "seek ${player.currentPosition} -> $positionMs")
         player.seekTo(positionMs)
         _state.update { it.copy(positionMs = positionMs) }
     }

@@ -104,7 +104,7 @@ A phone call (ringing, cellular or internet: any audio mode but normal) **pauses
 nothing starts during one: no quieter sound, and no going on by itself when the call ends (the
 owner, 2026-12-01). A passing loss without a call (the notification shade) stays Media3's: it
 goes on by itself. Why playback stopped is written to the system log under `playback-engine`
-(Media3's reason codes, nothing of the media).
+(Media3's reason codes, nothing of the media), and every seek (where it was, where it was asked to go) and every position jump with its reason, in milliseconds only.
 
 ## Capability report
 
