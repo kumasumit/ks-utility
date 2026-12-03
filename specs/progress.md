@@ -43,6 +43,11 @@ All device checks below are on emulators with `sample-host`; nothing in the batc
 - **Unexplained pauses** (one in each app on the Pixel, not reproduced): no cause found. The media keys toggling was one possible path, now closed; read the logged reason if it happens again.
 - Also given at `0d6f2df` and still untried: the gesture bar hidden in picture-in-picture; the edge swipe on a real Pixel.
 
+### Round 4 findings from the Lumio TV (KS StreamFlix, 2026-12-03), on `dev`, not sent
+- **Green line:** on 3840x2026 VP9 the crop is right but the decoder leaves the bottom rows of the right tile green (x from 2048, last ~8 rows). The earlier rule (cover only when the picture is taller than the stream) missed it; MediaTek VP9 pictures of 2000 rows or more now lose the rows past the last whole 16 (10 of 2026, black bars in that film). It showed in 2 of 4 shots, so KS JaiPlayer may not have caught it. To check on the TV with "Aaj Ki Raat" and "KALYANI".
+- **Black picture after Home while paused:** when the surface comes back while paused the engine seeks to where it stands. Emulator: the redraw fires after Home and back; the black picture itself was never seen there. To check on the TV with "Lust Stories".
+- **Uneven seek steps with the controls hidden:** not a bug as far as the rule goes: each press is 10 s (30 s and 60 s only for six or sixteen presses in a row within 0.4 s). The measured +15..19 and -7..-3 are 10 s plus the 3 to 9 s of playing that went by before the reading.
+
 ### Owner's hand check on real devices
 In each app's DEV build on the candidate:
 - **TV (55 inch, remote):** the resume question (the hint says "OK resumes" or "OK starts over" by the focused button); the Sound panel (Auto beside Custom equalizer, Left and Right between them, the hint on its own line, all readable from the sofa); an MKV that could not be sought before (for example "The Vvaan") skips and resumes; a video that cannot be sought says so and still plays; a song without a picture (cover, names, queue, Previous and Next, controls stay, Back leaves) and a music video; the next song follows by itself.

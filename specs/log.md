@@ -1,3 +1,7 @@
+# 2026-12-03
+
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): MediaTek 4K VP9 rows covered by the 16-row rule even with a correct crop; a paused picture is drawn again when the surface returns after Home (KS StreamFlix's TV findings).
+
 # 2026-12-02
 
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the TV resume card stays on one row with a large system font; the Fill badge on TV and desktop is under the title, clear of subtitles (KS JaiPlayer).

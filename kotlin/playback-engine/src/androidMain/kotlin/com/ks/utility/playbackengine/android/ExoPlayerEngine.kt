@@ -50,6 +50,7 @@ import com.ks.utility.playbackengine.player.SEEK_STEP_MS
 import com.ks.utility.playbackengine.player.ServerPin
 import com.ks.utility.playbackengine.player.clampSpeed
 import com.ks.utility.playbackengine.player.PlaybackState
+import com.ks.utility.playbackengine.player.redrawsOnNewSurface
 import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.PlayerEngine
 import com.ks.utility.playbackengine.player.PlayerError
@@ -161,6 +162,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     private var muted = false
     private var subtitles = emptyList<MediaItem.SubtitleConfiguration>()
     private var everPlayed = false
+    private var surfaceGone = false
     private var videoEffects: AudioChain? = null
     private var musicEffects: AudioChain? = null
     private var passthrough = false
@@ -221,6 +223,23 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
             override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
                 Log.i(LOG_TAG, "suppression=$playbackSuppressionReason")
+            }
+
+            // Home and back: the surface goes and a new one comes. Playing draws on it by itself;
+            // a paused picture may stay black until Play (seen on a MediaTek TV).
+            override fun onSurfaceSizeChanged(width: Int, height: Int) {
+                if (width <= 0 || height <= 0) {
+                    surfaceGone = true
+                    return
+                }
+                val redraw = redrawsOnNewSurface(
+                    surfaceGone, width, height, player.playWhenReady, player.playbackState == Player.STATE_READY, _state.value.seekable,
+                )
+                surfaceGone = false
+                if (redraw) {
+                    Log.i(LOG_TAG, "surface back while paused: drawing the picture again")
+                    player.seekTo(player.currentPosition)
+                }
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
