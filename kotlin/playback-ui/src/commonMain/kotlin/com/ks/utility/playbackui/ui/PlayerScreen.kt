@@ -524,9 +524,11 @@ private fun Player(
         gestureHint?.takeUnless { level is GestureHint.Brightness || level is GestureHint.Volume }?.let {
             // A long press lasts, so its badge stays above the middle buttons.
             // Held upright, below the title, which has lines of its own there.
-            val place = if (it == GestureHint.Fast) Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 250.dp else 64.dp)
-            // A phone's badge is in the middle; on a TV or a computer subtitles may stand there, so it is up under the title.
-            else if (form == PlayerFormFactor.Phone || it !is GestureHint.Fill) Modifier.align(Alignment.Center)
+            val place = if (it == GestureHint.Fast || (it is GestureHint.Fill && form == PlayerFormFactor.Phone)) {
+                // A phone's: under the title and choices, not over the play button.
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 250.dp else 64.dp)
+            // On a TV or a computer subtitles may stand in the middle, so the Fill badge is up under the title.
+            } else if (it !is GestureHint.Fill) Modifier.align(Alignment.Center)
             else Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 150.px)
             GestureHintBadge(it, place)
         }

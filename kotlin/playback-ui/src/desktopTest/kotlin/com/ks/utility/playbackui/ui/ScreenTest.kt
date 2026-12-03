@@ -558,6 +558,31 @@ class ScreenTest {
         scene.close()
     }
 
+    @Test fun theFillToastOnAPhoneIsNotOverThePlayButton() {
+        val scene = ImageComposeScene(844, 390, Density(1f)) {
+            ThemedPlayer(
+                state.copy(playback = playing.copy(status = PlaybackStatus.Paused)), {}, PlayerConfig(PlayerFormFactor.Phone, reduceMotion = true),
+                PlayerSlots(video = { m, _ -> Box(m.background(Color(0xFF45546A))) }), Modifier.fillMaxSize(),
+            )
+        }
+        var time = 0L
+        fun frames() { repeat(20) { time += 16_000_000; scene.render(time); Thread.sleep(5) } }
+        frames(); frames()
+        val quiet = Bitmap.makeFromImage(scene.render(time))
+        // The fit and fill button, at the top right.
+        val place = Offset(808f, 32f)
+        scene.sendPointerEvent(PointerEventType.Press, place, timeMillis = time / 1_000_000, type = PointerType.Touch)
+        frames()
+        scene.sendPointerEvent(PointerEventType.Release, place, timeMillis = time / 1_000_000, type = PointerType.Touch)
+        val shown = scene.render(time)
+        val toast = Bitmap.makeFromImage(shown)
+        save("phone-fill-toast", shown)
+        // The middle, where the play and seek buttons are, is as it was.
+        val changed = (140 until 260).sumOf { y -> (250 until 600).count { x -> toast.getColor(x, y) != quiet.getColor(x, y) } }
+        assertEquals(0, changed, "the toast is over the middle buttons")
+        scene.close()
+    }
+
     @Test fun theFitAndFillButtonIsThereWhereverThereIsAPicture() {
         val musicVideo = song.copy(playback = song.playback.copy(hasVideo = true))
         // Where the button stands on each screen.

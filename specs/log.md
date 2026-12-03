@@ -1,5 +1,6 @@
 # 2026-12-03
 
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): the Fill badge on a phone is under the title, not over the play button.
 * **Update**: [Playback contract](playback-contract.md) (on `dev`): the Android engine also logs each seek and position jump (milliseconds and reason codes only).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): MediaTek 4K VP9 rows covered by the 16-row rule even with a correct crop; a paused picture is drawn again when the surface returns after Home (KS StreamFlix's TV findings).
 
