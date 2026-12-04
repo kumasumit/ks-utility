@@ -14,4 +14,5 @@ java {
 dependencies {
     api(project(":utility-app-update"))
     api(project(":utility-lang"))
+    api(project(":utility-theme"))
 }

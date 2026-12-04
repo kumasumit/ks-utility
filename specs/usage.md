@@ -27,6 +27,7 @@ Every app pins one version tag of this repository (`vMAJOR.MINOR.PATCH`). Lock f
   | `com.ks:utility` | No code: exposes the two below |
   | `com.ks:utility-app-update` | The updater, `com.ks.utility.appupdate` |
   | `com.ks:utility-lang` | Languages, `com.ks.utility.lang` |
+  | `com.ks:utility-theme` | The System, Light and Dark mode, `com.ks.utility.theme` (on `dev`, untagged) |
   | `com.ks:utility-json` | Internal to the helpers; apps don't name it |
 - The Kotlin version in `kotlin/gradle/libs.versions.toml` is kept in step with the apps.
 - `kotlin/settings.gradle.kts` resolves plugins and dependencies from Maven Central, the Gradle plugin portal and, from `v0.18.3`, Google's mirror of Maven Central (`maven-central.storage-download.googleapis.com/maven2/`), a second source for GitHub runners that Central intermittently does not answer. An app's own settings may add the same mirror; they cannot change an included build's plugin repositories.

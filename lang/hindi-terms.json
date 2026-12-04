@@ -713,6 +713,24 @@
     "avoid": []
   },
   {
+    "en": "System default (theme)",
+    "hi": "सिस्टम डिफ़ॉल्ट",
+    "avoid": [],
+    "review": true
+  },
+  {
+    "en": "Light (theme)",
+    "hi": "लाइट",
+    "avoid": [],
+    "review": true
+  },
+  {
+    "en": "Dark (theme)",
+    "hi": "डार्क",
+    "avoid": [],
+    "review": true
+  },
+  {
     "en": "Shortcut",
     "hi": "शॉर्टकट",
     "avoid": []

@@ -19,8 +19,8 @@ dependencyResolutionManagement {
 
 // Apps include this build with includeBuild("ks-utility/kotlin") and depend on "com.ks:utility"
 // (every standard-library helper) or on the modules they use ("com.ks:utility-app-update",
-// "com.ks:utility-lang"). One module per helper (specs/plan-modules.md). The root name differs
+// "com.ks:utility-lang", "com.ks:utility-theme"). One module per helper (specs/plan-modules.md). The root name differs
 // from the :utility module's, whose coordinates apps use.
 rootProject.name = "ks-utility-kotlin"
 
-include(":utility-json", ":utility-app-update", ":utility-lang", ":utility")
+include(":utility-json", ":utility-app-update", ":utility-lang", ":utility-theme", ":utility")

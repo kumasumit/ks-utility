@@ -11,6 +11,7 @@
     "./app-update": "./typescript/src/appUpdate.ts",
     "./format": "./typescript/src/format.ts",
     "./lang": "./typescript/src/lang/index.ts",
+    "./theme": "./typescript/src/theme.ts",
     "./lang/common/en.json": "./lang/common/en.json",
     "./lang/common/hi.json": "./lang/common/hi.json",
     "./lang/hindi-terms.json": "./lang/hindi-terms.json"

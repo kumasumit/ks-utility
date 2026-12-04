@@ -7,7 +7,7 @@ tags: [theme, dark-mode, settings, plan]
 
 # Theme mode
 
-**Status:** Approved by the owner, 2026-12-04. ks-utility has no theme helper today.
+**Status:** Approved by the owner, 2026-12-04. Implemented on `dev`, untagged (2026-12-04): Kotlin module `utility-theme`, `typescript/src/theme.ts` (subpath `ks-utility/theme`), Rust `theme`, and the four `common.theme.*` keys; the Hindi words (System default, Light, Dark) are marked owner review in the [Hindi style guide](hindi-style.md). No app uses it yet.
 
 ## The rule (same shape as the language rule)
 - Three choices: **System default** (the starting value), **Light** and **Dark**.

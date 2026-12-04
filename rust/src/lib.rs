@@ -14,6 +14,7 @@
 //! - [`token_bucket`]: token-bucket arithmetic for rate limits.
 //! - [`app_update`]: is a newer version of the app out, and which file installs it (no network).
 //! - [`sha256`]: SHA-256, to check a download against its published checksum.
+//! - [`theme`]: the System, Light and Dark choice (mode only).
 
 #![forbid(unsafe_code)]
 
@@ -28,4 +29,5 @@ pub mod media_type;
 pub mod message;
 pub mod ranges;
 pub mod sha256;
+pub mod theme;
 pub mod token_bucket;

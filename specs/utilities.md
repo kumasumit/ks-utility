@@ -22,6 +22,7 @@ Standard library only, `#![forbid(unsafe_code)]`.
 | `message` | `Message`: a message code (a language-file key) with named parameters, so Rust never builds display sentences ([format](translation-format.md#messages-from-rust)); `is_valid_code`, `is_valid_param`. `Display` is for logs only. |
 | `token_bucket` | `TokenBucket`: the arithmetic of a rate limit (rate, burst, debt paid by waiting). `take(n, now)` returns how long to wait; the caller sleeps however it likes. |
 | `app_update` | App updates ([spec](app-update.md)), no network: `parse_version`, `is_newer`, `is_dev_version`, `check_due` (daily schedule), `Repo` (request URL and headers, release page), `parse_release` (keeps only this repository's files with a GitHub `sha256:` digest), `Platform`, `pick_asset`, `evaluate` / `decide` → `Outcome`. With the feature `signed-update`: `signature` (`check`, `checksum`, `SUITE_PUBLIC_KEYS`) and `install::install` (signed, in-place Mac install; [Rust](app-update.md#rust-the-tauri-apps)). |
+| `theme` | `ThemeMode` (`System`, `Light`, `Dark`): `parse`, `stored_value`, `is_dark(system_is_dark)`; mode only, never colours ([theme](plan-theme.md)). |
 | `sha256` | `Sha256` (incremental), `sha256_hex`, `sha256_reader`, `sha256_file`, `sha256_matches`: to check a download against its published checksum. |
 | `file_name` | `sanitize_file_name` (also strips bidirectional and other invisible format characters; reserved Windows names matched before the first dot), `split_extension`, `numbered_name` ("name (n).ext"), `reserve_free_name` (creates the first free name with `create_new`; never overwrites; `name` must be a single file name, otherwise `InvalidInput` and nothing is created, so sanitise untrusted names first). |
 
@@ -34,6 +35,7 @@ Standard library only, `#![forbid(unsafe_code)]`.
 | `resolveLanguage`, `parseLanguageChoice`, `LANGUAGES`, `REQUIRED_LANGUAGES`, `languageFallbacks`, `nativeLanguageName`, `isLanguageCode` | The suite's language rule for any list of languages, and each language's own name for the menu ([Languages](languages.md)). |
 | `checkCatalogs`, `checkLanguages`, `fromChromeMessages`, `duplicateKeys`, `containsPhrase` | The language-file check, as functions; the command is `typescript/tools/lang.mjs` ([usage](usage.md#language-files)). |
 | `parseVersion`, `isNewerVersion`, `isDevVersion`, `isCheckDue`, `parseRepo`, `latestReleaseApiUrl`, `releasePageUrl`, `requestHeaders`, `parseRelease`, `pickAsset`, `evaluateRelease`, `decide`, `sha256Hex`, `sha256Matches` | App updates, no network ([spec](app-update.md)). |
+| `parseThemeMode`, `isDarkTheme`, `applyTheme`, `THEME_MODES` (subpath `ks-utility/theme`) | The System, Light and Dark choice: `applyTheme` sets `data-theme` and `color-scheme` on `<html>` and follows the OS while the mode is `system`; it returns a function that stops listening ([theme](plan-theme.md)). |
 | `createUpdateStore`, `openedNote` | The state behind an "App updates" section and banner; notes are message keys with parameters. |
 | `toAndroidXml`, `toComposeXml`, `resourceName`, `resourceNameProblems`, `resourceFolder`, `escapeAndroid`, `escapeCompose`, `argumentOrder` | Conversion of language files into Android string resources (one `values-…` folder per language), and the same files escaped for Compose Multiplatform resources. |
 | `qaCheck` | Quality checks of one translation: the check's errors, and warnings (spaces, end punctuation, numbers, missing plural forms, length limit, glossary) ([translation tools](translating.md#quality-checks)). |
@@ -49,6 +51,7 @@ Plain Kotlin/JVM, no Android SDK.
 |---|---|
 | `appupdate.AppUpdate`, `GitHubRepo`, `UpdatePlatform`, `Release`, `ReleaseAsset`, `UpdateOutcome` | App updates, no network ([spec](app-update.md)): versions, daily schedule, request URL and headers, reading the release, choosing the file, deciding. |
 | `appupdate.Sha256` | SHA-256 of bytes, a stream or a file (`MessageDigest`), and `matches`. |
+| `theme.ThemeMode` (`SYSTEM`, `LIGHT`, `DARK`) | `parse(stored)`, `storedValue`, `isDark(systemIsDark)`; mode only ([theme](plan-theme.md)). In its own module, `com.ks:utility-theme`. |
 | `lang.Translator`, `lang.Catalog`, `lang.Entry` | Look-up in the suite's language files for code without Android or Compose resources: layers, English fallback, `{name}` placeholders, CLDR plurals and number formats of 28 languages (`LanguageRules`), Latin digits with Indian grouping for Hindi ([format](translation-format.md#look-up-kotlin)). |
 
 ## Language data (`lang/`)
