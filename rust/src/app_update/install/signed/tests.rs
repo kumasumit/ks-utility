@@ -184,5 +184,7 @@ fn a_decision_that_hands_the_file_over_runs_nothing_of_the_swap() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+mod names;
+
 #[cfg(target_os = "macos")]
 mod mac;

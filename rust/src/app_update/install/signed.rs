@@ -291,10 +291,17 @@ fn can_write(dir: &Path) -> bool {
     ok
 }
 
+/// A name no other call of this process or another process gets: the process, the clock and a
+/// counter (a coarse clock gave two threads the same name).
+fn unique() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("{}-{nanos}-{}", std::process::id(), COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
 /// A new empty folder in the system's temporary folder.
 fn temp_dir(prefix: &str) -> io::Result<PathBuf> {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("{prefix}{}-{nanos}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("{prefix}{}", unique()));
     std::fs::create_dir(&dir)?;
     Ok(dir)
 }
@@ -388,8 +395,7 @@ pub fn install_with(file: &Path, app_name: &str, sums: &[u8], signature: Option<
         return Err(InstallError::Refused(Refusal::WrongApp));
     }
     let _ = output(&unquarantine_command(&new));
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let script = std::env::temp_dir().join(format!("ks-update-{}-{nanos}.sh", ctx.pid));
+    let script = std::env::temp_dir().join(format!("ks-update-{}.sh", unique()));
     std::fs::write(&script, SWAP_SCRIPT)?;
     (ctx.start)(&swap_command(&script, ctx.pid, &app, &new, &old))?;
     Ok(Installation::Installing)
