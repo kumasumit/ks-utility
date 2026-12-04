@@ -481,7 +481,7 @@ private fun Player(
             AudioOnly(playback)
         }
         // Over the picture; while the controls show, their spinner says it.
-        if ((playback.buffering || (playback.loadingPicture && !showControls)) && playback.error == null && resume == null) {
+        if (showsLoadingNotice(playback, showControls) && playback.error == null && resume == null) {
             Notice(Modifier.align(Alignment.Center)) { Text(stringResource(Res.string.common_loading), color = Color.White, fontSize = 20.text) }
         }
         slots.overlay(this, state)

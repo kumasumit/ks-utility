@@ -31,14 +31,3 @@ private const val BIG_PICTURE = 2000
  */
 internal fun redrawsOnNewSurface(wasGone: Boolean, width: Int, height: Int, playing: Boolean, ready: Boolean, seekable: Boolean): Boolean =
     wasGone && width > 0 && height > 0 && !playing && ready && seekable
-
-/**
- * How long, in ms after the surface came back, the picture is still called loading at least. On a
- * MediaTek TV a paused picture came back about 10 s after Home (measured in KS StreamFlix on a
- * Lumio Google TV, d4a6b00); two attempts to draw it sooner failed, so the wait is shown as
- * loading instead of a black screen. Nothing else waits.
- */
-internal fun pictureReturnHoldMs(decoder: String?, pausedWhenItReturned: Boolean): Long =
-    if (pausedWhenItReturned && decoder != null && decoder.contains("mtk", ignoreCase = true)) MEDIATEK_RETURN_MS else 0L
-
-private const val MEDIATEK_RETURN_MS = 12_000L

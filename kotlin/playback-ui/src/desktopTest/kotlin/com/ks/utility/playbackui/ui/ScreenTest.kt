@@ -609,6 +609,38 @@ class ScreenTest {
         }
     }
 
+    @Test fun loadingShowsOnlyWhileNoFrameIsOnTheScreen() {
+        val playingReady = playing.copy(pictureReady = true)
+        // Frames rendered and playing: never loading, whatever buffering says, controls shown or not.
+        for (controls in listOf(true, false)) {
+            assertFalse(showsLoadingNotice(playingReady.copy(buffering = true), controls))
+            assertFalse(showsLoadingNotice(playingReady, controls))
+        }
+        assertFalse(playingReady.loadingPicture)
+        // No frame yet: loading, in the middle only when the controls (with their spinner) are hidden.
+        val black = playing.copy(pictureReady = false, buffering = true)
+        assertTrue(black.loadingPicture)
+        assertTrue(showsLoadingNotice(black, controlsShown = false))
+        assertFalse(showsLoadingNotice(black, controlsShown = true))
+        // A song or audio file has no picture: the wait for data shows as before.
+        assertTrue(showsLoadingNotice(playing.copy(hasVideo = false, buffering = true), controlsShown = true))
+        assertFalse(showsLoadingNotice(playing.copy(hasVideo = false), controlsShown = false))
+    }
+
+    @Test fun aRebufferOfAPlayingPictureShowsNoLoadingPill() {
+        for (form in PlayerFormFactor.entries) {
+            val still = Screen(form, state.copy(playback = playing)).use { it.frames(30); Bitmap.makeFromImage(it.frames(30)) }
+            Screen(form, state.copy(playback = playing.copy(buffering = true))).use { s ->
+                s.frames(30)
+                val shown = Bitmap.makeFromImage(s.frames(30))
+                // The middle band, where the pill would stand, is as without the stall.
+                val w = shown.width; val h = shown.height
+                val changed = (h * 4 / 10 until h * 6 / 10).sumOf { y -> (w * 3 / 10 until w * 7 / 10).count { x -> shown.getColor(x, y) != still.getColor(x, y) } }
+                assertEquals(0, changed, "a loading pill shows on $form at once")
+            }
+        }
+    }
+
     @Test fun theFitAndFillButtonIsThereWhereverThereIsAPicture() {
         val musicVideo = song.copy(playback = song.playback.copy(hasVideo = true))
         // Where the button stands on each screen.
