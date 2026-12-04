@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class NamesTest {
+    // issue: KU-025
     @Test fun aDottedNameMayBreakAfterItsDotsAndNowhereElse() {
         assertEquals("The.\u200BGood.\u200BTaste.\u200B1080p", "The.Good.Taste.1080p".breakableName())
         assertEquals("a_\u200Bb", "a_b".breakableName())

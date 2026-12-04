@@ -145,6 +145,7 @@ test("the workflow collects each app's dmg under its own name", { skip: !hasJq }
   assert.equal(bash(block("desktop-collect"), { ...env, APPS: one }, dir).status, 0);
 });
 
+// issue: KU-008
 test("the Windows build makes the app image the version check reads", () => {
   assert.match(workflow, /tasks\+=\("\$module:createReleaseDistributable" "\$module:packageReleaseMsi"\)/);
   assert.match(workflow, /image="\$\(echo "\$\{module#:\}" \| tr ':' '\/'\)\/build\/compose\/binaries\/main-release\/app"/);

@@ -1,5 +1,6 @@
 # 2026-12-04
 
+* **Update**: [ks-suite-check](suite-check.md) (on `dev`): the Issue ledger rule (`specs/issues.md`, `// issue: XX-NNN` markers in tests); ks-utility's own [issue ledger](issues.md) is backfilled with 33 rows since 2026-11-30.
 * **Update**: [App updates](app-update.md) (on `dev`): every Mac update message (both handed ones and the in-place `installing`) tells the user to choose Done, not Move to Trash, then Open Anyway in Privacy & Security (the owner, after losing JaiPlayer 1.15.0 twice).
 * **Update**: [Usage](usage.md): `v0.23.0` (`d4a6b00`) and `v0.23.1` (`954810d`) are tagged; `main` is at `954810d`.
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): loading ends at the first drawn frame (no MediaTek hold) and never shows over a playing picture (the owner, JaiPlayer on the Lumio TV).

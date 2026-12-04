@@ -56,6 +56,7 @@ class VlcEngineIntegrationTest {
      * Subtitles move up out of the way of controls and back, while the file plays and in the next
      * one. JAIPLAYER_TEST_DARK names a black video of at least 40 s.
      */
+    // issue: KU-010
     @Test fun subtitlesStandClearOfWhatCoversThePicture(): Unit = runBlocking {
         val dark = System.getenv("JAIPLAYER_TEST_DARK")?.let(::File)
         if (!vlcDir.isDirectory || dark?.isFile != true) return@runBlocking println("Skipped: VLC or JAIPLAYER_TEST_DARK missing")
@@ -93,6 +94,7 @@ class VlcEngineIntegrationTest {
     }
 
     /** Subtitle text is drawn smaller for a zoomed (filled) picture, and full size again after. */
+    // issue: KU-024
     @Test fun subtitleTextKeepsItsSizeWhenThePictureIsZoomed(): Unit = runBlocking {
         val dark = System.getenv("JAIPLAYER_TEST_DARK")?.let(::File)
         if (!vlcDir.isDirectory || dark?.isFile != true) return@runBlocking println("Skipped: VLC or JAIPLAYER_TEST_DARK missing")
@@ -157,6 +159,7 @@ class VlcEngineIntegrationTest {
         error("subtitle row stayed at $last of ${engine.frames.height}")
     }
 
+    // issue: KU-003
     @Test fun playsSeeksChangesSpeedAndTracks(): Unit = runBlocking {
         val engine = engineOrNull() ?: return@runBlocking println("Skipped: VLC or JAIPLAYER_TEST_MEDIA missing")
         try {

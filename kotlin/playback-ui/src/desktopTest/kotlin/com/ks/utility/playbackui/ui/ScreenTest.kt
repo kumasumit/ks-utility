@@ -205,6 +205,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-001
     @Test fun bothHalvesOfBackAreTakenSoAndroidAddsNoBackOfItsOwn() {
         for (form in listOf(PlayerFormFactor.Tv, PlayerFormFactor.Phone)) {
             Screen(form, state, Menu.Subtitles).use { s ->
@@ -294,6 +295,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-005
     @Test fun aFocusedLinesRingStandsClearOfTheLinesBesideIt() {
         // The chosen line (Hindi in both lists) has a ground of its own; the focus moves to the next.
         for (menu in listOf(Menu.Audio, Menu.Subtitles)) {
@@ -318,6 +320,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-006
     @Test fun onAPhoneTheSeekBarSeeksToWhereTheFingerLeavesIt() {
         // The bar's row, and its ends: where the played part and the whole bar are drawn.
         fun Screen.bar(): Triple<Float, Float, Float> {
@@ -417,6 +420,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-007
     @Test fun aPhonesLevelBarFollowsTheFingerAndGoesFiveSecondsAfterIt() {
         // The bar's white fill, beside the middle of the picture on one side.
         fun Screen.white(left: Boolean): Int {
@@ -453,6 +457,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-019
     @Test fun aPhonesDragFromTheTopOrBottomEdgeIsTheSystems() {
         val levels = mutableListOf<Float>()
         Screen(PlayerFormFactor.Phone, state, levels = levels).use { s ->
@@ -475,6 +480,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-021
     @Test fun theMediaPlayKeyOnlyPlaysAndThePauseKeyOnlyPauses() {
         val paused = state.copy(playback = playing.copy(status = PlaybackStatus.Paused))
         for (form in PlayerFormFactor.entries) {
@@ -491,6 +497,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-025
     @Test fun longNamesEndInAnEllipsisAndBreakAtDots() {
         val long = "The.Good.Taste.Of.Rain.And.Thunder.2024.1080p.WEB-DL.DDP5.1.H.264-GROUP"
         val items = listOf(
@@ -503,6 +510,7 @@ class ScreenTest {
         for (form in PlayerFormFactor.entries) draw("long-resume", form, film)
     }
 
+    // issue: KU-026
     @Test fun theResumeAnswersStandSideBySideWithALargeSystemFont() {
         val before = Locale.getDefault()
         try {
@@ -533,6 +541,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-027
     @Test fun theFillToastOnATvIsClearOfTheMiddleWhereSubtitlesStand() {
         val place = Offset(1204f, 636f)
         val scene = ImageComposeScene(1280, 720, Density(4f / 3)) {
@@ -558,6 +567,7 @@ class ScreenTest {
         scene.close()
     }
 
+    // issue: KU-030
     @Test fun theFillToastOnAPhoneIsNotOverThePlayButton() {
         val scene = ImageComposeScene(844, 390, Density(1f)) {
             ThemedPlayer(
@@ -609,6 +619,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-031, KU-032
     @Test fun loadingShowsOnlyWhileNoFrameIsOnTheScreen() {
         val playingReady = playing.copy(pictureReady = true)
         // Frames rendered and playing: never loading, whatever buffering says, controls shown or not.
@@ -627,6 +638,7 @@ class ScreenTest {
         assertFalse(showsLoadingNotice(playing.copy(hasVideo = false), controlsShown = false))
     }
 
+    // issue: KU-032
     @Test fun aRebufferOfAPlayingPictureShowsNoLoadingPill() {
         for (form in PlayerFormFactor.entries) {
             val still = Screen(form, state.copy(playback = playing)).use { it.frames(30); Bitmap.makeFromImage(it.frames(30)) }
@@ -713,6 +725,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-017, KU-018
     @Test fun anOnlyAudioTrackIsNamedByNumberAndSeveralByLanguage() {
         val unnamed = { number: Int -> "Track $number" }
         assertEquals(listOf("Track 1"), audioNames(listOf("eng"), unnamed))
@@ -749,6 +762,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-012
     @Test fun onTvTheResumeHintFollowsTheFocusedButton() {
         Screen(PlayerFormFactor.Tv, state.copy(resume = ResumePrompt(754_000, 2_080_000))).use { s ->
             /** The hint's row under the two buttons, saved as a picture too. */
@@ -787,6 +801,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-002
     @Test fun onTvThePlayKeyLeavesPlayFocused() {
         Screen(PlayerFormFactor.Tv, state).use { s ->
             s.frames(800) // longer than the controls stay
@@ -796,6 +811,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-002
     @Test fun aPhoneHeldUprightAndItsPanels() {
         // Many languages, the chosen one far down: the list opens with it in sight.
         val codes = listOf("ar", "bn", "cs", "da", "de", "el", "es", "fi", "fr", "gu", "it", "ja", "kn", "ko", "ml", "mr", "pa", "sv", "ta", "te", "ur", "zu")
@@ -860,6 +876,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-013, KU-014
     @Test fun subtitlesStandAboveTheControlsAsLaidOutOnEveryScreen() {
         // A series with several audio and subtitle tracks and the app's own buttons: the choices wrap.
         val sizes = listOf(
@@ -911,6 +928,7 @@ class ScreenTest {
         }
     }
 
+    // issue: KU-015
     @Test fun onAnUprightPhoneBothResumeAnswersCanBePressed() {
         var pressed = mutableListOf<PlayerEvent>()
         val scene = ImageComposeScene(412, 892, Density(1f)) {
@@ -935,6 +953,7 @@ class ScreenTest {
         assertEquals(listOf(PlayerEvent.Resume, PlayerEvent.StartOver), answers)
     }
 
+    // issue: KU-016
     @Test fun theSoundPanelWithLargeTextKeepsItsNamesWhole() {
         // A TV set to large text, the widest figures: the level names are looked at in the pictures.
         for ((language, name) in listOf("en" to "tv-sound-large-text", "hi" to "tv-sound-large-text-hindi")) {

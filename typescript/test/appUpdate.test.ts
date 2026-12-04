@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   CHECK_INTERVAL_MS,
   createUpdateStore,
@@ -231,4 +234,19 @@ test("a DEV build is never offered a production release", async () => {
   assert.ok(!isDevBuild("1.11.3") && !isDevBuild("1.11.3-dev+"));
   assert.equal(isCheckDue(true, "1.11.3-dev+abc1234", null, 0), false);
   assert.equal(decide({ version: "9.0.0", assets: [] } as any, "1.11.3-dev+abc1234", null).result, "upToDate");
+});
+
+// issue: KU-033
+test("every macOS update message tells how to get past Gatekeeper, in English and Hindi", () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "../../lang/common");
+  const tips: Record<string, string[]> = {
+    en: ["Done", "Move to Trash", "Open Anyway", "Privacy & Security"],
+    hi: ["Done", "Move to Trash", "Open Anyway", "Privacy & Security"],
+  };
+  for (const lang of ["en", "hi"]) {
+    const messages = JSON.parse(readFileSync(join(dir, `${lang}.json`), "utf8"));
+    for (const key of ["common.appUpdate.openedMac", "common.appUpdate.openedMacCloses", "common.appUpdate.installing"]) {
+      for (const word of tips[lang]) assert.ok(messages[key].includes(word), `${lang} ${key} names "${word}"`);
+    }
+  }
 });

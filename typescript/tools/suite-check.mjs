@@ -99,12 +99,86 @@ export function utilityProblems(root) {
   return [...new Set(problems)];
 }
 
+/** The statuses an issue row may have (the suite's specs/issue-tracking.md). */
+export const ISSUE_STATUSES = ["open", "fixed", "manual", "upstream", "won't fix"];
+
+/** Folders whose files are tests, and the file names that are tests wherever they stand. */
+const TEST_FOLDERS = new Set(["test", "tests", "androidTest", "desktopTest", "jvmTest", "commonTest"]);
+const TEST_FILE = /(\.test\.(ts|js)|_test\.rs)$/;
+const ISSUE_ID = /^[A-Z]{2,3}-\d{3}$/;
+/** A marker on a line of its own: `// issue: JP-014` or `# issue: JP-014, JP-015`. */
+const MARKER = /^\s*(?:\/\/|#)\s*issue:\s*([A-Z]{2,3}-\d{3}(?:\s*,\s*[A-Z]{2,3}-\d{3})*)\s*$/;
+const SWITCHED_OFF = /@Ignore\b|@Disabled\b|#\[ignore\]|\.skip\(|\bxit\(|\bxdescribe\(/;
+
+/** Markers in the test files of `root`: [{ id, file, line, off }]. */
+function issueMarkers(root) {
+  const out = [];
+  for (const f of files(root)) {
+    const path = relative(root, f).replaceAll("\\", "/");
+    if (!TEST_FILE.test(path) && !path.split("/").slice(0, -1).some((d) => TEST_FOLDERS.has(d))) continue;
+    const lines = read(f).split("\n");
+    lines.forEach((text, i) => {
+      const m = MARKER.exec(text);
+      if (!m) return;
+      const off = lines.slice(i + 1, i + 4).some((l) => SWITCHED_OFF.test(l));
+      for (const id of m[1].split(",")) out.push({ id: id.trim(), file: path, line: i + 1, off });
+    });
+  }
+  return out;
+}
+
+/**
+ * The "Issue ledger" rule (the suite's specs/issue-tracking.md): specs/issues.md is a table of
+ * issues, every `fixed` one has a test that carries its ID in an `// issue: XX-NNN` comment, and
+ * no test with a marker is switched off. An empty ledger passes. `prefix`: from
+ * ks-suite-check.json "issue-prefix", used when the ledger has no rows yet.
+ */
+export function issueLedgerProblems(root, prefix = null) {
+  const path = join(root, "specs/issues.md");
+  if (!existsSync(path)) return ["specs/issues.md is missing (every repository keeps its issue ledger; an empty one passes)"];
+  const problems = [];
+  const rows = [];
+  read(path).split("\n").forEach((line, i) => {
+    if (!/^\s*\|/.test(line)) return;
+    const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+    if (cells.every((c) => /^:?-+:?$/.test(c)) || cells[0] === "ID") return;
+    rows.push({ cells, n: i + 1 });
+  });
+  const at = (r) => `specs/issues.md line ${r.n}`;
+  for (const r of rows) if (r.cells.length !== 7) problems.push(`${at(r)}: ${r.cells.length} columns, not 7 (ID, Found, Platform, Issue, Status, Fixed in, Test)`);
+  const good = rows.filter((r) => r.cells.length === 7);
+  const first = good.map((r) => ISSUE_ID.exec(r.cells[0])).find(Boolean);
+  const want = first ? first[0].split("-")[0] : prefix;
+  if (prefix && first && prefix !== want) problems.push(`specs/issues.md: IDs start with ${want}, but ks-suite-check.json says "issue-prefix": "${prefix}"`);
+  const seen = new Set();
+  const fixed = [];
+  for (const r of good) {
+    const [id, found, , , status] = r.cells;
+    if (!ISSUE_ID.test(id)) problems.push(`${at(r)}: ID "${id}" is not <PREFIX>-<NNN>`);
+    else if (want && id.split("-")[0] !== want) problems.push(`${at(r)}: ID ${id} does not use the repository's prefix ${want}`);
+    if (seen.has(id)) problems.push(`${at(r)}: ID ${id} is repeated`);
+    seen.add(id);
+    if (!/^\d{4}-\d{2}-\d{2} (\d{2}:\d{2}|--:--)$/.test(found)) problems.push(`${at(r)}: Found "${found}" is not YYYY-MM-DD HH:MM (or YYYY-MM-DD --:--)`);
+    if (!ISSUE_STATUSES.includes(status)) problems.push(`${at(r)}: Status "${status}" is not one of ${ISSUE_STATUSES.join(", ")}`);
+    else if (status === "fixed") fixed.push(id);
+  }
+  const markers = issueMarkers(root);
+  const marked = new Set(markers.map((m) => m.id));
+  for (const id of fixed) if (!marked.has(id)) problems.push(`${id} is fixed but no test carries "// issue: ${id}"`);
+  for (const m of markers) {
+    if (!seen.has(m.id)) problems.push(`${m.file}:${m.line}: issue marker ${m.id} is not in specs/issues.md`);
+    if (m.off) problems.push(`${m.file}:${m.line}: the test of ${m.id} is switched off (@Ignore, @Disabled, #[ignore], .skip(, xit( or xdescribe()`);
+  }
+  if (!first && !prefix && markers.length > 0) problems.push('specs/issues.md has no rows to read the prefix from, but tests carry issue markers; set "issue-prefix" in ks-suite-check.json');
+  return [...new Set(problems)];
+}
+
 /** Whether `root` is ks-utility itself. */
 const isUtility = (root) => { try { return JSON.parse(read(join(root, "package.json"))).name === "ks-utility"; } catch { return false; } };
 
 /** The problems of the app at `root`. `newest`: ks-utility's newest tag and commit, or null. */
 export function suiteCheck(root, { newest = null, langTool = null, allowDev = false, devCommit = null } = {}) {
-  if (isUtility(root)) return utilityProblems(root);
+  if (isUtility(root)) return [...utilityProblems(root), ...issueLedgerProblems(root)];
   const problems = [];
   const all = files(root);
   const rel = (f) => relative(root, f);
@@ -223,13 +297,16 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   // reason, in ks-suite-check.json: {"no-updater": "..."} (an app with no in-app updater at all).
   let exceptions = {};
   try { exceptions = JSON.parse(read(join(root, "ks-suite-check.json")) || "{}"); } catch { problems.push("ks-suite-check.json is not valid JSON"); }
-  for (const k of Object.keys(exceptions)) if (k !== "no-updater") problems.push(`ks-suite-check.json: "${k}" is not an exception the check knows (only "no-updater")`);
+  for (const k of Object.keys(exceptions)) if (k !== "no-updater" && k !== "issue-prefix") problems.push(`ks-suite-check.json: "${k}" is not an exception the check knows (only "no-updater"; "issue-prefix" is a setting)`);
   const noUpdater = typeof exceptions["no-updater"] === "string" && exceptions["no-updater"].trim().length > 0;
   if ("no-updater" in exceptions && !noUpdater) problems.push('ks-suite-check.json: "no-updater" needs its reason as text');
   const sources = all.filter((f) => /\.(kt|rs|ts|tsx|mts)$/.test(f));
   if (!noUpdater && !sources.some((f) => UPDATER.some((re) => re.test(read(f))) && /app.?update|AppUpdate|appUpdate/i.test(read(f)))) {
     problems.push("no use of ks-utility's updater (com.ks.utility.appupdate, ks_utility::app_update or appUpdate from ks-utility)");
   }
+
+  // 6b. The issue ledger and its regression-test markers.
+  problems.push(...issueLedgerProblems(root, typeof exceptions["issue-prefix"] === "string" ? exceptions["issue-prefix"] : null));
 
   // Only ks-utility's published modules, and no other app's repository as a dependency
   // (specs/plan-modules.md).

@@ -1,12 +1,12 @@
 // ks-suite-check (typescript/tools/suite-check.mjs) on small apps made in a temporary folder.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
-import { suiteCheck, PLATFORM_FOLDERS } from "../tools/suite-check.mjs";
+import { suiteCheck, issueLedgerProblems, PLATFORM_FOLDERS } from "../tools/suite-check.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const langTool = join(here, "../tools/lang.mjs");
@@ -14,6 +14,12 @@ const langTool = join(here, "../tools/lang.mjs");
 function write(root: string, path: string, text: string) {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), text);
+}
+
+const HEAD = "| ID | Found | Platform | Issue | Status | Fixed in | Test |\n|---|---|---|---|---|---|---|\n";
+/** An issue ledger; each row is [ID, Found, Status] (the other columns are filled in). */
+function ledger(rows: string[][]): string {
+  return `---\ntype: Reference\n---\n\n# Issues\n\n${HEAD}${rows.map(([id, found, status]) => `| ${id} | ${found} | all | Something broke | ${status} | abc1234 | a test |\n`).join("")}`;
 }
 
 /** A Kotlin app that keeps every rule. */
@@ -26,6 +32,7 @@ function goodApp(): string {
   write(root, "shared/src/Updates.kt", "import com.ks.utility.appupdate.AppUpdate\nval x = AppUpdate\n");
   write(root, "shared/lang/en.json", '{\n  "app.title": "KS App"\n}\n');
   write(root, "shared/lang/hi.json", '{\n  "app.title": "KS ऐप"\n}\n');
+  write(root, "specs/issues.md", ledger([]));
   return root;
 }
 
@@ -193,6 +200,7 @@ test("an app depends on ks-utility's published modules only, and on no other app
 test("ks-utility names no app's package", () => {
   const root = mkdtempSync(join(tmpdir(), "ks-utility-check-"));
   write(root, "package.json", '{"name": "ks-utility"}');
+  write(root, "specs/issues.md", ledger([]));
   write(root, "kotlin/x/src/main/kotlin/com/ks/utility/A.kt", "package com.ks.utility.a\n");
   write(root, "kotlin/x/build/generated/com/ks/someapp/B.kt", "package com.ks.someapp\n");
   write(root, "typescript/tools/t.mjs", "// com.ks.someapp\n");
@@ -204,4 +212,66 @@ test("ks-utility names no app's package", () => {
   assert.match(problems.join(" | "), /names com\.ks\.jaiplayer/);
   assert.match(problems.join(" | "), /package of com\.ks\.streamflix/);
   assert.deepEqual(suiteCheck(fileURLToPath(new URL("../..", import.meta.url))), [], "this repository itself");
+});
+
+test("the issue ledger passes when it is whole, and fails on each of its rules", () => {
+  const T = "shared/src/test/kotlin/ATest.kt";
+  const marker = (ids: string, below = "@Test fun a() {}") => `import x\n${"//"} issue: ${ids}\n${below}\n`;
+  const row = (id = "AB-001", found = "2026-12-04 08:07", status = "fixed") => [id, found, status];
+  /** The ledger problems of an app with these rows, this test file and these extra ledger lines. */
+  const app = (rows: string[][], test = "", extra = "", config = "") => {
+    const root = goodApp();
+    write(root, "specs/issues.md", ledger(rows) + extra);
+    if (test) write(root, T, test);
+    if (config) write(root, "ks-suite-check.json", config);
+    return check(root);
+  };
+  const fails = (problems: string[], why: RegExp, name: string) => assert.ok(problems.some((p) => why.test(p)), `${name}: ${problems.join(" | ")}`);
+
+  assert.deepEqual(app([]), [], "an empty ledger passes");
+  assert.deepEqual(app([row(), row("AB-002", "2026-12-04 --:--", "open"), row("AB-003", "2026-12-03 10:00", "manual"), row("AB-004", "2026-12-03 10:00", "upstream"), row("AB-005", "2026-12-03 10:00", "won't fix")], marker("AB-001")), [], "a passing ledger");
+  assert.deepEqual(app([row(), row("AB-002")], marker("AB-001, AB-002")), [], "one marker, two IDs");
+  assert.deepEqual(app([row()], "# issue: AB-001\ndef test_a(): pass\n"), [], "a # marker in a test folder file");
+
+  const none = goodApp();
+  rmSync(join(none, "specs/issues.md"));
+  fails(check(none), /specs\/issues\.md is missing/, "missing ledger");
+  fails(app([row()], "", "| AB-009 | 2026-12-04 08:07 | all | too few columns |\n"), /4 columns, not 7/, "a malformed row");
+  fails(app([row("XX-1")]), /is not <PREFIX>-<NNN>/, "a bad ID");
+  fails(app([row("AB-001", "2026-12-04 08:07", "open"), row("CD-002", "2026-12-04 08:07", "open")]), /does not use the repository's prefix AB/, "another prefix");
+  fails(app([row("AB-001", "2026-12-04 08:07", "open"), row("AB-001", "2026-12-04 08:08", "open")]), /AB-001 is repeated/, "a repeated ID");
+  fails(app([row("AB-001", "2026-12-04 08:07", "done")]), /Status "done" is not one of/, "a status");
+  fails(app([row("AB-001", "2026-12-04", "open")]), /Found "2026-12-04" is not YYYY-MM-DD HH:MM/, "a time");
+  fails(app([row("AB-001", "yesterday 8:07", "open")]), /Found "yesterday 8:07"/, "a date");
+  fails(app([row()]), /AB-001 is fixed but no test carries/, "a fixed row with no marker");
+  fails(app([row()], marker("AB-002")), /issue marker AB-002 is not in specs\/issues\.md/, "a marker for no row");
+  for (const off of ["@Ignore", "@Disabled", "#[ignore]", "a.skip(1)", "xit('a')", "xdescribe('a')"]) {
+    fails(app([row()], marker("AB-001", `${off}\n@Test fun a() {}`)), /is switched off/, off);
+  }
+  assert.deepEqual(app([row()], marker("AB-001", "@Test fun a() {}\n\n\n\n@Ignore")), [], "an @Ignore beyond the three lines is another test's");
+  assert.deepEqual(app([row("AB-001", "2026-12-04 08:07", "open")], marker("AB-001")), [], "an open row may have a marker too");
+
+  // The prefix: from the first ID, or from ks-suite-check.json while the ledger is empty.
+  fails(app([row("AB-001", "2026-12-04 08:07", "open")], "", "", '{"issue-prefix": "CD"}'), /IDs start with AB, but ks-suite-check\.json says "issue-prefix": "CD"/, "prefix mismatch");
+  assert.deepEqual(app([], "", "", '{"issue-prefix": "AB"}'), [], "issue-prefix is a known key");
+  fails(app([], marker("AB-001")), /no rows to read the prefix from/, "markers but no prefix");
+  assert.ok(!app([], marker("AB-001"), "", '{"issue-prefix": "AB"}').some((p) => /prefix/.test(p)), "the configured prefix is enough");
+
+  // What counts as a test file: a test folder, *.test.ts, *_test.rs; not other files or build folders.
+  const where = (path: string) => {
+    const root = goodApp();
+    write(root, "specs/issues.md", ledger([row()]));
+    write(root, path, marker("AB-001"));
+    return check(root).some((p) => /is fixed but no test carries/.test(p));
+  };
+  for (const path of ["a/test/A.kt", "a/tests/a.rs", "a/src/androidTest/A.kt", "a/src/desktopTest/A.kt", "a/src/jvmTest/A.kt", "a/src/commonTest/A.kt", "a/x.test.ts", "a/x.test.js", "a/x_test.rs"]) {
+    assert.equal(where(path), false, `${path} is a test file`);
+  }
+  for (const path of ["a/src/main/A.kt", "a/build/test/A.kt", "a/node_modules/test/A.kt", "ks-utility/test/A.kt", "a/x.ts"]) {
+    assert.equal(where(path), true, `${path} is not a test file`);
+  }
+});
+
+test("this repository's own issue ledger is whole", () => {
+  assert.deepEqual(issueLedgerProblems(fileURLToPath(new URL("../..", import.meta.url))), []);
 });

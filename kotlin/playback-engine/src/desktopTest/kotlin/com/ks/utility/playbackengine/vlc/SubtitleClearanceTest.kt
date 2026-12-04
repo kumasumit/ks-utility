@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class SubtitleClearanceTest {
+    // issue: KU-010
     @Test
     fun onlyWhatIsCoveredOfThePictureCounts() {
         // A 1280 × 720 video in a 1280 × 720 window: 150 covered, 150 up.
@@ -22,6 +23,7 @@ class SubtitleClearanceTest {
         assertEquals(210, subtitleLift(SubtitleClearance(1280f, 600f, 150f, fill = true), 1280, 720))
     }
 
+    // issue: KU-024
     @Test
     fun filledTextIsDrawnSmallerSoItKeepsItsSizeAfterTheZoom() {
         // A 2.39:1 video filling a 16:9 window is zoomed by 1.34: drawn at 75 %.
