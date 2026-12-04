@@ -74,6 +74,12 @@ data class PlaybackState(
     val seekable: Boolean = true,
     /** Counts the seeks of this media that were not carried out, so a host can say so. */
     val refusedSeeks: Int = 0,
+    /**
+     * False from when a picture is asked for (the media opens, or its surface comes back after
+     * Home) until a frame is on the screen, so a host can show it is loading and offer Play only
+     * then, instead of a black screen. True where there is no such wait (audio, desktop).
+     */
+    val pictureReady: Boolean = true,
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.Playing
     val canSeek: Boolean get() = durationMs > 0 && seekable

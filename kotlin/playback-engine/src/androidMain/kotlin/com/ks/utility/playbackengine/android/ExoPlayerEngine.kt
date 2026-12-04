@@ -50,6 +50,7 @@ import com.ks.utility.playbackengine.player.SEEK_STEP_MS
 import com.ks.utility.playbackengine.player.ServerPin
 import com.ks.utility.playbackengine.player.clampSpeed
 import com.ks.utility.playbackengine.player.PlaybackState
+import com.ks.utility.playbackengine.player.pictureReturnHoldMs
 import com.ks.utility.playbackengine.player.redrawsOnNewSurface
 import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.PlayerEngine
@@ -217,6 +218,10 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             }
 
             // Why playback stopped by itself, for the system log: codes only, nothing of the media.
+            override fun onRenderedFirstFrame() {
+                frameDrawn.complete(Unit)
+            }
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 Log.i(LOG_TAG, "playWhenReady=$playWhenReady reason=$reason")
             }
@@ -236,6 +241,9 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
                     surfaceGone, width, height, player.playWhenReady, player.playbackState == Player.STATE_READY, _state.value.seekable,
                 )
                 surfaceGone = false
+                // The surface came back: loading, until a frame is drawn on it.
+                waitForPicture(pictureReturnHoldMs(videoDecoder, pausedWhenItReturned = !player.playWhenReady))
+                _state.update { it.copy(pictureReady = false) }
                 if (redraw) {
                     Log.i(LOG_TAG, "surface back while paused: drawing the picture again")
                     player.seekTo(player.currentPosition)
@@ -382,8 +390,9 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .build()
+        waitForPicture(0)
         _state.update {
-            PlaybackState(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), buffering = true, volume = it.volume, muted = it.muted, speed = it.speed)
+            PlaybackState(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), buffering = true, volume = it.volume, muted = it.muted, speed = it.speed, pictureReady = false)
         }
         // The title shows in the media session: picture-in-picture, Bluetooth, the TV's now-playing card.
         val metadata = MediaMetadata.Builder().setTitle(media.title).setDisplayTitle(media.title).build()
@@ -442,6 +451,26 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         Log.i(LOG_TAG, "seek ${player.currentPosition} -> $positionMs")
         player.seekTo(positionMs)
         _state.update { it.copy(positionMs = positionMs) }
+    }
+
+    private var pictureJob: kotlinx.coroutines.Job? = null
+    private var frameDrawn = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    /**
+     * From now the picture is loading, until a frame is drawn and [holdMs] have passed (never
+     * longer than [MOST_PICTURE_WAIT_MS], so a picture that never comes does not hold the screen).
+     */
+    private fun waitForPicture(holdMs: Long) {
+        pictureJob?.cancel()
+        frameDrawn = kotlinx.coroutines.CompletableDeferred()
+        val drawn = frameDrawn
+        val since = System.nanoTime()
+        pictureJob = scope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(MOST_PICTURE_WAIT_MS) { drawn.await() }
+            val left = holdMs - (System.nanoTime() - since) / 1_000_000
+            if (left > 0) kotlinx.coroutines.delay(left)
+            _state.update { it.copy(pictureReady = true) }
+        }
     }
 
     private fun refuseSeek() = _state.update { it.copy(refusedSeeks = it.refusedSeeks + 1) }
@@ -524,6 +553,9 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
     private companion object {
         const val LOG_TAG = "playback-engine"
+
+        /** A picture that is never drawn stops being "loading" after this, so the viewer is not held. */
+        const val MOST_PICTURE_WAIT_MS = 20_000L
 
         /** How far from the asked position Media3 may land before the seek counts as refused. */
         const val SEEK_REFUSED_MS = 10_000L

@@ -125,8 +125,9 @@ internal class DesktopScroll {
 
 /** The event a key's [action] stands for; null for what the screen does itself and volume keys on TV. */
 internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: PlayerFormFactor): PlayerEvent? = when (action) {
-    PlayerAction.TogglePlay -> PlayerEvent.TogglePlay
-    PlayerAction.Play -> PlayerEvent.TogglePlay.takeIf { playback.status != PlaybackStatus.Playing }
+    // Play is offered once the picture has loaded, not before.
+    PlayerAction.TogglePlay -> PlayerEvent.TogglePlay.takeIf { playback.status == PlaybackStatus.Playing || playback.pictureLoaded }
+    PlayerAction.Play -> PlayerEvent.TogglePlay.takeIf { playback.status != PlaybackStatus.Playing && playback.pictureLoaded }
     PlayerAction.Pause -> PlayerEvent.TogglePlay.takeIf { playback.status == PlaybackStatus.Playing }
     PlayerAction.SeekBack -> PlayerEvent.SeekStep(forward = false)
     PlayerAction.SeekForward -> PlayerEvent.SeekStep(forward = true)
@@ -479,7 +480,8 @@ private fun Player(
         } else if (!playback.hasVideo && playback.status == PlaybackStatus.Playing) {
             AudioOnly(playback)
         }
-        if (playback.buffering && playback.error == null && resume == null) {
+        // Over the picture; while the controls show, their spinner says it.
+        if ((playback.buffering || (playback.loadingPicture && !showControls)) && playback.error == null && resume == null) {
             Notice(Modifier.align(Alignment.Center)) { Text(stringResource(Res.string.common_loading), color = Color.White, fontSize = 20.text) }
         }
         slots.overlay(this, state)

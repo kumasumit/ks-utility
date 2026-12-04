@@ -583,6 +583,32 @@ class ScreenTest {
         scene.close()
     }
 
+    @Test fun playIsOfferedOnlyOnceThePictureHasLoaded() {
+        val paused = playing.copy(status = PlaybackStatus.Paused)
+        for (form in PlayerFormFactor.entries) {
+            val loading = state.copy(playback = paused.copy(pictureReady = false))
+            draw("loading-picture", form, loading)
+            Screen(form, loading).use { s ->
+                s.frames()
+                s.press(Key.Spacebar)
+                s.press(Key.MediaPlay)
+                s.press(Key.MediaPlayPause)
+                assertEquals(emptyList<PlayerEvent>(), s.actions, "play was offered on $form while loading")
+                // The picture arrives: the same keys play.
+                s.shown = state.copy(playback = paused)
+                s.frames()
+                s.press(Key.MediaPlay)
+                assertEquals(listOf<PlayerEvent>(PlayerEvent.TogglePlay), s.actions, "play on $form after loading")
+            }
+            // Playing, or no picture (a song), is never held.
+            Screen(form, state.copy(playback = playing.copy(pictureReady = false))).use { s ->
+                s.frames()
+                s.press(Key.MediaPause)
+                assertEquals(listOf<PlayerEvent>(PlayerEvent.TogglePlay), s.actions, "pause on $form while playing")
+            }
+        }
+    }
+
     @Test fun theFitAndFillButtonIsThereWhereverThereIsAPicture() {
         val musicVideo = song.copy(playback = song.playback.copy(hasVideo = true))
         // Where the button stands on each screen.

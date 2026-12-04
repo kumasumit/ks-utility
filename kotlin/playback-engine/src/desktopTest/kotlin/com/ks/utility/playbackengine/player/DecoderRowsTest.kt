@@ -38,6 +38,13 @@ class DecoderRowsTest {
         assertEquals(0, paddedBottomRows(mtk, 2026, 0))
     }
 
+    @Test fun onlyAMediaTekTvHoldsALoadingScreenWhenAPausedPictureReturns() {
+        assertEquals(12_000L, pictureReturnHoldMs("c2.mtk.avc.decoder", pausedWhenItReturned = true))
+        assertEquals(0L, pictureReturnHoldMs("c2.mtk.avc.decoder", pausedWhenItReturned = false))
+        assertEquals(0L, pictureReturnHoldMs("c2.qti.avc.decoder", pausedWhenItReturned = true))
+        assertEquals(0L, pictureReturnHoldMs(null, pausedWhenItReturned = true))
+    }
+
     @Test fun aPausedPictureIsAskedForAgainOnlyWhenItsSurfaceCameBack() {
         assertTrue(redrawsOnNewSurface(wasGone = true, width = 1920, height = 1080, playing = false, ready = true, seekable = true))
         assertFalse(redrawsOnNewSurface(wasGone = false, width = 1920, height = 1080, playing = false, ready = true, seekable = true))

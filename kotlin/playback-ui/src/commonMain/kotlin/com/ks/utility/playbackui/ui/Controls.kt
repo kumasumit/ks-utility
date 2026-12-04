@@ -72,6 +72,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.SEEK_STEP_MS
@@ -308,11 +311,18 @@ private fun ControlsScope.Transport(
             RoundButton(PlayerIcons.Previous, stringResource(if (song != null) Res.string.player_previous_song else Res.string.player_previous), { send(PlayerEvent.Previous) }, size = small.px, iconSize = smallIcon.px, background = ends)
         }
         RoundButton(PlayerIcons.Back10, pluralStringResource(Res.plurals.player_seek_back, 10, "10"), { send(PlayerEvent.SeekBy(-SEEK_STEP_MS)) }, size = small.px, iconSize = smallIcon.px, background = sides, inside = seconds)
-        RoundButton(
-            if (playback.isPlaying) PlayerIcons.Pause else PlayerIcons.Play,
-            stringResource(if (playback.isPlaying) Res.string.common_pause else Res.string.player_play),
-            { send(PlayerEvent.TogglePlay) }, Modifier.focusRequester(playFocus), size = large.px, iconSize = largeIcon.px, filled = largeFilled,
-        )
+        // No Play until a frame is on the screen: the button stays (so the remote's focus does not
+        // move when it arrives) but is hidden, and a spinner stands in its place.
+        val waiting = playback.loadingPicture && !playback.isPlaying
+        Box(contentAlignment = Alignment.Center) {
+            RoundButton(
+                if (playback.isPlaying) PlayerIcons.Pause else PlayerIcons.Play,
+                stringResource(if (playback.isPlaying) Res.string.common_pause else if (waiting) Res.string.common_loading else Res.string.player_play),
+                { if (!waiting) send(PlayerEvent.TogglePlay) }, Modifier.focusRequester(playFocus).alpha(if (waiting) 0f else 1f),
+                size = large.px, iconSize = largeIcon.px, filled = largeFilled,
+            )
+            if (waiting) CircularProgressIndicator(Modifier.size(largeIcon.px), color = Color.White, strokeWidth = 3.dp)
+        }
         RoundButton(PlayerIcons.Forward10, pluralStringResource(Res.plurals.player_seek_forward, 10, "10"), { send(PlayerEvent.SeekBy(SEEK_STEP_MS)) }, size = small.px, iconSize = smallIcon.px, background = sides, inside = seconds)
         if (list?.next != null) {
             RoundButton(PlayerIcons.Next, stringResource(if (song != null) Res.string.player_next_song else Res.string.player_next), { send(PlayerEvent.Next) }, size = small.px, iconSize = smallIcon.px, background = ends)

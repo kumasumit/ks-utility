@@ -1,3 +1,7 @@
+# 2026-12-04
+
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): a loading state instead of a black picture after Home and while the media opens: `PlaybackState.pictureReady`, no Play until a frame is drawn; the silent-frame attempts (`caf6e84`, `cfd285d`) are reverted (the owner).
+
 # 2026-12-03
 
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): the Fill badge on a phone is under the title, not over the play button.
