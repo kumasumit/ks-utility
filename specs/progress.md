@@ -7,6 +7,13 @@ tags: [progress]
 
 # Progress
 
+## Checkpoint 2026-12-04 (Rust signed updates, theme)
+
+On `dev`, untagged, from the orchestrator's approved plans (the owner, 2026-12-04):
+- **[Rust signed updates](plan-rust-signed-update.md)**, implemented: feature `signed-update` (`ed25519-dalek =2.2.0`, verification only), `app_update::signature` and `install::install` (the in-place Mac install), the `cargo tree` guard test, the TypeScript `"installing"` and `"refused"` results, signing and the `try-update-key` rehearsal in `tauri-app-release-publish.yml`, Rust CI on Ubuntu and macOS. KU-035 found and fixed on the way. Tested locally (Rust default and feature builds including the macOS disk-image swap, TypeScript, language check); **not yet run on GitHub and not yet tried in an app**. Download Manager pins the `dev` commit named in the hand-over note, with callers at `@dev`.
+- **[Theme mode](plan-theme.md)**, the helpers only (Kotlin `utility-theme`, TypeScript `theme.ts`, Rust `theme`, four catalogue keys); no app uses them. Open for the orchestrator: which apps first, and whether it becomes a suite rule. The Hindi "System default", "Light" and "Dark" await the owner's review.
+- Differences from the plan, for the orchestrator: the mount point is our own temporary folder (`-mountpoint`, as Kotlin) instead of `-mountrandom`, so no output is parsed; `install` takes `app_name` for the handed case; a production rehearsal of a Tauri app now waits for the owner's approval in a new job, `try-update-key`.
+
 ## Checkpoint 2026-11-30 (end of phase 1)
 
 - **Released:** `v0.22.0` at `d937932` ([usage](usage.md)); `main` is there. The suite's orchestrator reports all eight app releases published.
