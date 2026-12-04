@@ -214,6 +214,7 @@ test("ks-utility names no app's package", () => {
   assert.deepEqual(suiteCheck(fileURLToPath(new URL("../..", import.meta.url))), [], "this repository itself");
 });
 
+// issue: KU-034
 test("the issue ledger passes when it is whole, and fails on each of its rules", () => {
   const T = "shared/src/test/kotlin/ATest.kt";
   const marker = (ids: string, below = "@Test fun a() {}") => `import x\n${"//"} issue: ${ids}\n${below}\n`;
@@ -264,7 +265,7 @@ test("the issue ledger passes when it is whole, and fails on each of its rules",
     write(root, path, marker("AB-001"));
     return check(root).some((p) => /is fixed but no test carries/.test(p));
   };
-  for (const path of ["a/test/A.kt", "a/tests/a.rs", "a/src/androidTest/A.kt", "a/src/desktopTest/A.kt", "a/src/jvmTest/A.kt", "a/src/commonTest/A.kt", "a/x.test.ts", "a/x.test.js", "a/x_test.rs"]) {
+  for (const path of ["a/test/A.kt", "a/tests/a.rs", "a/src/androidTest/A.kt", "a/src/desktopTest/A.kt", "a/src/jvmTest/A.kt", "a/src/commonTest/A.kt", "a/src/androidHostTest/A.kt", "a/src/androidUnitTest/A.kt", "a/src/androidInstrumentedTest/A.kt", "a/src/iosTest/A.kt", "a/src/futureTest/A.kt", "a/x.test.ts", "a/x.test.js", "a/x_test.rs"]) {
     assert.equal(where(path), false, `${path} is a test file`);
   }
   for (const path of ["a/src/main/A.kt", "a/build/test/A.kt", "a/node_modules/test/A.kt", "ks-utility/test/A.kt", "a/x.ts"]) {

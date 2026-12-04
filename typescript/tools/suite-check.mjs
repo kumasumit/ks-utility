@@ -102,8 +102,8 @@ export function utilityProblems(root) {
 /** The statuses an issue row may have (the suite's specs/issue-tracking.md). */
 export const ISSUE_STATUSES = ["open", "fixed", "manual", "upstream", "won't fix"];
 
-/** Folders whose files are tests, and the file names that are tests wherever they stand. */
-const TEST_FOLDERS = new Set(["test", "tests", "androidTest", "desktopTest", "jvmTest", "commonTest"]);
+/** Folders whose files are tests: `test`, `tests`, and any source set named <something>Test (androidHostTest, desktopTest, commonTest, ...). */
+const isTestFolder = (name) => name === "test" || name === "tests" || /^[a-z][A-Za-z0-9]*Test$/.test(name);
 const TEST_FILE = /(\.test\.(ts|js)|_test\.rs)$/;
 const ISSUE_ID = /^[A-Z]{2,3}-\d{3}$/;
 /** A marker on a line of its own: `// issue: JP-014` or `# issue: JP-014, JP-015`. */
@@ -115,7 +115,7 @@ function issueMarkers(root) {
   const out = [];
   for (const f of files(root)) {
     const path = relative(root, f).replaceAll("\\", "/");
-    if (!TEST_FILE.test(path) && !path.split("/").slice(0, -1).some((d) => TEST_FOLDERS.has(d))) continue;
+    if (!TEST_FILE.test(path) && !path.split("/").slice(0, -1).some(isTestFolder)) continue;
     const lines = read(f).split("\n");
     lines.forEach((text, i) => {
       const m = MARKER.exec(text);
