@@ -1,7 +1,7 @@
 ---
 type: Plan
 title: Theme mode
-description: a shared light, dark and system-default theme choice in ks-utility (Kotlin, TypeScript, Rust), with its text in the shared catalogue, so every app offers it the same way.
+description: A shared light, dark and system-default theme choice in ks-utility (Kotlin, TypeScript, Rust), with its text in the shared catalogue, so every app offers it the same way.
 tags: [theme, dark-mode, settings, plan]
 ---
 

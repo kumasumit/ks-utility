@@ -235,7 +235,7 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
     assert.match(all.get("draft")!, /gh release create .*--draft /, name);
     for (const [job, text] of all) {
       assert.equal(/gh release create/.test(text), job === "draft", `${name} ${job}: only the draft job creates a release`);
-      assert.equal(/\n    environment: production/.test(text), job === "publish" || job === "approve", `${name} ${job}: approval at publish, and before a rehearsal`);
+      assert.equal(/\n    environment: production/.test(text), job === "publish" || job === "approve" || job === "try-update-key", `${name} ${job}: approval at publish, and before a rehearsal`);
       if (job.startsWith("verify-")) {
         assert.doesNotMatch(text, /: write\b/, `${name} ${job} is read-only`);
         assert.match(all.get("publish")!, new RegExp(`needs\\.${job}\\.result == 'success'`), `${name}: publish waits for ${job}`);
@@ -252,11 +252,11 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
       for (const step of text.split("\n      - ")) {
         if (!step.includes("secrets.KS_UPDATE_KEY")) continue;
         held++;
-        assert.ok(job === "approve" || job === "publish", `${name} ${job} reads the update key`);
+        assert.ok(job === "approve" || job === "publish" || job === "try-update-key", `${name} ${job} reads the update key`);
         assert.doesNotMatch(step, /GH_TOKEN|github\.token|upload/, `${name} ${job}: the key's step only signs`);
       }
     }
-    assert.equal(held, name.startsWith("kotlin") ? 2 : 0, `${name}: the rehearsal and the publishing step hold the key`);
+    assert.equal(held, 2, `${name}: the rehearsal and the publishing step hold the key`);
     assert.match(all.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published/);
     assert.match(all.get("discard")!, /gh release delete/);
     // A production rehearsal: its draft has its own name, is always deleted, and publishing needs a tag.

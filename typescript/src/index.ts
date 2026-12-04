@@ -21,6 +21,7 @@ export {
   latestReleaseApiUrl,
   openedNote,
   MAC_QUIT_AFTER_MS,
+  INSTALL_QUIT_AFTER_MS,
   parseRelease,
   parseReleases,
   parseRepo,

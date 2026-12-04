@@ -10,6 +10,8 @@
 
 mod json;
 pub mod install;
+#[cfg(feature = "signed-update")]
+pub mod signature;
 
 use std::time::{Duration, SystemTime};
 

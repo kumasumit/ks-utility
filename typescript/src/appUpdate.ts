@@ -353,11 +353,18 @@ export type CheckResult =
  * "macos-closes" (from v0.17.0): the disk image was opened by ks-utility's desktop helper
  * (Rust `app_update::install::open`, `Opened::Mac`), and the app quits after
  * `MAC_QUIT_AFTER_MS` so Finder can replace it. "macos": opened without quitting (older apps).
+ * "installing": the signed update was copied beside the app (Rust `app_update::install::install`,
+ * `Installation::Installing`); the app quits after `INSTALL_QUIT_AFTER_MS` and is replaced and
+ * opened again. "refused": the signature, checksum, app or version check failed and nothing was
+ * changed (`Refusal`); the store shows `common.appUpdate.refused` and the phase is "failed".
  */
-export type Opened = "macos" | "macos-closes" | "windows" | "android";
+export type Opened = "macos" | "macos-closes" | "windows" | "android" | "installing" | "refused";
 
 /** How long the Mac app shows that it now closes before it quits (as Rust's `MAC_QUIT_AFTER`). */
 export const MAC_QUIT_AFTER_MS = 6000;
+
+/** How long the Mac app shows that it installs before it quits to be replaced (as Rust's `INSTALL_QUIT_AFTER`). */
+export const INSTALL_QUIT_AFTER_MS = 1500;
 
 /** What the app does; the store only keeps what to show. */
 export interface UpdateDriver {
@@ -406,6 +413,8 @@ export function openedNote(opened: Opened, app: string): UpdateNote {
   if (opened === "macos") return { key: "common.appUpdate.openedMac", params: { app } };
   if (opened === "macos-closes") return { key: "common.appUpdate.openedMacCloses", params: { app } };
   if (opened === "windows") return { key: "common.appUpdate.openedWindows" };
+  if (opened === "installing") return { key: "common.appUpdate.installing", params: { app } };
+  if (opened === "refused") return { key: "common.appUpdate.refused" };
   return { key: "common.appUpdate.openedAndroid" };
 }
 
@@ -450,7 +459,8 @@ export function createUpdateStore(driver: UpdateDriver, app: string): UpdateStor
       set({ phase: "downloading", note: { key: "common.appUpdate.downloading", params: { version } } });
       try {
         const opened = await driver.install();
-        set({ phase: "opened", note: openedNote(opened, app) });
+        // Refused: nothing was opened or changed, so the person can try again.
+        set({ phase: opened === "refused" ? "failed" : "opened", note: openedNote(opened, app) });
         return opened;
       } catch (e) {
         set({ phase: "failed", note: errorNote(e, "install") });

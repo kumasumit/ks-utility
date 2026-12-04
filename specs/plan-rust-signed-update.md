@@ -7,7 +7,7 @@ tags: [app-update, signing, rust, tauri, plan]
 
 # Rust signed updates
 
-**Status:** Approved by the owner, 2026-12-04. The dependency is already approved ([Dependencies](dependencies.md), "Ed25519 verification for signed updates"). Built on ks-utility's `dev`, untagged, and tried first in KS Download Manager's DEV build, then KS Forge's.
+**Status:** Approved by the owner, 2026-12-04. Implemented on `dev`, untagged (2026-12-04). The dependency is already approved ([Dependencies](dependencies.md), "Ed25519 verification for signed updates"). Built on ks-utility's `dev`, untagged, and tried first in KS Download Manager's DEV build, then KS Forge's.
 
 ## Why
 Kotlin Mac apps check the suite's Ed25519 signature on `SHA256SUMS` and replace themselves in place ([signed updates](app-update.md#signed-updates)). The Tauri apps still give the disk image to macOS, which brings up Gatekeeper's prompt. On 2026-12-04 that prompt's **Move to Trash** deleted an app. Same design, same keys, same files: no `tauri-plugin-updater`, no second key or format.

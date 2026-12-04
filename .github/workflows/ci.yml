@@ -84,13 +84,23 @@ jobs:
     name: Rust
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-24.04
+    # The Mac runner also runs the in-place install's test with macOS's own tools (hdiutil,
+    # ditto), signed by the release tool, so it needs Node.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
       - run: cargo test --manifest-path rust/Cargo.toml
+      - run: cargo test --manifest-path rust/Cargo.toml --features signed-update
 
   typescript:
     name: TypeScript and language files

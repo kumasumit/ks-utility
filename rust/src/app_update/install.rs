@@ -10,6 +10,11 @@
 //!   after [`MAC_QUIT_AFTER`] calls its clean-up and quits, because Finder cannot replace a running
 //!   app. The quitting is the app's (Tauri's `app.exit`), so it can save first.
 
+#[cfg(feature = "signed-update")]
+mod signed;
+#[cfg(feature = "signed-update")]
+pub use signed::*;
+
 use std::io;
 use std::path::Path;
 use std::process::Command;

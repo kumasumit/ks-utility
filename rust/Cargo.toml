@@ -8,4 +8,11 @@ license = "MIT"
 edition = "2024"
 publish = false
 
-# Standard library only: no [dependencies] (see specs/dependencies.md).
+# Standard library only, except the one optional dependency below (see specs/dependencies.md,
+# "Ed25519 verification for signed updates"): verification only, no features, behind `signed-update`.
+[dependencies]
+ed25519-dalek = { version = "=2.2.0", default-features = false, optional = true }
+
+[features]
+default = []
+signed-update = ["dep:ed25519-dalek"]

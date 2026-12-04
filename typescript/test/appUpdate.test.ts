@@ -250,3 +250,22 @@ test("every macOS update message tells how to get past Gatekeeper, in English an
     }
   }
 });
+
+test("a signed in-place install: installing quits soon, a refusal changes nothing and can be tried again", async () => {
+  const { openedNote, INSTALL_QUIT_AFTER_MS } = await import("../src/index.ts");
+  assert.deepEqual(openedNote("installing", "KS App"), { key: "common.appUpdate.installing", params: { app: "KS App" } });
+  assert.deepEqual(openedNote("refused", "KS App"), { key: "common.appUpdate.refused" });
+  assert.equal(INSTALL_QUIT_AFTER_MS, 1500);
+  let answer: "installing" | "refused" = "refused";
+  const store = createUpdateStore({ check: async () => ({ result: "available", update: { version: "1.2.0", size: 3 } }) as never, install: async () => answer }, "KS App");
+  await store.checkNow();
+  assert.equal(await store.installNow(), "refused");
+  assert.equal(store.getState().phase, "failed");
+  assert.deepEqual(store.getState().note, { key: "common.appUpdate.refused" });
+  assert.ok(store.showBanner(), "the update is still offered");
+  answer = "installing";
+  assert.equal(await store.installNow(), "installing");
+  assert.equal(store.getState().phase, "opened");
+  assert.deepEqual(store.getState().note, { key: "common.appUpdate.installing", params: { app: "KS App" } });
+  assert.ok(!store.showBanner());
+});

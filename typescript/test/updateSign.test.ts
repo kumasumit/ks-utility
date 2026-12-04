@@ -65,8 +65,8 @@ test("the tool and the Kotlin updater hold the same two suite keys", () => {
 });
 
 /** The publishing job's signing step, run as the workflow would. */
-function signingStep(env: Record<string, string>, tools = true) {
-  const workflow = readFileSync(join(root, ".github/workflows/kotlin-app-release.yml"), "utf8");
+function signingStep(env: Record<string, string>, tools = true, workflowFile = "kotlin-app-release.yml") {
+  const workflow = readFileSync(join(root, ".github/workflows", workflowFile), "utf8");
   const step = workflow.slice(workflow.indexOf("      - name: Sign SHA256SUMS\n"), workflow.indexOf("      - name: Attach the signature\n"));
   const script = step.slice(step.indexOf("        run: |\n") + "        run: |\n".length).split("\n").map((line) => line.slice(10)).join("\n");
   const dir = mkdtempSync(join(tmpdir(), "ks-step-"));
@@ -83,24 +83,47 @@ function signingStep(env: Record<string, string>, tools = true) {
   return result;
 }
 
-test("the publishing step signs with the key, and releases unsigned without it", { skip: process.platform === "win32" }, () => {
+for (const file of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
+test(`${file}: the publishing step signs with the key, and releases unsigned without it`, { skip: process.platform === "win32" }, () => {
   const keys = publicKeyText(throwaway);
-  const done = signingStep({ KS_UPDATE_KEY: throwaway, KEYS: keys });
+  const done = signingStep({ KS_UPDATE_KEY: throwaway, KEYS: keys }, true, file);
   assert.equal(done.status, 0, done.out);
   assert.ok(accepted(data, done.signature!, keys));
   assert.ok(!done.out.includes("PRIVATE"));
-  const missing = signingStep({});
+  const missing = signingStep({}, true, file);
   assert.equal(missing.status, 0, missing.out);
   assert.equal(missing.signature, null);
   assert.match(missing.summary, /not signed: no KS_UPDATE_KEY/);
-  const old = signingStep({ KS_UPDATE_KEY: throwaway }, false);
+  const old = signingStep({ KS_UPDATE_KEY: throwaway }, false, file);
   assert.equal(old.status, 0, old.out);
   assert.match(old.summary, /pin cannot sign/);
   // A key the apps do not carry stops the publishing: here the suite's keys, by default.
-  const foreign = signingStep({ KS_UPDATE_KEY: throwaway });
+  const foreign = signingStep({ KS_UPDATE_KEY: throwaway }, true, file);
   assert.notEqual(foreign.status, 0);
   assert.equal(foreign.signature, null);
   assert.ok(!foreign.out.includes("PRIVATE"));
+});
+}
+
+test("the Tauri workflow signs only after the approval, holds the key apart from the token, and never in a DEV build", () => {
+  const w = readFileSync(join(root, ".github/workflows/tauri-app-release-publish.yml"), "utf8");
+  const publish = w.slice(w.indexOf("\n  publish:\n"), w.indexOf("\n  try-update-key:\n"));
+  assert.match(publish, /environment: production/);
+  const sign = publish.slice(publish.indexOf("- name: Sign SHA256SUMS"), publish.indexOf("- name: Attach the signature"));
+  assert.match(sign, /KS_UPDATE_KEY: \$\{\{ secrets\.KS_UPDATE_KEY \}\}/);
+  assert.doesNotMatch(sign, /GH_TOKEN|github\.token/, "the step that holds the key holds no token");
+  const attach = publish.slice(publish.indexOf("- name: Attach the signature"), publish.indexOf("- name: Publish the draft"));
+  assert.doesNotMatch(attach, /KS_UPDATE_KEY/);
+  // After the draft is proven unchanged, before it is published.
+  const at = (t: string) => publish.indexOf(t);
+  assert.ok(at("verify unchanged") < at("- name: Sign SHA256SUMS") && at("- name: Attach the signature") < at("gh release edit"));
+  // The key is read only there: a DEV build and a rehearsal's draft never reach it.
+  assert.equal(w.split("secrets.KS_UPDATE_KEY").length - 1, 2, "read in the publishing step and in the production rehearsal only");
+  const rehearsal = w.slice(w.indexOf("\n  try-update-key:\n"), w.indexOf("\n  baseline:\n"));
+  assert.match(rehearsal, /production-commit != ''/);
+  assert.match(rehearsal, /environment: production/);
+  assert.match(rehearsal, /required_reviewers/);
+  assert.match(w, /update-public-keys:/);
 });
 
 /** An openssl that makes Ed25519 keys (the Mac's own LibreSSL does not). */
