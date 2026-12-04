@@ -14,3 +14,11 @@ public final class com/ks/utility/theme/ThemeMode$Companion {
 	public final fun parse (Ljava/lang/String;)Lcom/ks/utility/theme/ThemeMode;
 }
 
+public final class com/ks/utility/theme/ThemePreference {
+	public fun <init> (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
+	public final fun addListener (Lkotlin/jvm/functions/Function1;)V
+	public final fun getMode ()Lcom/ks/utility/theme/ThemeMode;
+	public final fun removeListener (Lkotlin/jvm/functions/Function1;)V
+	public final fun set (Lcom/ks/utility/theme/ThemeMode;)V
+}
+

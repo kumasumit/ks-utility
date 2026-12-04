@@ -19,11 +19,59 @@ export function isDarkTheme(mode: ThemeMode, systemIsDark: boolean): boolean {
   return mode === "system" ? systemIsDark : mode === "dark";
 }
 
-/** The part of `matchMedia`'s answer that `applyTheme` reads. */
+/** The part of `matchMedia`'s answer the store reads. */
 export interface MediaQueryListLike {
   matches: boolean;
   addEventListener(type: "change", listener: (event: { matches: boolean }) => void): void;
   removeEventListener(type: "change", listener: (event: { matches: boolean }) => void): void;
+}
+
+/** The remembered choice and the live system follow, headless like `UpdateDriver`: the app builds the control. */
+export interface ThemeStore {
+  mode(): ThemeMode;
+  /** Whether the app draws its dark palette now. */
+  isDark(): boolean;
+  /** Applies `mode` at once, saves it and calls the subscribers (only when it changed). */
+  set(mode: ThemeMode): void;
+  /** Called on a choice or, while the mode is "system", on an OS change; returns a function that stops it. */
+  subscribe(listener: () => void): () => void;
+}
+
+export interface ThemeStoreOptions {
+  /** The stored text, or null/undefined when none. */
+  load(): string | null | undefined;
+  save(stored: string): void;
+  /** Defaults to the page's `matchMedia`; without one the system counts as light. */
+  matchMedia?: (query: string) => MediaQueryListLike;
+}
+
+export function createThemeStore(options: ThemeStoreOptions): ThemeStore {
+  const matchMedia = options.matchMedia ?? (globalThis as { matchMedia?: (q: string) => MediaQueryListLike }).matchMedia?.bind(globalThis);
+  const query = matchMedia?.("(prefers-color-scheme: dark)");
+  let mode = parseThemeMode(options.load());
+  const listeners = new Set<() => void>();
+  const tell = () => [...listeners].forEach((l) => l());
+  const follow = () => {
+    if (mode === "system") tell();
+  };
+  return {
+    mode: () => mode,
+    isDark: () => isDarkTheme(mode, query?.matches ?? false),
+    set(next) {
+      if (next === mode) return;
+      mode = next;
+      options.save(next);
+      tell();
+    },
+    subscribe(listener) {
+      if (listeners.size === 0) query?.addEventListener("change", follow);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) query?.removeEventListener("change", follow);
+      };
+    },
+  };
 }
 
 /** The part of an element `applyTheme` writes: `data-theme` and CSS `color-scheme`. */
@@ -33,29 +81,18 @@ export interface ThemeRoot {
 }
 
 /**
- * Applies `mode` to `root` (the page's `<html>`): sets `data-theme="light|dark"` and CSS
- * `color-scheme`, so form controls and scroll bars match. While the mode is "system" it follows
- * `(prefers-color-scheme: dark)` and its changes. Returns a function that stops listening; call
- * `applyTheme` again, after that, when the choice changes.
- *
- * `root` and `matchMedia` default to the page's; they are parameters for tests and other hosts.
+ * Optional helper: keeps `data-theme="light|dark"` and CSS `color-scheme` on `root` (the page's
+ * `<html>`) in step with `store`. Returns a function that stops it.
  */
 export function applyTheme(
-  mode: ThemeMode,
+  store: ThemeStore,
   root: ThemeRoot = (globalThis as { document?: { documentElement: ThemeRoot } }).document!.documentElement,
-  matchMedia: ((query: string) => MediaQueryListLike) | undefined = (globalThis as { matchMedia?: (query: string) => MediaQueryListLike }).matchMedia?.bind(globalThis),
 ): () => void {
-  const set = (dark: boolean) => {
-    root.setAttribute("data-theme", dark ? "dark" : "light");
-    root.style.colorScheme = dark ? "dark" : "light";
+  const apply = () => {
+    const theme = store.isDark() ? "dark" : "light";
+    root.setAttribute("data-theme", theme);
+    root.style.colorScheme = theme;
   };
-  if (mode !== "system" || !matchMedia) {
-    set(isDarkTheme(mode, false));
-    return () => {};
-  }
-  const query = matchMedia("(prefers-color-scheme: dark)");
-  const follow = (event: { matches: boolean }) => set(event.matches);
-  set(query.matches);
-  query.addEventListener("change", follow);
-  return () => query.removeEventListener("change", follow);
+  apply();
+  return store.subscribe(apply);
 }

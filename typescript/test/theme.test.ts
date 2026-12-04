@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { THEME_MODES, applyTheme, isDarkTheme, parseThemeMode, type MediaQueryListLike, type ThemeMode } from "../src/theme.ts";
+import { THEME_MODES, applyTheme, createThemeStore, isDarkTheme, parseThemeMode, type MediaQueryListLike, type ThemeMode } from "../src/theme.ts";
 
 test("stored values: parse both ways, unknown and missing give the system default", () => {
   assert.deepEqual([...THEME_MODES], ["system", "light", "dark"]);
@@ -36,51 +36,64 @@ function fake(dark: boolean) {
   return { root, attributes, listeners, matchMedia, os, query };
 }
 
-test("system follows the OS while the app runs, and stops when told to", () => {
-  const f = fake(false);
-  const stop = applyTheme("system", f.root, f.matchMedia);
-  assert.deepEqual(f.query.queries, ["(prefers-color-scheme: dark)"]);
+function store(stored: string | null, dark: boolean, f = fake(dark)) {
+  const saves: string[] = [];
+  const s = createThemeStore({ load: () => stored, save: (v) => saves.push(v), matchMedia: f.matchMedia });
+  return { s, saves, f };
+}
+
+test("the store starts from what is stored, saves a choice once and tells subscribers", () => {
+  const { s, saves } = store("dark", false);
+  assert.equal(s.mode(), "dark");
+  assert.equal(s.isDark(), true);
+  let told = 0;
+  const stop = s.subscribe(() => told++);
+  s.set("light");
+  s.set("light");
+  assert.deepEqual(saves, ["light"]);
+  assert.equal(told, 1);
+  assert.equal(s.isDark(), false);
+  stop();
+  s.set("system");
+  assert.equal(told, 1);
+  assert.equal(createThemeStore({ load: () => null, save() {}, matchMedia: fake(false).matchMedia }).mode(), "system");
+});
+
+test("system follows the OS while subscribed; a fixed mode ignores it; unsubscribing stops listening", () => {
+  const { s, f } = store(null, false);
+  let told = 0;
+  const stop = s.subscribe(() => told++);
+  assert.equal(f.listeners.size, 1);
+  f.os(true);
+  assert.equal(s.isDark(), true);
+  assert.equal(told, 1);
+  s.set("light");
+  f.os(false);
+  f.os(true);
+  assert.equal(told, 2, "a choice told once; the OS ignored while fixed");
+  assert.equal(s.isDark(), false);
+  stop();
+  assert.equal(f.listeners.size, 0);
+});
+
+test("applyTheme keeps data-theme and color-scheme in step with the store", () => {
+  const { s, f } = store(null, false);
+  const stop = applyTheme(s, f.root);
   assert.equal(f.attributes["data-theme"], "light");
   assert.equal(f.root.style.colorScheme, "light");
   f.os(true);
   assert.equal(f.attributes["data-theme"], "dark");
   assert.equal(f.root.style.colorScheme, "dark");
-  f.os(false);
+  s.set("light");
   assert.equal(f.attributes["data-theme"], "light");
   stop();
-  assert.equal(f.listeners.size, 0);
-  f.os(true);
-  assert.equal(f.attributes["data-theme"], "light", "no longer followed");
+  s.set("dark");
+  assert.equal(f.attributes["data-theme"], "light", "stopped");
 });
 
-test("a fixed mode ignores the system and listens to nothing", () => {
-  for (const [mode, expected] of [["light", "light"], ["dark", "dark"]] as const) {
-    const f = fake(mode === "light");
-    const stop = applyTheme(mode, f.root, f.matchMedia);
-    assert.equal(f.attributes["data-theme"], expected);
-    assert.equal(f.root.style.colorScheme, expected);
-    assert.equal(f.listeners.size, 0);
-    f.os(mode === "dark" ? false : true);
-    assert.equal(f.attributes["data-theme"], expected);
-    stop();
-  }
-});
-
-test("changing the choice: the old listener is stopped, the new mode applies at once", () => {
-  const f = fake(true);
-  const stop = applyTheme("system", f.root, f.matchMedia);
-  assert.equal(f.attributes["data-theme"], "dark");
-  stop();
-  const next = applyTheme("light", f.root, f.matchMedia);
-  assert.equal(f.attributes["data-theme"], "light");
-  assert.equal(f.listeners.size, 0);
-  next();
-});
-
-test("without matchMedia the system default is light", () => {
-  const f = fake(true);
-  applyTheme("system", f.root, undefined);
-  assert.equal(f.attributes["data-theme"], "light");
+test("without matchMedia the system counts as light", () => {
+  const s = createThemeStore({ load: () => null, save() {}, matchMedia: undefined });
+  assert.equal(s.isDark(), false);
 });
 
 test("the catalogue has the four theme keys in English and Hindi", () => {

@@ -3,7 +3,7 @@
 // for apps that import "ks-utility".
 export { formatBytes, formatSpeed, formatTimeLeft, type FormatOptions } from "./format.ts";
 export * from "./lang/index.ts";
-export { THEME_MODES, applyTheme, isDarkTheme, parseThemeMode, type MediaQueryListLike, type ThemeMode, type ThemeRoot } from "./theme.ts";
+export { THEME_MODES, applyTheme, createThemeStore, isDarkTheme, parseThemeMode, type MediaQueryListLike, type ThemeMode, type ThemeRoot, type ThemeStore, type ThemeStoreOptions } from "./theme.ts";
 export {
   CHECK_INTERVAL_MS,
   DEV_VERSION,

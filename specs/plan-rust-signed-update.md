@@ -39,7 +39,7 @@ Kotlin Mac apps check the suite's Ed25519 signature on `SHA256SUMS` and replace 
 ## Order and lanes
 1. The owner approves this plan.
 2. ks-utility builds it on `dev`, untagged, with all tests green.
-3. Download Manager pins that `dev` commit, with callers at `@dev`, turns on `signed-update` and calls `install`. The owner sets `KS_UPDATE_KEY` in its `production` environment (from `ks-suite-private/scripts/make-update-keys.sh`). DEV build, then the owner's hand test.
+3. Download Manager pins that `dev` commit, with callers at `@dev`, turns on `signed-update` and calls `install`. The owner sets `KS_UPDATE_KEY` in its `production` environment (from `ks-suite-private/scripts/make-update-keys.sh`). DEV build, then the owner's hand test. Download Manager's build also adds the theme choice ([plan-theme.md](plan-theme.md)); one pin covers both.
 4. The same for Forge.
 5. The owner approves ks-utility's release pull request, ks-utility is tagged, and each app moves to the tag and `@main` and releases.
 

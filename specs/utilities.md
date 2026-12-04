@@ -35,7 +35,7 @@ Standard library only, `#![forbid(unsafe_code)]`.
 | `resolveLanguage`, `parseLanguageChoice`, `LANGUAGES`, `REQUIRED_LANGUAGES`, `languageFallbacks`, `nativeLanguageName`, `isLanguageCode` | The suite's language rule for any list of languages, and each language's own name for the menu ([Languages](languages.md)). |
 | `checkCatalogs`, `checkLanguages`, `fromChromeMessages`, `duplicateKeys`, `containsPhrase` | The language-file check, as functions; the command is `typescript/tools/lang.mjs` ([usage](usage.md#language-files)). |
 | `parseVersion`, `isNewerVersion`, `isDevVersion`, `isCheckDue`, `parseRepo`, `latestReleaseApiUrl`, `releasePageUrl`, `requestHeaders`, `parseRelease`, `pickAsset`, `evaluateRelease`, `decide`, `sha256Hex`, `sha256Matches` | App updates, no network ([spec](app-update.md)). |
-| `parseThemeMode`, `isDarkTheme`, `applyTheme`, `THEME_MODES` (subpath `ks-utility/theme`) | The System, Light and Dark choice: `applyTheme` sets `data-theme` and `color-scheme` on `<html>` and follows the OS while the mode is `system`; it returns a function that stops listening ([theme](plan-theme.md)). |
+| `createThemeStore`, `applyTheme`, `parseThemeMode`, `isDarkTheme`, `THEME_MODES` (subpath `ks-utility/theme`) | The System, Light and Dark choice: a headless store (`mode`, `isDark`, `set`, `subscribe`; saves through the app's `save`, follows the OS while on `system`), and the optional `applyTheme(store, root)` that keeps `data-theme` and `color-scheme` in step ([theme](plan-theme.md)). |
 | `createUpdateStore`, `openedNote` | The state behind an "App updates" section and banner; notes are message keys with parameters. |
 | `toAndroidXml`, `toComposeXml`, `resourceName`, `resourceNameProblems`, `resourceFolder`, `escapeAndroid`, `escapeCompose`, `argumentOrder` | Conversion of language files into Android string resources (one `values-…` folder per language), and the same files escaped for Compose Multiplatform resources. |
 | `qaCheck` | Quality checks of one translation: the check's errors, and warnings (spaces, end punctuation, numbers, missing plural forms, length limit, glossary) ([translation tools](translating.md#quality-checks)). |
@@ -51,7 +51,7 @@ Plain Kotlin/JVM, no Android SDK.
 |---|---|
 | `appupdate.AppUpdate`, `GitHubRepo`, `UpdatePlatform`, `Release`, `ReleaseAsset`, `UpdateOutcome` | App updates, no network ([spec](app-update.md)): versions, daily schedule, request URL and headers, reading the release, choosing the file, deciding. |
 | `appupdate.Sha256` | SHA-256 of bytes, a stream or a file (`MessageDigest`), and `matches`. |
-| `theme.ThemeMode` (`SYSTEM`, `LIGHT`, `DARK`) | `parse(stored)`, `storedValue`, `isDark(systemIsDark)`; mode only ([theme](plan-theme.md)). In its own module, `com.ks:utility-theme`. |
+| `theme.ThemeMode` (`SYSTEM`, `LIGHT`, `DARK`) | `parse(stored)`, `storedValue`, `isDark(systemIsDark)`, and `ThemePreference(load, save)` (`mode`, `set`, `addListener`); no interface ([theme](plan-theme.md)). In its own module, `com.ks:utility-theme`. |
 | `lang.Translator`, `lang.Catalog`, `lang.Entry` | Look-up in the suite's language files for code without Android or Compose resources: layers, English fallback, `{name}` placeholders, CLDR plurals and number formats of 28 languages (`LanguageRules`), Latin digits with Indian grouping for Hindi ([format](translation-format.md#look-up-kotlin)). |
 
 ## Language data (`lang/`)

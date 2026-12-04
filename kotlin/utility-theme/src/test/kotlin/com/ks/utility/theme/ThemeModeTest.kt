@@ -23,3 +23,25 @@ class ThemeModeTest {
         assertEquals(true, ThemeMode.DARK.isDark(true))
     }
 }
+
+class ThemePreferenceTest {
+    @Test fun startsFromWhatIsStoredAndSavesAChoiceAndTellsListeners() {
+        var stored: String? = "dark"
+        val saves = mutableListOf<String>()
+        val p = ThemePreference({ stored }, { stored = it; saves += it })
+        assertEquals(ThemeMode.DARK, p.mode)
+        val heard = mutableListOf<ThemeMode>()
+        val l: (ThemeMode) -> Unit = { heard += it }
+        p.addListener(l)
+        p.set(ThemeMode.LIGHT)
+        p.set(ThemeMode.LIGHT)
+        assertEquals(listOf("light"), saves)
+        assertEquals(listOf(ThemeMode.LIGHT), heard)
+        p.removeListener(l)
+        p.set(ThemeMode.SYSTEM)
+        assertEquals(listOf(ThemeMode.LIGHT), heard)
+        assertEquals("system", stored)
+        assertEquals(ThemeMode.SYSTEM, ThemePreference({ null }, {}).mode)
+        assertEquals(ThemeMode.SYSTEM, ThemePreference({ "junk" }, {}).mode)
+    }
+}
