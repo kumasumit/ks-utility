@@ -1,5 +1,8 @@
 # 2026-12-04
 
+* **Update**: [Dependencies](dependencies.md): a third named exception, `ed25519-dalek` (verification only, optional behind the `signed-update` feature) for signed Mac updates in Rust (the owner).
+* **Add**: [Rust signed updates](plan-rust-signed-update.md): approved plan (the owner).
+* **Add**: [Theme mode](plan-theme.md): approved plan; its two open owner questions stay open.
 * **Update**: [ks-suite-check](suite-check.md) (on `dev`): the Issue ledger rule (`specs/issues.md`, `// issue: XX-NNN` markers in tests); ks-utility's own [issue ledger](issues.md) is backfilled with 33 rows since 2026-11-30.
 * **Update**: [App updates](app-update.md) (on `dev`): every Mac update message (both handed ones and the in-place `installing`) tells the user to choose Done, not Move to Trash, then Open Anyway in Privacy & Security (the owner, after losing JaiPlayer 1.15.0 twice).
 * **Update**: [Usage](usage.md): `v0.23.0` (`d4a6b00`) and `v0.23.1` (`954810d`) are tagged; `main` is at `954810d`.

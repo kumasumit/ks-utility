@@ -1,14 +1,14 @@
 ---
 type: Policy
 title: Dependencies
-description: Utilities use only the standard library; no third-party dependencies.
+description: Utilities use only the standard library, with three named exceptions (the playback engine, the shared player screen, and Ed25519 verification for signed updates in Rust).
 tags: [dependencies, policy]
 ---
 
 # Dependencies
 
 - A utility uses only its language's standard library: the Kotlin standard library (no Android SDK), the Rust standard library, and the JavaScript language and web-standard APIs for TypeScript.
-- No third-party libraries. `rust/Cargo.toml` has no `[dependencies]` and `package.json` has no `dependencies`. If a utility cannot be written without one, it does not belong here; it goes into the app that needs it, under that app's own dependency rules.
+- No third-party libraries. `package.json` has no `dependencies`, and `rust/Cargo.toml` has no `[dependencies]` except the one optional dependency below. If a utility cannot be written without one, it does not belong here; it goes into the app that needs it, under that app's own dependency rules.
 - Tests use only what ships with the toolchain: `kotlin("test")`, `cargo test`, and Node's built-in test runner.
 - Never hand-write TLS, cryptography or other security-critical code as a utility. Apps use a maintained library for those.
 - No analytics, crash-reporting or ad SDKs, ever.
@@ -18,3 +18,13 @@ tags: [dependencies, policy]
 
 ## The shared player screen
 `kotlin/playback-ui` (the owner's approval of the shared player screen plan, 2026-11-30) uses the engine and Compose Multiplatform: runtime, UI, foundation, Material 3 and resources, and on Android `activity-compose` (already part of Compose there) for Back; its tests use the coroutines test library. A new dependency needs the owner's approval.
+
+## Ed25519 verification for signed updates (Rust)
+The owner, 2026-12-04: the Rust part may use `ed25519-dalek` to check the suite's update signature ([signed updates](app-update.md#signed-updates)), so the Tauri apps install Mac updates in place as the Kotlin apps do. The Kotlin part uses the JDK's own Ed25519 and needs nothing. The plan is [Rust signed updates](plan-rust-signed-update.md).
+
+- **Verification only.** `ed25519-dalek` 2.x, an exact version (`=2.x.y`) at least two weeks old, with `default-features = false` and no features turned on: no `std`, `fast`, `zeroize`, `pkcs8`, `pem`, `rand_core`, `serde`, `batch` or `hazmat`. Nothing in this repository signs, makes keys or reads private keys; signing stays in `typescript/tools/update-sign.mjs` (Node's own crypto).
+- **No key parsing library.** A public key is the 44-byte X.509 `SubjectPublicKeyInfo` that `update-sign.mjs keygen` prints. The code checks the fixed 12-byte header (`30 2a 30 05 06 03 2b 65 70 03 21 00`) itself and passes the 32 bytes after it to `VerifyingKey::from_bytes`; any other length or header is not a key. The signature is the 64 bytes of `SHA256SUMS.sig`. Base64 is decoded by our own small decoder (parsing, not cryptography). Signatures are checked with `verify_strict`.
+- **Behind a feature, inside `app_update`.** The dependency is `optional = true` and turned on only by the Cargo feature `signed-update`, which is off by default. Only `app_update::signature` and the Mac in-place install use it; no other module may. A build without the feature has no third-party crate at all, and an app that does not install updates in place does not turn it on.
+- **What it brings.** Its tree is small and all from the dalek and RustCrypto projects (`curve25519-dalek`, `ed25519`, `signature`, `sha2`, `digest`, `subtle` and their helpers); the exact list, from `cargo tree -e normal --features signed-update`, is recorded in [the plan](plan-rust-signed-update.md) and in `log.md` in the commit that adds it. No crate in it may use C or assembly that is built by a build script.
+- **Kept in check by tests.** A test runs `cargo tree` and fails if the default build has any dependency, or if the `signed-update` build has a crate not on the recorded list, so a version bump that pulls in something new stops CI. `Cargo.lock` is committed. Versions below the known RustSec advisories are refused (`ed25519-dalek` 2.0 or later, `curve25519-dalek` 4.1.3 or later).
+- **A newer version** is a PATCH change of ks-utility when its tree is unchanged; a new crate in the tree, a new feature turned on, or any other use of the crate needs the owner's approval.

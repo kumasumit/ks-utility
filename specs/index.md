@@ -34,7 +34,9 @@ okf_version: "0.2"
 # Policies
 
 * [Rules](rules.md) - What may go into KS Utility and the rules every utility must keep.
-* [Dependencies](dependencies.md) - Utilities use only the standard library; no third-party dependencies.
+* [Dependencies](dependencies.md) - Utilities use only the standard library, with three named exceptions (the playback engine, the shared player screen, and Ed25519 verification for signed updates in Rust).
+* [Rust signed updates](plan-rust-signed-update.md) - Approved plan: port the Kotlin signed, in-place Mac update to the Rust part and sign SHA256SUMS in the Tauri release workflow.
+* [Theme mode](plan-theme.md) - Approved plan: a shared System, Light and Dark theme choice (Kotlin, TypeScript, Rust) with its text in the shared catalogue.
 * [Languages](languages.md) - Every KS-Suite app supports English and Hindi through KS Utility, may add more languages with KS Utility's own translation tools, and chooses among them by one rule.
 * [Hindi style guide](hindi-style.md) - How every KS-Suite app writes Hindi interface text, with the term list and the alternatives that are not used.
 
