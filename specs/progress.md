@@ -43,7 +43,10 @@ All device checks below are on emulators with `sample-host`; nothing in the batc
 - **Unexplained pauses** (one in each app on the Pixel, not reproduced): no cause found. The media keys toggling was one possible path, now closed; read the logged reason if it happens again.
 - Also given at `0d6f2df` and still untried: the gesture bar hidden in picture-in-picture; the edge swipe on a real Pixel.
 
-### Next build, first item: the loading state (2026-12-04, the owner)
+### Released 2026-12-04
+`v0.23.0` on `d4a6b00` and `v0.23.1` on `954810d` (the owner passed both apps' DEV builds on the Lumio TV and the Pixel); `main` is at `954810d`; release PR #3 merged. The apps release on `v0.23.1`. ks-beam's automatic move to `v0.23.0` failed (a paused app): look at it before its next release.
+
+### Done in v0.23.1: the loading state (the owner, 2026-12-04)
 After Home, or on Resume, the player never starts black: while no frame is on the screen it shows loading and offers Play only once the first frame has loaded (phone and TV). Built on `dev`: `PlaybackState.pictureReady`, Loading.kt, the transport's spinner, keys gated; the two silent-frame commits reverted. Checked: tests, the phone emulator (Home and back, Play returns at once). **Not checked on the TV or the Pixel: the owner judges the real panel.** The owner then saw it show loading long after the frame came back (JaiPlayer 2816ed8 on the Lumio TV): the 12 s MediaTek hold is gone; loading ends at the first drawn frame or when the position moves on, with an 8 s cap, and the notice never shows over a playing picture.
 
 ### Round 4 findings from the Lumio TV (KS StreamFlix, 2026-12-03), on `dev`, not sent
