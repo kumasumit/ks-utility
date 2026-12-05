@@ -715,20 +715,17 @@
   {
     "en": "System default (theme)",
     "hi": "सिस्टम डिफ़ॉल्ट",
-    "avoid": [],
-    "review": true
+    "avoid": []
   },
   {
     "en": "Light (theme)",
     "hi": "लाइट",
-    "avoid": [],
-    "review": true
+    "avoid": []
   },
   {
     "en": "Dark (theme)",
     "hi": "डार्क",
-    "avoid": [],
-    "review": true
+    "avoid": []
   },
   {
     "en": "Shortcut",

@@ -146,9 +146,9 @@ The data file `lang/hindi-terms.json` holds the same rows; a test fails if this 
 | Terminal | टर्मिनल | — | approved | — |
 | Shell | शेल | — | approved | — |
 | Theme | थीम | — | approved | — |
-| System default (theme) | सिस्टम डिफ़ॉल्ट | — | owner review | — |
-| Light (theme) | लाइट | — | owner review | — |
-| Dark (theme) | डार्क | — | owner review | — |
+| System default (theme) | सिस्टम डिफ़ॉल्ट | — | approved | — |
+| Light (theme) | लाइट | — | approved | — |
+| Dark (theme) | डार्क | — | approved | — |
 | Shortcut | शॉर्टकट | — | approved | — |
 | Font | फ़ॉन्ट | — | approved | — |
 | Command palette | कमांड पैलेट | — | approved | — |
