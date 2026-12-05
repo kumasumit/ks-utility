@@ -16,6 +16,7 @@ public final class com/ks/utility/appupdate/AppUpdate {
 	public final fun parseReleases (Ljava/lang/String;Lcom/ks/utility/appupdate/GitHubRepo;Lcom/ks/utility/appupdate/UpdatePlatform;)Lcom/ks/utility/appupdate/Release;
 	public final fun parseVersion (Ljava/lang/String;)Ljava/util/List;
 	public final fun pickAsset (Ljava/util/List;Lcom/ks/utility/appupdate/UpdatePlatform;Lcom/ks/utility/appupdate/GitHubRepo;)Lcom/ks/utility/appupdate/ReleaseAsset;
+	public final fun removeInstalledDownloads (Ljava/io/File;Ljava/lang/String;)I
 	public final fun tagVersion (Ljava/lang/String;Lcom/ks/utility/appupdate/UpdatePlatform;)Ljava/lang/String;
 }
 

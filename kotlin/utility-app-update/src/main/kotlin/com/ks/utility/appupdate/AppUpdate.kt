@@ -190,6 +190,26 @@ object AppUpdate {
         return false
     }
 
+    private val NAME_VERSION = Regex("""-v(\d{1,9}(?:\.\d{1,9}){1,3})(?![\d.]*\d)""")
+
+    /**
+     * Deletes the update files in [dir] whose version (the `-vX.Y.Z` in the name, as in
+     * `ks-app-v1.15.0-macos-arm64.dmg`) is [current] or older, so a downloaded installer does not
+     * stay after its version runs. Call it at every start. A file for a newer version stays (an
+     * installer handed over but not yet run), so does one with no readable version, and nothing is
+     * deleted for a build without a tag ([isDevBuild]) or when [current] is not a version.
+     * Returns how many files were deleted.
+     */
+    fun removeInstalledDownloads(dir: java.io.File, current: String): Int {
+        if (isDevBuild(current) || parseVersion(current) == null) return 0
+        var removed = 0
+        for (file in dir.listFiles().orEmpty()) {
+            val v = NAME_VERSION.find(file.name)?.groupValues?.get(1) ?: continue
+            if (file.isFile && !isNewer(v, current) && file.delete()) removed++
+        }
+        return removed
+    }
+
     /**
      * The automatic check should run now: the switch is on, the build has a real version, and no
      * check ran in the last day. A last check in the future (clock set back) counts as due.

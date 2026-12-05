@@ -20,6 +20,27 @@ class AppUpdateTest {
     private fun release(tag: String, vararg assets: String) =
         """{"tag_name":"$tag","body":"notes \"quoted\" \u00e9","draft":false,"assets":[${assets.joinToString(",")}]}"""
 
+    // issue: KU-037
+    @Test
+    fun `a downloaded update is deleted once that version runs`() {
+        val dir = java.nio.file.Files.createTempDirectory("ku037").toFile()
+        try {
+            val names = listOf("ks-app-v1.15.0-macos-arm64.dmg", "ks-app-v1.14.2-macos-arm64.dmg", "ks-app-v1.16.0-macos-arm64.dmg", "notes.txt")
+            fun fill() = names.forEach { java.io.File(dir, it).writeText("x") }
+            fill()
+            assertEquals(2, AppUpdate.removeInstalledDownloads(dir, "1.15.0"))
+            assertEquals(setOf("ks-app-v1.16.0-macos-arm64.dmg", "notes.txt"), dir.list()!!.toSet(), "a newer file and an unversioned one stay")
+            fill()
+            assertEquals(0, AppUpdate.removeInstalledDownloads(dir, AppUpdate.DEV_VERSION))
+            assertEquals(0, AppUpdate.removeInstalledDownloads(dir, "1.15.0-dev+abc1234"))
+            assertEquals(0, AppUpdate.removeInstalledDownloads(dir, "garbage"))
+            assertEquals(0, AppUpdate.removeInstalledDownloads(java.io.File(dir, "missing"), "1.15.0"))
+            assertEquals(4, dir.list()!!.size, "an untagged build deletes nothing")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun `an Intel Mac is never offered an Apple silicon file`() {
         val repo = GitHubRepo.parse("someone/ks-app")!!
