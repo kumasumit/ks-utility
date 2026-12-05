@@ -162,3 +162,50 @@ fn another_app_or_an_older_version_is_refused_and_nothing_changes() {
     assert_eq!(refused("1.1.0", "1.2.0", "com.example.other", ID), Some(Refusal::WrongApp));
     assert_eq!(refused("1.1.0", "1.2.0", ID, "com.example.other"), Some(Refusal::WrongApp));
 }
+
+// issue: KU-038
+#[test]
+fn a_quarantined_image_and_app_end_up_installed_with_no_quarantine() {
+    let folder = Folder::new();
+    let Some((installed, dmg, trust, sums, signature)) = setup(&folder, "1.0.0", "1.1.0", ID) else { return println!("Skipped: no node") };
+    // Marked after the checksum was taken would break it, so build a marked app inside a new image.
+    let name = "player-v1.2.0-macos-arm64.dmg";
+    let content = folder.path("content-q");
+    fs::create_dir_all(&content).unwrap();
+    let inside = app(&content, "1.2.0", ID);
+    let mark = "0081;00000000;Player;";
+    output(&strings(&["/usr/bin/xattr", "-wr", "com.apple.quarantine", mark, &inside.to_string_lossy()])).unwrap();
+    let marked = folder.path(name);
+    output(&strings(&["/usr/bin/hdiutil", "create", "-quiet", "-srcfolder", &content.to_string_lossy(), "-volname", "Player", "-ov", &marked.to_string_lossy()])).unwrap();
+    output(&strings(&["/usr/bin/xattr", "-w", "com.apple.quarantine", mark, &marked.to_string_lossy()])).unwrap();
+    let list = format!("{}  {name}\n", sha256_file(&marked).unwrap()).into_bytes();
+    let keys = Folder::new();
+    let (public, sig) = sign(&keys, &list).unwrap();
+    let trust = Trust { public_keys: vec![public], ..trust };
+    let _ = (dmg, sums, signature);
+    let gone = gone_pid();
+    let started = RefCell::new(Vec::<Vec<String>>::new());
+    let start = |c: &[String]| -> io::Result<()> {
+        started.borrow_mut().push(c.to_vec());
+        Ok(())
+    };
+    let ctx = Context { os: "macos", exe: Some(installed.join("Contents/MacOS/Player")), pid: gone, start: &start };
+    assert_eq!(install_with(&marked, "Player", &list, Some(&sig), &trust, &ctx).unwrap(), Installation::Installing);
+    let mut command = started.borrow().last().unwrap().clone();
+    assert!(!quarantine_remains(Path::new(&command[4])), "the staged app has no mark, inside or out");
+    command[6] = "/usr/bin/true".into();
+    output(&command).unwrap();
+    assert!(!quarantine_remains(&installed), "nor has the installed app");
+}
+
+// issue: KU-038
+#[test]
+fn a_mark_left_or_not_checkable_is_never_treated_as_gone() {
+    let folder = Folder::new();
+    let marked = app(&folder.path("marked"), "1.0.0", ID);
+    let clean = app(&folder.path("clean"), "1.0.0", ID);
+    output(&strings(&["/usr/bin/xattr", "-w", "com.apple.quarantine", "0081;00000000;Player;", &marked.join("Contents/Info.plist").to_string_lossy()])).unwrap();
+    assert!(quarantine_remains(&marked), "a mark deep inside counts");
+    assert!(!quarantine_remains(&clean));
+    assert!(quarantine_remains(&folder.path("missing.app")), "when it cannot be checked, the app is not installed in place");
+}

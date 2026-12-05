@@ -249,6 +249,41 @@ class SignedUpdateTest {
         assertTrue(commands.isEmpty())
         assertEquals(0, quits)
     }
+
+    // issue: KU-038
+    @Test fun onAMacAQuarantinedImageAndAppEndUpInstalledWithNoQuarantine() {
+        if (!mac) return
+        val installed = app(File(folder, "Applications").apply { mkdirs() }, "1.0.0")
+        val content = File(folder, "content-q").apply { mkdirs() }
+        val inside = app(content, "1.1.0")
+        val mark = DesktopInstaller.quarantineValue("Player")
+        output("/usr/bin/xattr", "-wr", "com.apple.quarantine", mark, inside.path)
+        val dmg = File(folder, "player-v1.1.0-macos-arm64.dmg")
+        output("/usr/bin/hdiutil", "create", "-quiet", "-srcfolder", content.path, "-volname", "Player", "-ov", dmg.path)
+        output("/usr/bin/xattr", "-w", "com.apple.quarantine", mark, dmg.path)
+        val list = sums(dmg)
+        val gone = ProcessBuilder("true").start().apply { waitFor() }.pid()
+        val ran = mutableListOf<List<String>>()
+        val result = installer(run = { c, _ -> ran += c }).install(dmg, list, sign(list), trust, installed, gone)
+        assertEquals(Installation.Installing, result)
+        val new = File(ran.single()[4])
+        assertFalse(quarantineRemains(new), "the staged app has no quarantine mark, inside or out")
+        val script = File(ran.single()[1])
+        script.writeText(script.readText().replace("/usr/bin/open -n", "/usr/bin/true"))
+        output(*ran.single().toTypedArray())
+        assertFalse(quarantineRemains(installed), "nor has the installed app")
+    }
+
+    // issue: KU-038
+    @Test fun aQuarantineMarkLeftOrNotCheckableIsNeverTreatedAsGone() {
+        if (!mac) return
+        val marked = app(File(folder, "marked").apply { mkdirs() }, "1.0.0")
+        val clean = app(File(folder, "clean").apply { mkdirs() }, "1.0.0")
+        output("/usr/bin/xattr", "-w", "com.apple.quarantine", DesktopInstaller.quarantineValue("Player"), File(marked, "Contents/Info.plist").path)
+        assertTrue(quarantineRemains(marked), "a mark deep inside counts")
+        assertFalse(quarantineRemains(clean))
+        assertTrue(quarantineRemains(File(folder, "missing.app")), "when it cannot be checked, the app is not installed in place")
+    }
 }
 
 /** From `update-sign.mjs`, with a key made for this test and thrown away. */

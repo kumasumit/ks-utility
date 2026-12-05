@@ -138,3 +138,7 @@ internal val SWAP_SCRIPT = """
     fi
     rm -f "${'$'}0"
 """.trimIndent() + "\n"
+
+/** True when [app], or anything inside it, still has a quarantine mark, or when that cannot be told (KU-038). */
+internal fun quarantineRemains(app: File): Boolean =
+    runCatching { "com.apple.quarantine" in output("/usr/bin/xattr", "-lr", app.path) }.getOrDefault(true)

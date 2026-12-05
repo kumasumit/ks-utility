@@ -61,6 +61,8 @@ pub enum Why {
     Translocated,
     /// The app or its folder cannot be written to.
     NotWritable,
+    /// The quarantine mark could not be taken off the staged app (KU-038): Gatekeeper must check it.
+    QuarantineRemains,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,6 +226,12 @@ pub fn ditto_command(from: &Path, to: &Path) -> Vec<String> {
 /// would stop an update it was told to check.
 pub fn unquarantine_command(app: &Path) -> Vec<String> {
     strings(&["/usr/bin/xattr", "-dr", "com.apple.quarantine", &app.to_string_lossy()])
+}
+
+/// True when `app`, or anything inside it, still has a quarantine mark, or when that cannot be
+/// told (KU-038).
+pub fn quarantine_remains(app: &Path) -> bool {
+    output(&strings(&["/usr/bin/xattr", "-lr", &app.to_string_lossy()])).map_or(true, |t| t.contains("com.apple.quarantine"))
 }
 
 /// Where the new app is staged, beside `app`, and where the old one is kept while swapping.
@@ -411,7 +419,13 @@ pub fn install_with(file: &Path, app_name: &str, sums: &[u8], signature: Option<
     if copied.is_none() {
         return Err(InstallError::Refused(Refusal::WrongApp));
     }
+    // If that fails, or any mark is left, the app is never put in place: it would stay
+    // quarantined and Gatekeeper would only offer "Move to Bin" (KU-038).
     let _ = output(&unquarantine_command(&new));
+    if quarantine_remains(&new) {
+        let _ = output(&strings(&["/bin/rm", "-rf", &new.to_string_lossy()]));
+        return hand(Why::QuarantineRemains);
+    }
     let script = std::env::temp_dir().join(format!("ks-update-{}.sh", unique()));
     std::fs::write(&script, SWAP_SCRIPT)?;
     (ctx.start)(&swap_command(&script, ctx.pid, &app, &new, &old))?;

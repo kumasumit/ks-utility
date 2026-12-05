@@ -1,5 +1,6 @@
 # 2026-12-05
 
+* **Update**: [App updates](app-update.md) (on `dev`, untagged): the signed in-place install never puts a still-quarantined app in place: a failed strip or a mark left (`xattr -lr`) hands the update to the system with `QUARANTINE_REMAINS` (KU-038, [issues](issues.md)), Kotlin and Rust.
 * **Update**: [App updates](app-update.md) (on `dev`, untagged): `AppUpdate.removeInstalledDownloads(dir, current)` deletes downloaded update files of the running version or older at start (KU-037, [issues](issues.md)); apps call it where they own the download folder. The Rust counterpart `app_update::remove_installed_downloads` has the same rules (Download Manager swaps its DM-007 code for it).
 * **Update**: [Usage](usage.md): `v0.25.0` is tagged on `3318c4f` (PR #4, the owner's approval and exception, 2026-12-05); `main` is there; the first GitHub release of ks-utility, with notes and `SHA256SUMS`.
 * **Update**: [Usage](usage.md): `v0.24.0` is tagged on `35e267f` (the owner's approval, "Approve both", 2026-12-05 about 08:25 IST); `main` is there. `dev` is ahead (KU-036, `prepush.sh`, the Tauri DEV caches, the Hindi approvals) for the next tag.

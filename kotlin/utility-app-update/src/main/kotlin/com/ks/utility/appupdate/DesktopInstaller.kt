@@ -58,6 +58,8 @@ class DesktopInstaller(
         TRANSLOCATED,
         /** The app or its folder cannot be written to. */
         NOT_WRITABLE,
+        /** The quarantine mark could not be taken off the staged app (KU-038): Gatekeeper must check it. */
+        QUARANTINE_REMAINS,
     }
 
     sealed interface Installation {
@@ -126,7 +128,13 @@ class DesktopInstaller(
             }
         } ?: throw RefusedException(Refusal.WRONG_APP)
         // Checked by us now; without this Gatekeeper would stop an update it was told to check.
+        // If that fails, or any mark is left, the app is never put in place: it would stay
+        // quarantined and Gatekeeper would only offer "Move to Bin" (KU-038).
         runCatching { output("/usr/bin/xattr", "-dr", "com.apple.quarantine", new.path) }
+        if (quarantineRemains(new)) {
+            new.deleteRecursivelyNoFollow()
+            return hand(Why.QUARANTINE_REMAINS)
+        }
         val script = File.createTempFile("ks-update-", ".sh").apply { writeText(SWAP_SCRIPT) }
         run(listOf("/bin/sh", script.path, pid.toString(), app.path, new.path, old.path), false)
         later(INSTALL_QUIT_AFTER_MS) {

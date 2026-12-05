@@ -99,6 +99,7 @@ public final class com/ks/utility/appupdate/DesktopInstaller$Why : java/lang/Enu
 	public static final field NOT_PACKAGED Lcom/ks/utility/appupdate/DesktopInstaller$Why;
 	public static final field NOT_SIGNED Lcom/ks/utility/appupdate/DesktopInstaller$Why;
 	public static final field NOT_WRITABLE Lcom/ks/utility/appupdate/DesktopInstaller$Why;
+	public static final field QUARANTINE_REMAINS Lcom/ks/utility/appupdate/DesktopInstaller$Why;
 	public static final field TRANSLOCATED Lcom/ks/utility/appupdate/DesktopInstaller$Why;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/appupdate/DesktopInstaller$Why;
