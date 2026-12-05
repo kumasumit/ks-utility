@@ -28,6 +28,36 @@ pub const RECHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// The most of the response body the app should read; a release is far smaller.
 pub const MAX_RESPONSE_BYTES: usize = 1 << 20;
 
+/// The version in a downloaded file's name: `ks-app-v1.15.0-macos-arm64.dmg` is `1.15.0`
+/// (two to four numeric parts after the first `-v`).
+fn version_in_name(name: &str) -> Option<String> {
+    let rest = &name[name.find("-v")? + 2..];
+    let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
+    let v = rest[..end].trim_end_matches('.');
+    (v.contains('.') && parse_version(v).is_some()).then(|| v.to_string())
+}
+
+/// Deletes the update files in `dir` whose version (the `-vX.Y.Z` in the name) is `current` or
+/// older, so a downloaded installer does not stay after its version runs. Call it at every
+/// start. A file for a newer version stays (an installer handed over but not yet run), so does
+/// one with no readable version, and nothing is deleted for a build without a tag
+/// ([`is_dev_build`]) or when `current` is not a version. Returns how many files were deleted.
+pub fn remove_installed_downloads(dir: &std::path::Path, current: &str) -> usize {
+    if is_dev_build(current) || parse_version(current).is_none() {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(v) = version_in_name(&name) else { continue };
+        if !is_newer(&v, current) && entry.path().is_file() && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// `vMAJOR.MINOR.PATCH` (one to four numeric parts, optional leading `v`) as numbers.
 pub fn parse_version(s: &str) -> Option<Vec<u64>> {
     let s = s.trim();
