@@ -7,6 +7,9 @@ tags: [progress]
 
 # Progress
 
+## 2026-12-05: closing the waiting gaps (on `dev`, untagged, on top of `35e267f`)
+`67d508d`: `scripts/prepush.sh` ([usage](usage.md#the-local-check-before-a-push)), `ci-workflow`/`ci-passed` and the `tauri-dev-cache` action ([release workflow](release-workflow.md#faster-tauri-dev-builds)), `paths-ignore` on `ci.yml`. CI green. **Not measured:** the 5-minute Tauri DEV build needs an app's build jobs to call the action and pass `ci-workflow`; Download Manager is the first.
+
 ## Checkpoint 2026-12-04 (Rust signed updates, theme)
 
 On `dev`, untagged, from the orchestrator's approved plans (the owner, 2026-12-04):
