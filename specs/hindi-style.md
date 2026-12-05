@@ -155,7 +155,7 @@ The data file `lang/hindi-terms.json` holds the same rows; a test fails if this 
 | Shell integration | शेल इंटीग्रेशन | — | approved | — |
 | Scrollback | स्क्रॉलबैक | — | approved | — |
 | Accent colour | मुख्य रंग | — | approved | — |
-| Appearance | रूप-रंग | — | approved | — |
+| Appearance | दिखावट | रूप-रंग | approved | — |
 | Budget | बजट | — | approved | — |
 | Result | नतीजा | — | approved | — |
 | Results | नतीजे | — | approved | — |

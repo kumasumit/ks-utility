@@ -1,5 +1,6 @@
 # 2026-12-05
 
+* **Update**: [Hindi style guide](hindi-style.md): Appearance is "दिखावट", replacing "रूप-रंग" (now avoided), approved by the owner on 2026-12-05. System default, Light and Dark stay owner review.
 * **Update**: [App updates](app-update.md) (on `dev`, untagged): the signed in-place install mounts with `diskutil image attach` and lets go with `diskutil eject`, falling back to `hdiutil` on older macOS; a warning on stderr is never a failure (KU-036), in Rust and Kotlin.
 * **Add**: [Usage](usage.md#the-local-check-before-a-push): `scripts/prepush.sh`, the template for the local check before every push (Kotlin, Tauri, TypeScript), with ks-utility's own config (on `dev`, untagged; the owner, 2026-12-05).
 * **Add**: [Release workflow](release-workflow.md#faster-tauri-dev-builds) (on `dev`, untagged): `ci-workflow` and `ci-passed` in `tauri-app-release-check.yml`, the composite action `tauri-dev-cache` (rust-cache and the WiX cache, DEV builds only), and `paths-ignore` for docs-only pushes on `ci.yml`.
