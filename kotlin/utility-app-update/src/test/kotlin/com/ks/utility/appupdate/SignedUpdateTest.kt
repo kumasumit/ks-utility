@@ -150,6 +150,17 @@ class SignedUpdateTest {
         assertEquals(listOf(listOf("msiexec", "/i", msi.path)), commands)
     }
 
+    // issue: KU-036
+    @Test fun aWarningOnStderrIsNotAFailureAndTheNextCommandIsTriedOnlyOnAFailure() {
+        assertEquals("", output("/bin/sh", "-c", "echo 'WARNING: deprecated' >&2").trim().removePrefix("WARNING: deprecated").trim())
+        assertEquals("ok", firstThatWorks(listOf(listOf("/bin/sh", "-c", "echo warn >&2; echo ok"), listOf("/bin/false"))).lines().last { it.isNotBlank() })
+        assertEquals("second", firstThatWorks(listOf(listOf("/bin/false"), listOf("/bin/echo", "second"))).trim())
+        assertFailsWith<java.io.IOException> { firstThatWorks(listOf(listOf("/bin/false"), listOf("/bin/false"))) }
+        val attach = attachCommands(File("/a.dmg"), File("/m"))
+        assertEquals(listOf("/usr/sbin/diskutil", "/usr/bin/hdiutil"), attach.map { it.first() })
+        assertEquals(listOf("eject", "detach", "detach"), detachCommands(File("/m")).map { it[1] })
+    }
+
     @Test fun theRunningAppIsFoundFromTheLaunchersPath() {
         assertEquals(File("/Applications/KS Player.app"), runningBundle("/Applications/KS Player.app/Contents/MacOS/KS Player"))
         assertNull(runningBundle("/usr/local/bin/java"))

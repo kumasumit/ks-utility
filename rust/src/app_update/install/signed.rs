@@ -190,18 +190,25 @@ fn strings(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| (*s).to_owned()).collect()
 }
 
-/// Mounts `dmg` out of sight, read-only, at `mount`.
-pub fn attach_command(dmg: &Path, mount: &Path) -> Vec<String> {
-    strings(&["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", &mount.to_string_lossy(), &dmg.to_string_lossy()])
+/// The ways to mount `dmg` out of sight, read-only, at `mount`, in the order to try them: newer
+/// macOS says `hdiutil attach` is deprecated (KU-036) and has `diskutil image attach`; older
+/// macOS only has `hdiutil`. The first that succeeds is used; a warning on stderr is not a failure.
+pub fn attach_commands(dmg: &Path, mount: &Path) -> Vec<Vec<String>> {
+    let (dmg, mount) = (dmg.to_string_lossy(), mount.to_string_lossy());
+    vec![
+        strings(&["/usr/sbin/diskutil", "image", "attach", "--mountOptions", "nobrowse", "--readOnly", "--mountPoint", &mount, &dmg]),
+        strings(&["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", &mount, &dmg]),
+    ]
 }
 
-pub fn detach_command(mount: &Path, force: bool) -> Vec<String> {
-    let mut c = strings(&["/usr/bin/hdiutil", "detach"]);
-    if force {
-        c.push("-force".into());
-    }
-    c.push(mount.to_string_lossy().into_owned());
-    c
+/// The ways to let the image at `mount` go, in the order to try them (the last forces it).
+pub fn detach_commands(mount: &Path) -> Vec<Vec<String>> {
+    let mount = mount.to_string_lossy();
+    vec![
+        strings(&["/usr/sbin/diskutil", "eject", &mount]),
+        strings(&["/usr/bin/hdiutil", "detach", &mount]),
+        strings(&["/usr/bin/hdiutil", "detach", "-force", &mount]),
+    ]
 }
 
 /// Reads one key of an app's `Info.plist`.
@@ -274,6 +281,18 @@ fn output(command: &[String]) -> io::Result<String> {
     Ok(text)
 }
 
+/// Runs each of `commands` until one succeeds; the last error when none does.
+fn first_that_works(commands: &[Vec<String>]) -> io::Result<String> {
+    let mut last = io::Error::other("no command");
+    for c in commands {
+        match output(c) {
+            Ok(text) => return Ok(text),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 /// The id and version in `app`'s `Info.plist`; `None` when it has none.
 pub fn bundle_info(app: &Path) -> Option<BundleInfo> {
     if !app.join("Contents/Info.plist").is_file() {
@@ -311,7 +330,7 @@ fn temp_dir(prefix: &str) -> io::Result<PathBuf> {
 fn with_app_in<T>(dmg: &Path, bundle_id: &str, use_app: impl FnOnce(&Path, &BundleInfo) -> Result<T, InstallError>) -> Result<Option<T>, InstallError> {
     let mount = temp_dir("ks-update-")?;
     let result = (|| {
-        output(&attach_command(dmg, &mount))?;
+        first_that_works(&attach_commands(dmg, &mount))?;
         let found = (|| {
             let mut apps: Vec<_> = std::fs::read_dir(&mount).ok()?.filter_map(Result::ok).map(|e| e.path()).collect();
             apps.sort();
@@ -320,9 +339,7 @@ fn with_app_in<T>(dmg: &Path, bundle_id: &str, use_app: impl FnOnce(&Path, &Bund
                 .find_map(|app| bundle_info(&app).filter(|i| i.id == bundle_id).map(|i| (app, i)))
         })();
         let used = found.map(|(app, info)| use_app(&app, &info));
-        if output(&detach_command(&mount, false)).is_err() {
-            let _ = output(&detach_command(&mount, true));
-        }
+        let _ = first_that_works(&detach_commands(&mount));
         used.transpose()
     })();
     // Empty once detached; never deleted with contents, which would be the image's.

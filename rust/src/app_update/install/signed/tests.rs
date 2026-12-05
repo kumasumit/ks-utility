@@ -122,12 +122,13 @@ fn the_commands_and_the_script_are_built_without_running_anything() {
     let (new, old) = staging_paths(app);
     assert_eq!(new, Path::new("/Applications/.Player.app.update"));
     assert_eq!(old, Path::new("/Applications/.Player.app.previous"));
-    assert_eq!(
-        attach_command(Path::new("/tmp/a.dmg"), Path::new("/tmp/m")),
-        ["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", "/tmp/m", "/tmp/a.dmg"]
-    );
-    assert_eq!(detach_command(Path::new("/tmp/m"), false), ["/usr/bin/hdiutil", "detach", "/tmp/m"]);
-    assert_eq!(detach_command(Path::new("/tmp/m"), true), ["/usr/bin/hdiutil", "detach", "-force", "/tmp/m"]);
+    let attach = attach_commands(Path::new("/tmp/a.dmg"), Path::new("/tmp/m"));
+    assert_eq!(attach[0], ["/usr/sbin/diskutil", "image", "attach", "--mountOptions", "nobrowse", "--readOnly", "--mountPoint", "/tmp/m", "/tmp/a.dmg"]);
+    assert_eq!(attach[1], ["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", "/tmp/m", "/tmp/a.dmg"]);
+    let detach = detach_commands(Path::new("/tmp/m"));
+    assert_eq!(detach[0], ["/usr/sbin/diskutil", "eject", "/tmp/m"]);
+    assert_eq!(detach[1], ["/usr/bin/hdiutil", "detach", "/tmp/m"]);
+    assert_eq!(detach[2], ["/usr/bin/hdiutil", "detach", "-force", "/tmp/m"]);
     assert_eq!(plist_command(app, "CFBundleIdentifier"), ["/usr/libexec/PlistBuddy", "-c", "Print :CFBundleIdentifier", "/Applications/Player.app/Contents/Info.plist"]);
     assert_eq!(ditto_command(Path::new("/m/Player.app"), &new), ["/usr/bin/ditto", "/m/Player.app", "/Applications/.Player.app.update"]);
     assert_eq!(unquarantine_command(&new), ["/usr/bin/xattr", "-dr", "com.apple.quarantine", "/Applications/.Player.app.update"]);

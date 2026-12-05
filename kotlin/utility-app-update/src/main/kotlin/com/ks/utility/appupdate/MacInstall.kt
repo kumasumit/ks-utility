@@ -56,13 +56,43 @@ internal fun blockedBy(app: File): DesktopInstaller.Why? {
 }
 
 /**
+ * The ways to mount [dmg] out of sight, read-only, at [mount], in the order to try them: newer
+ * macOS calls `hdiutil attach` deprecated (KU-036) and has `diskutil image attach`; older macOS
+ * has only `hdiutil`.
+ */
+internal fun attachCommands(dmg: File, mount: File): List<List<String>> = listOf(
+    listOf("/usr/sbin/diskutil", "image", "attach", "--mountOptions", "nobrowse", "--readOnly", "--mountPoint", mount.path, dmg.path),
+    listOf("/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.path, dmg.path),
+)
+
+/** The ways to let the image at [mount] go, in the order to try them (the last forces it). */
+internal fun detachCommands(mount: File): List<List<String>> = listOf(
+    listOf("/usr/sbin/diskutil", "eject", mount.path),
+    listOf("/usr/bin/hdiutil", "detach", mount.path),
+    listOf("/usr/bin/hdiutil", "detach", "-force", mount.path),
+)
+
+/** Runs each command until one succeeds (exit 0; a warning on stderr is not a failure); the last error otherwise. */
+internal fun firstThatWorks(commands: List<List<String>>): String {
+    var last: Exception = IOException("no command")
+    for (c in commands) {
+        try {
+            return output(*c.toTypedArray())
+        } catch (e: IOException) {
+            last = e
+        }
+    }
+    throw last
+}
+
+/**
  * Mounts [dmg] out of sight, finds the app with [bundleId] in it and gives it to [use]; the image
  * is let go afterwards. Null when it holds no such app.
  */
 internal fun <T> withAppIn(dmg: File, bundleId: String, use: (File, BundleInfo) -> T): T? {
     val mount = java.nio.file.Files.createTempDirectory("ks-update-").toFile()
     try {
-        output("/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.path, dmg.path)
+        firstThatWorks(attachCommands(dmg, mount))
         try {
             val found = mount.listFiles().orEmpty()
                 .filter { it.name.endsWith(".app") && it.isDirectory && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
@@ -70,8 +100,7 @@ internal fun <T> withAppIn(dmg: File, bundleId: String, use: (File, BundleInfo) 
                 ?: return null
             return use(found.first, found.second)
         } finally {
-            runCatching { output("/usr/bin/hdiutil", "detach", mount.path) }
-                .onFailure { runCatching { output("/usr/bin/hdiutil", "detach", "-force", mount.path) } }
+            runCatching { firstThatWorks(detachCommands(mount)) }
         }
     } finally {
         // Empty once detached; never deleted with contents, which would be the image's.
