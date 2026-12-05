@@ -1,5 +1,6 @@
 # 2026-12-05
 
+* **Update**: [Usage](usage.md): `v0.25.0` is tagged on `3318c4f` (PR #4, the owner's approval and exception, 2026-12-05); `main` is there; the first GitHub release of ks-utility, with notes and `SHA256SUMS`.
 * **Update**: [Usage](usage.md): `v0.24.0` is tagged on `35e267f` (the owner's approval, "Approve both", 2026-12-05 about 08:25 IST); `main` is there. `dev` is ahead (KU-036, `prepush.sh`, the Tauri DEV caches, the Hindi approvals) for the next tag.
 * **Update**: [Hindi style guide](hindi-style.md): "सिस्टम डिफ़ॉल्ट" (System default), "लाइट" (Light) and "डार्क" (Dark) are approved by the owner ("Approve all three", 2026-12-05); no Hindi term is left on owner review for the theme.
 * **Update**: [Hindi style guide](hindi-style.md): Appearance is "दिखावट", replacing "रूप-रंग" (now avoided), approved by the owner on 2026-12-05. System default, Light and Dark stay owner review.
