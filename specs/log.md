@@ -1,3 +1,8 @@
+# 2026-12-05
+
+* **Add**: [Usage](usage.md#the-local-check-before-a-push): `scripts/prepush.sh`, the template for the local check before every push (Kotlin, Tauri, TypeScript), with ks-utility's own config (on `dev`, untagged; the owner, 2026-12-05).
+* **Add**: [Release workflow](release-workflow.md#faster-tauri-dev-builds) (on `dev`, untagged): `ci-workflow` and `ci-passed` in `tauri-app-release-check.yml`, the composite action `tauri-dev-cache` (rust-cache and the WiX cache, DEV builds only), and `paths-ignore` for docs-only pushes on `ci.yml`.
+
 # 2026-12-04
 
 * **Update**: [Theme mode](plan-theme.md): the owner's split (ks-utility owns the logic, the live system follow and the labels; each app builds its own control, always in Settings, then Appearance, then Theme, and owns its colours), the rollout (every app; JaiPlayer, StreamFlix and Download Manager first; a `ks-suite-check` rule later) and `ThemePreference` (Kotlin) and `createThemeStore` (TypeScript). [Rust signed updates](plan-rust-signed-update.md): Download Manager's build carries both, one pin.

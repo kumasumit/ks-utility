@@ -87,3 +87,33 @@ test("a manual run rehearses the version and platform given", () => {
   assert.equal(run({ event: "workflow_dispatch", version: "1.4.0", platform: "chrome" }).ok, false, "chrome is not in platforms");
   assert.equal(run({ event: "workflow_dispatch", version: "1.3.0", tags: ["v1.3.0"] }).ok, true, "rehearsing a tag that exists is not refused");
 });
+
+// ---- Faster Tauri DEV builds (specs/release-workflow.md) ----
+import { existsSync } from "node:fs";
+
+test("the Tauri DEV caches: rust-cache and WiX, for a DEV build only, saved from dev", () => {
+  const file = new URL("../../.github/actions/tauri-dev-cache/action.yml", import.meta.url);
+  assert.ok(existsSync(file));
+  const action = readFileSync(file, "utf8");
+  for (const step of action.split("\n    - name: ").slice(1)) assert.match(step, /if: inputs\.variant == 'dev'/, "every cache step is DEV only");
+  assert.match(action, /uses: Swatinem\/rust-cache@[0-9a-f]{40} # v2\./);
+  assert.match(action, /uses: actions\/cache@[0-9a-f]{40}/);
+  assert.match(action, /save-if: \$\{\{ github\.ref == 'refs\/heads\/dev' \}\}/);
+});
+
+test("ci-passed is only for a DEV build, and any doubt means false", () => {
+  const w = readFileSync(new URL("../../.github/workflows/tauri-app-release-check.yml", import.meta.url), "utf8");
+  assert.match(w, /id: ci\n        if: steps\.variant\.outputs\.variant == 'dev' && inputs\.ci-workflow != ''/);
+  assert.match(w, /ci_passed: \$\{\{ steps\.ci\.outputs\.passed \|\| 'false' \}\}/);
+  assert.match(w, /actions: read/);
+  // The query takes the same commit's successful push or manual runs only.
+  assert.match(w, /head_sha=\$GITHUB_SHA&status=success/);
+  assert.match(w, /\|\| true\)"/, "an unreadable answer is not a pass");
+});
+
+test("a docs-only push starts no CI, and a pull request or a release is not filtered", () => {
+  const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const on = ci.slice(ci.indexOf("\non:\n"), ci.indexOf("\npermissions:"));
+  assert.match(on, /push:\n    branches: \[dev\]\n(    #.*\n)?    paths-ignore: \["specs\/\*\*", "\*\*\/\*\.md", "docs\/\*\*"\]\n/);
+  assert.doesNotMatch(on.slice(on.indexOf("pull_request:")), /paths-ignore/);
+});

@@ -368,6 +368,19 @@ For [signed updates](app-update.md#signed-updates). The secret `KS_UPDATE_KEY` (
 
 Tested with throwaway keys and with the secret missing (the publishing step's script, run in the tests, for both workflows). Not yet run on GitHub: whether the environment's secret reaches the shared workflow's job (GitHub documents that the environment's secret is used); the first production rehearsal or release shows it.
 
+## Faster Tauri DEV builds
+On `dev`, untagged (the owner, 2026-12-05; the suite's [dev loop](https://github.com/kumasumit/ks-suite/blob/main/specs/dev-loop.md), "Closing the waiting gaps"). Target: a Tauri DEV build within 5 minutes with warm caches. Like the Kotlin workflow's shortcuts, only a DEV build uses them; a release and a production rehearsal build from clean sources and test again.
+
+| What | DEV build | Release, production rehearsal |
+|---|---|---|
+| `ci-tested`: tests the app's CI passed for the same commit | `tauri-app-release-check.yml` takes the input `ci-workflow` (e.g. `ci.yml`) and gives the output `ci-passed` (`true` when a successful push or manual run of it exists for this commit); the app's build jobs skip the tests that CI runs in full on the same system when `ci-passed == 'true'`. Any doubt means `false`: the DEV build tests. | `ci-passed` is always `false` |
+| Cargo registry and target folder (`Swatinem/rust-cache`) | Kept by the composite action `kumasumit/ks-utility/.github/actions/tauri-dev-cache@main` (pass `variant: ${{ needs.check.outputs.variant }}`), saved by runs on `dev` | No cache |
+| WiX tools for the `.msi` (Windows) | The same action keeps Tauri's download folder | No cache |
+
+An app calls the action in each build job after checkout and its Rust toolchain; its build jobs start the DEV build right after the push, in parallel with CI, and a docs-only push starts neither (see below).
+
+**Docs-only pushes.** A push that changes only `specs/**`, `**/*.md` or `docs/**` starts nothing: ks-utility's `ci.yml` has `paths-ignore` for it, and an app puts the same list on its CI workflow and on the push trigger of any DEV-build workflow (`on: push: branches: [dev]` with `paths-ignore: ["specs/**", "**/*.md", "docs/**"]`). Tag runs (a release) have no `paths-ignore`, so a release never skips. Pull requests are not filtered, so a required check is never left waiting.
+
 ## Faster DEV builds
 From `v0.21.0`. A DEV build is made to be quick; no check, signing step or verification is left out. These shortcuts leave a release and a production rehearsal as they are.
 

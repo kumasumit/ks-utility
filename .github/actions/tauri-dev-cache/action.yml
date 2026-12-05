@@ -1,32 +1,38 @@
-name: Tauri DEV build cache
+name: Tauri DEV build caches
 description: >-
-  KS-Suite (specs/release-workflow.md, "Faster DEV builds"): in a Tauri app's DEV build, keeps
-  Cargo's registry and build output and the tools the Tauri bundler downloads (WiX, NSIS) between
-  runs. Does nothing in a release or a production rehearsal, which compile from clean sources.
+  A Tauri app's build job calls this right after checkout and the Rust toolchain, at
+  kumasumit/ks-utility/.github/actions/tauri-dev-cache@main (specs/release-workflow.md,
+  "Faster Tauri DEV builds"). In a DEV build it keeps the Cargo registry and target folder
+  (Swatinem/rust-cache) and, on Windows, the WiX tools Tauri downloads for an .msi, between
+  runs. A release and a production rehearsal get no cache at all, so they build from clean
+  sources. Pass the check workflow's `variant` output.
+
 inputs:
   variant:
-    description: "tauri-app-release-check.yml's variant output. Only dev uses a cache."
+    description: "The check workflow's `variant` output: dev or prod. Only dev is cached."
     required: true
   workspaces:
-    description: "Rust workspaces, as Swatinem/rust-cache takes them (e.g. desktop/mac/src-tauri -> target)."
-    default: ". -> target"
+    description: "Cargo workspaces, as rust-cache's `workspaces` input (path -> target folder)."
+    default: "src-tauri -> target"
+  cache-on-failure:
+    description: "Keep the cache when the build fails, so a retry is quicker."
+    default: "true"
+
 runs:
   using: composite
   steps:
-    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    - name: Cargo registry and target folder
       if: inputs.variant == 'dev'
+      uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
       with:
         workspaces: ${{ inputs.workspaces }}
+        cache-on-failure: ${{ inputs.cache-on-failure }}
+        # One cache per workflow and job, written by runs on dev only.
         save-if: ${{ github.ref == 'refs/heads/dev' }}
-    # Windows only: the bundler checks the tools it finds here against its own pinned hashes.
-    # Runs on dev save them (when the job succeeds); other branches only read.
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: inputs.variant == 'dev' && runner.os == 'Windows' && github.ref == 'refs/heads/dev'
+    - name: WiX tools
+      if: inputs.variant == 'dev' && runner.os == 'Windows'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/AppData/Local/tauri
-        key: ks-tauri-tools-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}
-    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: inputs.variant == 'dev' && runner.os == 'Windows' && github.ref != 'refs/heads/dev'
-      with:
-        path: ~/AppData/Local/tauri
-        key: ks-tauri-tools-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}
+        # Where Tauri's bundler keeps the WiX it downloads for an .msi.
+        path: ~\AppData\Local\tauri
+        key: ks-wix-${{ runner.os }}-${{ runner.arch }}-v1

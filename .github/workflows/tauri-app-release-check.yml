@@ -48,6 +48,10 @@ on:
       node-version:
         type: string
         default: "26"
+      ci-workflow:
+        description: "DEV builds only: the app's CI workflow file (e.g. ci.yml). When a successful run of it exists for this commit, the output ci-passed is true and the app's DEV build jobs may leave out the tests that CI runs in full on the same system. Empty: ci-passed is false."
+        type: string
+        default: ""
     outputs:
       tag:
         description: "The tag released (or rehearsed): v1.2.0, mac-v1.2.0."
@@ -73,6 +77,9 @@ on:
       production-commit:
         description: "The production rehearsal's commit (empty otherwise): the app's build jobs check it out, and it is passed to the publish workflow."
         value: ${{ jobs.check.outputs.production_commit }}
+      ci-passed:
+        description: "true for a DEV build whose commit already has a successful run of ci-workflow (a push or a manual run): the app's DEV build jobs may skip the tests that run in full in that CI, on the same system. Always false for a release and a production rehearsal, which test again."
+        value: ${{ jobs.check.outputs.ci_passed }}
       dev-version:
         description: "The DEV build's version, X.Y.Z-dev+<commit> (empty for a release); its files are named <app>-dev-<dev-version>-<platform>.<ext>."
         value: ${{ jobs.check.outputs.dev_version }}
@@ -89,7 +96,11 @@ jobs:
     name: Check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      ci_passed: ${{ steps.ci.outputs.passed || 'false' }}
       tag: ${{ steps.v.outputs.tag }}
       version: ${{ steps.v.outputs.version }}
       platform: ${{ steps.v.outputs.platform }}
@@ -227,6 +238,27 @@ jobs:
             echo "variant=prod"; echo "dev_version="
             if [ "$KS_REHEARSAL" = true ]; then echo "production_commit=$KS_COMMIT"; else echo "production_commit="; fi
           fi >> "$GITHUB_OUTPUT"
+
+      # A DEV build only: did the app's CI already pass for exactly this commit? Any doubt (no
+      # such run, still running, an unreadable answer) and the DEV build runs its tests itself.
+      - name: CI of this commit
+        id: ci
+        if: steps.variant.outputs.variant == 'dev' && inputs.ci-workflow != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI: ${{ inputs.ci-workflow }}
+        run: |
+          # ci-passed script: begin
+          url="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$GITHUB_SHA&status=success&per_page=20" \
+            --jq '[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion == "success") | .html_url] | first // ""' || true)"
+          # ci-passed script: end
+          if [[ "$url" == https://* ]]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$CI passed for this commit ($url): the DEV build leaves out the tests it ran."
+            echo "Tests: passed in [$CI]($url) for this commit." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::no successful $CI run for this commit yet: this DEV build runs the tests."
+          fi
 
       - name: The tagged commit is on main
         if: github.event_name == 'push' && inputs.require-main

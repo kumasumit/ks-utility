@@ -33,6 +33,14 @@ Every app pins one version tag of this repository (`vMAJOR.MINOR.PATCH`). Lock f
 - `kotlin/settings.gradle.kts` resolves plugins and dependencies from Maven Central, the Gradle plugin portal and, from `v0.18.3`, Google's mirror of Maven Central (`maven-central.storage-download.googleapis.com/maven2/`), a second source for GitHub runners that Central intermittently does not answer. An app's own settings may add the same mirror; they cannot change an included build's plugin repositories.
 - To move to a newer tag: `git -C ks-utility fetch --tags && git -C ks-utility checkout <tag>`, then commit the changed `ks-utility` entry in the app (it records the tag's commit).
 
+## The local check before a push
+`scripts/prepush.sh` (on `dev`, untagged; the suite's [dev loop](https://github.com/kumasumit/ks-suite/blob/main/specs/dev-loop.md), "Closing the waiting gaps") runs here what CI runs, for the platforms a round touched, so a push only confirms on clean machines. An app copies it to its own `scripts/prepush.sh` (a new template version is a plain copy again) and keeps its settings in `scripts/prepush.config.sh`.
+
+- `scripts/prepush.sh` checks what changed since the upstream branch (or `origin/dev`), `--all` everything, `--list` shows what would run, `<ref>` changes the base. It exits non-zero on any failure and prints the failed commands. A session pushes only when it passes, says so in the round's report, and pushes **once** per round with all the round's commits.
+- Defaults: **Kotlin** (`./gradlew test lint`, the language-file check), **Tauri** (`cargo test`, `cargo clippy -D warnings`, `npm test` for the UI, `npm run build:extension:dev` and `:prod`), **TypeScript** (`npm test`). Each area has `*_PATHS` (which changed files touch it) and `*_CMDS` (what runs); the config file overrides them and may define `prepush_extra`.
+- ks-utility's own `scripts/prepush.config.sh` is the example: the Gradle build and API check, `cargo test` with and without `signed-update`, clippy, `npm test` and the language check.
+- Waits on GitHub are background watchers with a time limit (`gh run watch <id> --interval 60 --exit-status`), never idle.
+
 ## ks-download-manager
 
 - npm reads the `package.json` in this repository's root, which exports TypeScript source: everything from `ks-utility`, or from `v0.22.0` one helper from `ks-utility/app-update`, `ks-utility/lang` or `ks-utility/format`. The app's bundler compiles it.

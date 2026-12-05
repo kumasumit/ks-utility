@@ -6,6 +6,8 @@ name: CI
 on:
   push:
     branches: [dev]
+    # A push that changes only documents starts nothing (specs/dev-loop.md, "Closing the waiting gaps").
+    paths-ignore: ["specs/**", "**/*.md", "docs/**"]
   pull_request:
   workflow_dispatch:
 
