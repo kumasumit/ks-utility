@@ -1,5 +1,6 @@
 # 2026-12-06
 
+* **Update**: [Usage](usage.md): `v0.26.0` is tagged on `ed7c2cd` (the owner's approval of PR #5); `main` is there; GitHub release with `SHA256SUMS`; the bump workflow notified all eight apps.
 * **Update**: [Issues](issues.md) (on `dev`, untagged): KU-039, the desktop player controls stack in two lines below 720 dp so nothing covers anything at the 480 x 360 dp window and 100-175% scales (English and Hindi); the title gets more room.
 
 # 2026-12-05
