@@ -1,3 +1,7 @@
+# 2026-12-06
+
+* **Update**: [Issues](issues.md) (on `dev`, untagged): KU-039, the desktop player controls stack in two lines below 720 dp so nothing covers anything at the 480 x 360 dp window and 100-175% scales (English and Hindi); the title gets more room.
+
 # 2026-12-05
 
 * **Update**: [App updates](app-update.md) (on `dev`, untagged): the signed in-place install never puts a still-quarantined app in place: a failed strip or a mark left (`xattr -lr`) hands the update to the system with `QUARANTINE_REMAINS` (KU-038, [issues](issues.md)), Kotlin and Rust.

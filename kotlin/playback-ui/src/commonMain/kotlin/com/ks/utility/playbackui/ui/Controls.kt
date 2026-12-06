@@ -33,6 +33,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -400,23 +405,48 @@ private fun ControlsScope.PhoneControls() {
     }
 }
 
+/**
+ * Where the parts of the controls stand, told to a test (KU-039); null in an app. A test lays the
+ * controls out at a small window and checks that no two of these cover each other.
+ */
+internal val LocalBoundsProbe = compositionLocalOf<((String, Rect) -> Unit)?> { null }
+
+internal fun Modifier.probe(name: String): Modifier = composed {
+    val report = LocalBoundsProbe.current
+    if (report == null) this else onGloballyPositioned { report(name, it.boundsInRoot()) }
+}
+
+/** Under this width the desktop controls stack in two lines instead of three groups on one (KU-039). */
+internal val DesktopStackBelow = 720.dp
+
 @Composable
 private fun ControlsScope.DesktopControls() {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val stacked = maxWidth < DesktopStackBelow
+        val compact = maxWidth < 600.dp
+        DesktopControlsAt(stacked, compact)
+    }
+}
+
+@Composable
+private fun ControlsScope.DesktopControlsAt(stacked: Boolean, compact: Boolean) {
     Box(Modifier.fillMaxSize()) {
         // The title lies where the window's title bar is; the traffic lights keep the left end.
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = config.titleBarInset).height(44.dp).background(Overlay.dim.copy(alpha = 0.6f))) {
-            Row(Modifier.align(Alignment.CenterStart).padding(start = 80.dp)) {
+            Row(Modifier.align(Alignment.CenterStart).padding(start = 80.dp).probe("back")) {
                 PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_close), { send(PlayerEvent.Close) })
                 logo?.let { Box(Modifier.padding(start = 8.dp)) { it() } }
             }
+            // A small window gives the title the room between the two ends; a long one ends in an ellipsis.
             Text(
-                if (cover) "" else listOfNotNull(title, detail).joinToString(" · "), Modifier.align(Alignment.Center).padding(horizontal = 180.dp),
+                if (cover) "" else listOfNotNull(title, detail).joinToString(" · "),
+                Modifier.align(Alignment.Center).padding(horizontal = if (compact) 140.dp else 180.dp).probe("title"),
                 color = Overlay.soft, fontSize = 14.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { slots.top(this, state) }
         }
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(24.dp).clip(RoundedCornerShape(16.dp))
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(if (compact) 12.dp else 24.dp).clip(RoundedCornerShape(16.dp))
                 .background(Color(0xE612161C)).padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -425,39 +455,64 @@ private fun ControlsScope.DesktopControls() {
                 Box(Modifier.weight(1f)) { SeekBar(trackHeight = 5, thumb = 14) }
                 Text(remainingText(), color = Overlay.soft, fontSize = 13.text)
             }
-            Box(Modifier.fillMaxWidth()) {
-                Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-                    Transport(Modifier, small = 40, smallIcon = 22, large = 40, largeIcon = 20, gap = 4, largeFilled = true, sides = Color.Transparent, ends = Color.Transparent)
-                    if (config.volumeControls) {
-                        Spacer(Modifier.width(10.dp))
-                        PlayerControlButton(
-                            if (playback.muted || playback.volume == 0) PlayerIcons.Muted else PlayerIcons.Volume,
-                            stringResource(if (playback.muted) Res.string.player_unmute else Res.string.player_mute),
-                            { send(PlayerEvent.SetMuted(!playback.muted)) },
-                        )
-                        VolumeSlider()
-                    }
+            if (stacked) {
+                // Two lines: play and volume (and the app's own buttons) above, the choices below, wrapping.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    DesktopTransport(Modifier.probe("left"))
+                    Spacer(Modifier.weight(1f))
+                    Row(Modifier.probe("extras"), verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
                 }
-                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
-                Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (config.soundMenu && state.sound != null) PlayerControlButton(PlayerIcons.Effects, stringResource(Res.string.player_sound), { open(Menu.Sound) })
-                    if (config.trackMenus) AudioButton(Modifier, height = 40.dp, fontSize = 14.text, padding = 10.dp, corner = 8.dp, background = Color.Transparent)
-                    if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })
-                    if (config.speedMenu) {
-                        Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 8.dp)
-                    }
-                    if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, listName(), { open(Menu.Episodes) })
-                    if (picture) FillButton(size = 40.dp, iconSize = 22.dp)
-                    if (config.fullScreenButton) {
-                        PlayerControlButton(
-                            if (config.fullScreen) PlayerIcons.ExitFullScreen else PlayerIcons.FullScreen,
-                            stringResource(if (config.fullScreen) Res.string.player_exit_full_screen else Res.string.player_full_screen),
-                            { send(PlayerEvent.ToggleFullScreen) },
-                        )
+                FlowRow(
+                    Modifier.fillMaxWidth().probe("right"), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) { DesktopChoices() }
+            } else {
+                Box(Modifier.fillMaxWidth()) {
+                    DesktopTransport(Modifier.align(Alignment.CenterStart).probe("left"))
+                    Row(Modifier.align(Alignment.Center).probe("extras"), verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
+                    Row(Modifier.align(Alignment.CenterEnd).probe("right"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        DesktopChoices()
                     }
                 }
             }
         }
+    }
+}
+
+/** Play, skip and the volume. */
+@Composable
+private fun ControlsScope.DesktopTransport(modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Transport(Modifier, small = 40, smallIcon = 22, large = 40, largeIcon = 20, gap = 4, largeFilled = true, sides = Color.Transparent, ends = Color.Transparent)
+        if (config.volumeControls) {
+            Spacer(Modifier.width(10.dp))
+            PlayerControlButton(
+                if (playback.muted || playback.volume == 0) PlayerIcons.Muted else PlayerIcons.Volume,
+                stringResource(if (playback.muted) Res.string.player_unmute else Res.string.player_mute),
+                { send(PlayerEvent.SetMuted(!playback.muted)) },
+            )
+            VolumeSlider()
+        }
+    }
+}
+
+/** Sound, audio, subtitles, speed, episodes, fill and full screen: each one is a flow item, so a narrow line wraps. */
+@Composable
+private fun ControlsScope.DesktopChoices() {
+    if (config.soundMenu && state.sound != null) PlayerControlButton(PlayerIcons.Effects, stringResource(Res.string.player_sound), { open(Menu.Sound) })
+    if (config.trackMenus) AudioButton(Modifier.probe("audio"), height = 40.dp, fontSize = 14.text, padding = 10.dp, corner = 8.dp, background = Color.Transparent)
+    if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })
+    if (config.speedMenu) {
+        Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 8.dp)
+    }
+    if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, listName(), { open(Menu.Episodes) })
+    if (picture) FillButton(size = 40.dp, iconSize = 22.dp)
+    if (config.fullScreenButton) {
+        PlayerControlButton(
+            if (config.fullScreen) PlayerIcons.ExitFullScreen else PlayerIcons.FullScreen,
+            stringResource(if (config.fullScreen) Res.string.player_exit_full_screen else Res.string.player_full_screen),
+            { send(PlayerEvent.ToggleFullScreen) },
+        )
     }
 }
 
@@ -635,7 +690,7 @@ private fun ControlsScope.VolumeSlider() {
         value = if (playback.muted) 0f else playback.volume.toFloat(),
         onValueChange = { send(PlayerEvent.SetVolume(it.toInt())) },
         valueRange = 0f..PlayerController.MAX_VOLUME.toFloat(),
-        modifier = Modifier.width(100.dp).height(24.dp).desktopNoFocus().semantics { contentDescription = label },
+        modifier = Modifier.width(100.dp).height(24.dp).probe("volume").desktopNoFocus().semantics { contentDescription = label },
         thumb = { Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White)) },
         track = { s ->
             Box(

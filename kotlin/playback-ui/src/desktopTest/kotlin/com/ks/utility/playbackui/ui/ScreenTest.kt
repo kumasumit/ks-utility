@@ -986,4 +986,48 @@ class ScreenTest {
         assertNull(eventFor(PlayerAction.VolumeUp, playing, PlayerFormFactor.Tv))
         assertNull(actionForKey(Key.DirectionLeft, tvControlsShown = true))
     }
+
+    // issue: KU-039
+    @Test fun theDesktopControlsAtTheSmallestWindowCoverNothingAtAnyScale() {
+        val before = Locale.getDefault()
+        try {
+            for (language in listOf("en", "hi")) {
+                Locale.setDefault(Locale.forLanguageTag(language))
+                for (scale in listOf(1f, 1.25f, 1.5f, 1.75f)) {
+                    val bounds = mutableMapOf<String, androidx.compose.ui.geometry.Rect>()
+                    // The smallest window, 480 × 360 dp, as pixels at this Windows scale; one audio track, a long title.
+                    val one = state.copy(playback = playing.copy(status = PlaybackStatus.Paused, audioTracks = listOf(Track(1, language = "hi")), media = MediaRef("file:///a.mkv", "Alarm Clock Morning Routine Long Name.mkv")))
+                    val scene = ImageComposeScene((480 * scale).toInt(), (360 * scale).toInt(), Density(scale)) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalBoundsProbe provides { name, rect -> bounds[name] = rect }) {
+                            ThemedPlayer(
+                                one, {}, PlayerConfig(PlayerFormFactor.Desktop, reduceMotion = true, episodeMenu = true, fullScreenButton = true),
+                                PlayerSlots(
+                                    video = { m, _ -> Box(m.background(Color(0xFF45546A))) },
+                                    extras = { PlayerControlButton(PlayerIcons.Settings, "App", {}) },
+                                ),
+                                Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    var time = 0L
+                    repeat(40) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+                    save("compact-controls-$language-$scale", scene.render(time))
+                    scene.close()
+                    val parts = listOf("back", "title", "left", "volume", "extras", "audio", "right").filter { it in bounds }
+                    assertTrue("volume" in bounds && "audio" in bounds && "title" in bounds, "$language $scale: parts seen ${bounds.keys}")
+                    val width = 480 * scale
+                    for (name in parts) assertTrue(bounds.getValue(name).left >= 0f && bounds.getValue(name).right <= width + 1, "$language $scale: $name leaves the window: ${bounds[name]}")
+                    // Nothing covers another part, except a part inside the group that holds it.
+                    val inside = setOf("volume" to "left", "audio" to "right")
+                    for (a in parts) for (b in parts) {
+                        if (a >= b || a to b in inside || b to a in inside) continue
+                        assertFalse(bounds.getValue(a).overlaps(bounds.getValue(b)), "$language $scale: $a ${bounds[a]} covers $b ${bounds[b]}")
+                    }
+                    assertTrue(bounds.getValue("volume").right <= bounds.getValue("left").right + 1, "$language $scale: volume inside its group")
+                }
+            }
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
 }
