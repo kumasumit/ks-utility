@@ -20,6 +20,11 @@ okf_version: "0.2"
 * [Playback engine progress](playback-progress.md) - The engine's state in ks-utility, the open work taken over from KS JaiPlayer, and what comes next.
 * [Desktop engine benchmark](playback-benchmark.md) - The measured comparison of libVLC and libmpv on macOS, and the decision to stay on libVLC.
 
+# Archive engine
+
+* [Archive engine](archive-engine.md) - The ks-utility module kotlin/archive-engine: formats, public API, security guards, smart extraction planning, and how apps include it.
+* [Archive engine licences](archive-licences.md) - The licence of every library used or planned in kotlin/archive-engine and their transitive dependencies.
+
 # Reference
 
 * [Progress](progress.md) - The checkpoint of ks-utility's work, where a new session starts.
@@ -34,7 +39,7 @@ okf_version: "0.2"
 # Policies
 
 * [Rules](rules.md) - What may go into KS Utility and the rules every utility must keep.
-* [Dependencies](dependencies.md) - Utilities use only the standard library, with three named exceptions (the playback engine, the shared player screen, and Ed25519 verification for signed updates in Rust).
+* [Dependencies](dependencies.md) - Utilities use only the standard library, with four named exceptions (the playback engine, the shared player screen, the archive engine, and Ed25519 verification for signed updates in Rust).
 * [Rust signed updates](plan-rust-signed-update.md) - Approved plan: port the Kotlin signed, in-place Mac update to the Rust part and sign SHA256SUMS in the Tauri release workflow.
 * [Theme mode](plan-theme.md) - Approved plan: a shared System, Light and Dark theme choice (Kotlin, TypeScript, Rust) with its text in the shared catalogue.
 * [Languages](languages.md) - Every KS-Suite app supports English and Hindi through KS Utility, may add more languages with KS Utility's own translation tools, and chooses among them by one rule.

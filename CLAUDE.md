@@ -10,6 +10,7 @@ Common, generic utility functions for the KS-Suite apps. Part of KS-Suite; the s
 
 ## Layout
 - `kotlin/playback-engine/`: the playback engine (`com.ks:playback-engine`, packages `com.ks.utility.playbackengine`; `ffmpeg/` is an internal part), a Gradle build of its own with sample hosts and a public API check (`specs/playback-module.md`). Used by `ks-jaiplayer` and `ks-streamflix`; every engine fix is made here.
+- `kotlin/archive-engine/`: the archive engine (`com.ks:archive-engine`, packages `com.ks.utility.archive`), a standalone plain Kotlin/JVM Gradle build with a public API check (`specs/archive-engine.md`). Used by `ks-zipextractor` and future shared file tools; handles ZIP/ZIP64/ZipCrypto/WinZip-AES, 7z, TAR/TAR.GZ/TAR.BZ2/TAR.XZ, `.gz`/`.bz2`/`.xz`, security guards, and smart extraction planning.
 - `kotlin/`: Gradle build of plain Kotlin/JVM libraries, one module per helper (`utility-app-update`, `utility-lang`, the internal `utility-json`) and the `com.ks:utility` wrapper over them (package `com.ks.utility`, no Android SDK; `specs/plan-modules.md`). Each module records its public API in `api/` (`updateKotlinAbi`). Kotlin version in `kotlin/gradle/libs.versions.toml`, kept in step with the apps.
 - `typescript/`: TypeScript source, exported through the root `package.json`: all of it from `typescript/src/index.ts`, and a subpath per helper.
 - `rust/`: crate `ks-utility`, no dependencies.
@@ -18,7 +19,10 @@ Common, generic utility functions for the KS-Suite apps. Part of KS-Suite; the s
 - This is not an app: no release workflow and no signing. Releases are version tags (`vMAJOR.MINOR.PATCH`, rules in `specs/usage.md`); the `0.0.0` in `package.json` and `rust/Cargo.toml` is a placeholder.
 
 ## Rules (non-negotiable)
-- **The one exception is the playback engine** (the owner, 2026-11-29), `kotlin/playback-engine` only. It may use third-party libraries (Media3, Compose Multiplatform, coroutines, JNA, FFmpeg, libVLC; a new one needs the owner's approval) and the Android SDK, open the connections playback needs (the media its host opens, its 127.0.0.1 loopback proxy) and download pinned, hash-checked sources while building, and it needs the host to set up its build. `ffmpeg/` keeps its LGPL notices. It stays free of screens, app storage and anything only one app needs, and has no analytics, lookups or update checks. An app that does not include it must build as before. Every other rule here applies to it, and none of these exceptions applies to anything else.
+- **Named exceptions to the standard-library-only rule** ([Dependencies](specs/dependencies.md)):
+  - **The playback engine** (the owner, 2026-11-29), `kotlin/playback-engine` only: may use Media3, Compose Multiplatform, coroutines, JNA, FFmpeg, libVLC and the Android SDK, open the connections playback needs, and download pinned, hash-checked sources while building (`ffmpeg/` keeps its LGPL notices).
+  - **The shared player screen** (`kotlin/playback-ui`, 2026-11-30) and **Ed25519 verification in Rust** (`ed25519-dalek` behind `signed-update`, 2026-12-04).
+  - **The archive engine** (owner-approved plan, 2026-12-13), `kotlin/archive-engine` only: plain Kotlin/JVM (`kotlinx-coroutines-core`, `org.apache.commons:commons-compress`, `org.tukaani:xz`; [licences](specs/archive-licences.md)). Stays free of screens, app storage, network access, analytics, and anything only one app needs; an app that does not include it builds as before. A new dependency needs the owner's approval, and none of these exceptions applies to anything else.
 - **Generic only.** A utility belongs here when it is reused across apps and knows nothing about any one of them. Application-specific logic or helpers stay in that app's repository.
 - **Drop-in.** Each utility is self-contained: once an app has `ks-utility` as a dependency, a utility is used by importing it. No utility needs setup or configuration of its own.
 - **No third-party dependencies.** A utility uses only its language's standard library. The Kotlin part is plain Kotlin/JVM with no Android SDK, so Android, TV and desktop apps can all use it.
@@ -41,6 +45,7 @@ cargo test --manifest-path rust/Cargo.toml     # Rust
 npm test                                       # TypeScript (Node's built-in test runner)
 npm run check:lang                             # language files: shared catalogue and term list
 (cd kotlin/playback-engine && ./gradlew apiCheck desktopTest assemble)  # the playback engine
+(cd kotlin/archive-engine && ./gradlew apiCheck test assemble)          # the archive engine
 ./gradlew -p ks-utility/kotlin test            # Kotlin, from a Kotlin app that has this repo as a submodule
 ```
 

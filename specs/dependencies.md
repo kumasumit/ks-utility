@@ -1,7 +1,7 @@
 ---
 type: Policy
 title: Dependencies
-description: Utilities use only the standard library, with three named exceptions (the playback engine, the shared player screen, and Ed25519 verification for signed updates in Rust).
+description: Utilities use only the standard library, with four named exceptions (the playback engine, the shared player screen, the archive engine, and Ed25519 verification for signed updates in Rust).
 tags: [dependencies, policy]
 ---
 
@@ -18,6 +18,9 @@ tags: [dependencies, policy]
 
 ## The shared player screen
 `kotlin/playback-ui` (the owner's approval of the shared player screen plan, 2026-11-30) uses the engine and Compose Multiplatform: runtime, UI, foundation, Material 3 and resources, and on Android `activity-compose` (already part of Compose there) for Back; its tests use the coroutines test library. A new dependency needs the owner's approval.
+
+## The archive engine
+`kotlin/archive-engine` (owner-approved execution plan, 2026-12-13) is a plain Kotlin/JVM module (`com.ks:archive-engine`, package `com.ks.utility.archive`) providing format detection, security guards, clean-room ZIP/ZIP64/ZipCrypto/WinZip AES-256, and container/codec support for `.7z`, `.tar*`, `.gz`, `.bz2`, and `.xz`. It uses `kotlinx-coroutines-core` (`1.11.0`, Apache-2.0; `kotlinx-coroutines-test` in tests), `org.apache.commons:commons-compress` (`1.28.0`, Apache-2.0, pulling Apache-2.0 transitive libraries `commons-codec`, `commons-io`, `commons-lang3`), and `org.tukaani:xz` (`1.12`, 0BSD / Public Domain) — see [Archive engine licences](archive-licences.md). Why approved: re-implementing LZMA2, BZip2, Deflate64, PAX/GNU TAR, and AES-256 7z stream codecs in scratch Kotlin is error-prone and high-risk, whereas Apache Commons Compress + XZ for Java are standard, permissive (Apache-2.0 / 0BSD), zero-network JVM libraries; all cryptography for WinZip AES uses JDK JCE (`PBKDF2WithHmacSHA1`, `AES/ECB/NoPadding`, `HmacSHA1`), never hand-rolled primitives. Nothing outside `kotlin/archive-engine` may use these dependencies, and adding any new library requires the owner's approval.
 
 ## Ed25519 verification for signed updates (Rust)
 The owner, 2026-12-04: the Rust part may use `ed25519-dalek` to check the suite's update signature ([signed updates](app-update.md#signed-updates)), so the Tauri apps install Mac updates in place as the Kotlin apps do. The Kotlin part uses the JDK's own Ed25519 and needs nothing. The plan is [Rust signed updates](plan-rust-signed-update.md).

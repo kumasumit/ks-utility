@@ -1,0 +1,57 @@
+---
+type: Specification
+title: Archive engine
+description: The ks-utility module kotlin/archive-engine - formats, public API, security guards, smart extraction planning, and how apps include it.
+tags: [archive, api, module, security, zip, 7z, tar]
+---
+
+# Archive engine
+
+`kotlin/archive-engine` is a standalone plain Kotlin/JVM Gradle module (`com.ks:archive-engine`, package `com.ks.utility.archive`) targeting JDK 17. It has zero Android SDK, Compose, UI, storage, or network dependencies, so desktop apps (`ks-zipextractor`) and future shared engines (`file-engine`) or Android/JVM hosts can use it directly without pulling UI or platform SDKs.
+
+## Formats (Phase 1)
+
+| Format | Extract | Test | Create | Encryption / Notes |
+|---|---|---|---|---|
+| `.zip` / `.cbz` | Yes | Yes | Yes | Clean-room Kotlin ZIP/ZIP64 reader & writer + JDK `Inflater`/`Deflater` + `javax.crypto`. Reads WinZip AES-128/192/256 (AE-1 & AE-2) and ZipCrypto; creates optional **WinZip AES-256** (AE-2). Rare ZIP codecs (`Deflate64`, `BZip2`) decode via `commons-compress`, and `LZMA` (method 14) via `org.tukaani:xz`. |
+| `.7z` / `.cb7` | Yes | Yes | Yes | Extract, list, test, split `.7z.001` multi-volume (`MultiReadOnlySeekableByteChannel`), and AES-256 create/read (including encrypted-header `-mhe=on` read) via `commons-compress` + `org.tukaani:xz`. |
+| `.tar` | Yes | Yes | Yes | GNU & PAX long names and >8 GiB sizes via `commons-compress`. |
+| `.tar.gz` / `.tgz` | Yes | Yes | Yes | Streaming gzip + tar via `commons-compress`. |
+| `.tar.bz2` / `.tbz2` / `.tbz` | Yes | Yes | Yes | Streaming bzip2 + tar via `commons-compress`. |
+| `.tar.xz` / `.txz` | Yes | Yes | Yes | Streaming LZMA2 + tar via `commons-compress` + `org.tukaani:xz`. |
+| `.gz`, `.bz2`, `.xz` | Yes | Yes | No | Single-file compressed streams (`FNAME` metadata read for `.gz`). |
+| `.rar` / `.cbr` | Planned (Phase 2) | Planned (Phase 2) | No | Magic-byte detection and `.part01.rar` / `.r00` volume discovery active in Phase 1; extraction/test return `ArchiveError.UnsupportedFormat` until the Phase 2 RARLAB UnRAR JNI bridge is integrated. |
+
+## API summary
+
+| Area | Public entry points |
+|---|---|
+| Unified facade | `ArchiveEngine.detect`, `discoverVolumes`, `capabilities`, `planSmartExtract`, `list`, `extract`, `test`, `create` |
+| Sources | `ArchiveSource.File(path)`, `ArchiveSource.MultiVolume(parts)`, `ArchiveSource.Bytes(data, nameHint)` |
+| Inspection | `ArchiveListing` with flat `ArchiveEntry` items, encryption metadata, and hierarchical `ArchiveTreeNode` (`rootTree`) |
+| Extraction & Creation | `ExtractOptions` (password, `entryFilter`, `smartExtract`, `ConflictPolicy` + `ConflictHandler`, `SecurityOptions`, `CancellationToken`, `ProgressListener`) and `CreateOptions` (`CompressionLevel`, `CreateEncryption.None` / `WinZipAes256` / `SevenZipAes256`) |
+| Errors | Sealed `ArchiveResult<T>` (`Success` / `Failure`) and `ArchiveError` (`UnsupportedFormat`, `UnsupportedFeature`, `PasswordRequired`, `WrongPassword`, `AuthenticationFailed`, `CorruptArchive`, `SecurityViolation`, `QuotaExceeded`, `SuspiciousCompressionRatio`, `EntryLimitExceeded`, `TargetExists`, `Cancelled`, `IoError`) — structured codes with zero hardcoded UI sentences |
+| Smart planning | `SmartExtractPlanner.plan(...)` collapses single-root folders/files directly into `baseDirectory` (ignoring `__MACOSX` clutter when real entries share one root) and isolates multi-item archives inside `<archive-name>/` |
+
+## Security invariants
+
+1. **WinZip AES-256 & ZipCrypto safety:** WinZip AES derives keys with `PBKDF2WithHmacSHA1` (1,000 iterations), decrypts with little-endian 16-byte counter starting at `1, 0, ..., 0` (`AES/ECB/NoPadding`), and verifies the trailing **10-byte HMAC-SHA1** tag (`MessageDigest.isEqual`) before promoting any temp file to its destination path. ZipCrypto checks the header check byte AND entry CRC-32 before promoting.
+2. **Zip-Slip & symlink escape prevention (`SecurityGuards`):** Raw paths containing `\u0000` or `..` traversal are rejected. Windows drive prefixes (`C:\`, `C:`), UNC prefixes (`\\`), and leading `/` are rejected by default (`AbsolutePathPolicy.REJECT`, or stripped cleanly if `AbsolutePathPolicy.STRIP_ROOT` is selected). Every existing parent segment and target path is checked with `LinkOption.NOFOLLOW_LINKS` and `toRealPath()` containment so pre-existing symlinks on disk cannot redirect writes outside the destination.
+3. **Symlink & special entry filtering:** Symlinks, hardlinks, FIFOs, device nodes, and 7z anti-items are skipped by default (`SymlinkPolicy.SKIP_AND_REPORT`, recorded in `ExtractReport.skippedUnsafeEntries`) and never materialized as symlinks on disk (`SymlinkPolicy.FAIL` aborts on sight).
+4. **Windows filename sanitization:** When running on Windows or `SecurityOptions.sanitizeForWindows = true`, strips invisible bidirectional/format characters (`U+202E`, `FEFF`, etc.), replaces `< > : " / \ | ? *` and ASCII control chars with `_`, trims trailing spaces/dots, guards Windows reserved device stems (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9` matched before the first dot), and truncates segments to 200 UTF-8 bytes preserving extensions.
+5. **Decompression bomb guard & atomic writes:** Actual decompressed bytes written are counted continuously against `maxTotalBytes` (default 20 GiB), `maxEntryBytes`, `maxEntries`, and `maxCompressionRatio` (`RatioWarningHandler`). All writes stream to sibling `.ks-part-*.tmp` files deleted automatically on error, failed authentication, bomb quota cutoff, or mid-stream cancellation.
+
+## Adding it to an app
+
+1. Include `includeBuild("ks-utility/kotlin/archive-engine")` in the app's `settings.gradle.kts`.
+2. Add `implementation("com.ks:archive-engine")` to dependencies (Gradle substitutes the local included build).
+3. Match JDK 17 and Kotlin `2.4.21` (`kotlin/archive-engine/gradle/libs.versions.toml`).
+
+## Building and testing here
+
+```bash
+cd kotlin/archive-engine
+./gradlew apiCheck test assemble
+```
+
+Run `./gradlew apiDump` after any intentional public API change so `api/archive-engine.api` stays up to date (`./gradlew apiDump apiCheck test` is also supported).
