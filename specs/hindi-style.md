@@ -187,3 +187,11 @@ The data file `lang/hindi-terms.json` holds the same rows; a test fails if this 
 | Custom | कस्टम | — | approved | — |
 | Original (unprocessed audio) | ओरिजिनल | — | approved | मूल ऑडियो (बिना बदलाव वाला) |
 | Passthrough | पासथ्रू | — | approved | पासथ्रू (सीधा आउटपुट) |
+| Workflow | वर्कफ़्लो | कार्यप्रवाह | approved | — |
+| Autocomplete | ऑटोकम्प्लीट | स्वतः पूर्ण | approved | — |
+| Command block | कमांड ब्लॉक | — | approved | — |
+| Workspace | वर्कस्पेस | कार्यक्षेत्र | approved | — |
+| Broadcast | ब्रॉडकास्ट | प्रसारण | approved | — |
+| Preview | प्रीव्यू | पूर्वावलोकन | approved | — |
+| Composer | कंपोज़र | — | approved | — |
+| Branch (Git) | ब्रांच | शाखा | approved | — |
