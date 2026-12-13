@@ -57,7 +57,7 @@ class SecurityGuardsTest {
         Files.newOutputStream(tarPath).use { raw ->
             TarArchiveOutputStream(raw, "UTF-8").use { tos ->
                 fun add(name: String, content: String) {
-                    val e = TarArchiveEntry(name)
+                    val e = TarArchiveEntry(name, true)
                     val b = content.toByteArray()
                     e.size = b.size.toLong()
                     tos.putArchiveEntry(e)
