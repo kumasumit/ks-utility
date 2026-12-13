@@ -195,3 +195,7 @@ The data file `lang/hindi-terms.json` holds the same rows; a test fails if this 
 | Preview | प्रीव्यू | पूर्वावलोकन | approved | — |
 | Composer | कंपोज़र | — | approved | — |
 | Branch (Git) | ब्रांच | शाखा | approved | — |
+| Archive | आर्काइव | — | owner review | — |
+| Extract | एक्सट्रैक्ट करें | — | owner review | — |
+| Compress | कम्प्रेस करें | — | owner review | — |
+| Overwrite | ओवरराइट करें | — | owner review | — |

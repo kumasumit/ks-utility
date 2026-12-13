@@ -7,6 +7,12 @@ tags: [progress]
 
 # Progress
 
+## 2026-12-13: archive-engine Phase 1+2, Hindi terms, affected-apps, and verify polish (on `dev`, untagged, on top of `v0.27.0` / `f895c58`)
+- **`archive-engine` Phase 1 (`6fcc506`) & Phase 2 (`2383883`, `933577e`):** standalone Kotlin/JVM module `kotlin/archive-engine/` (`com.ks:archive-engine`) with clean-room ZIP/ZIP64/ZipCrypto/WinZip-AES, `commons-compress` + `xz` backends (`.7z`/`.7z.001`, `.tar*`, `.gz`/`.bz2`/`.xz`), official RARLAB UnRAR `7.3.2` JNI bridge (`RAR_TEST` + `UCM_PROCESSDATA` streaming with zero C++ disk writes), `SecurityGuards`, `SmartExtractPlanner`, and `.github/workflows/archive-engine.yml`. CI run `49115581468` green on `dev`.
+- **Hindi glossary terms:** added 8 owner-approved Forge terms (`d7d25f8`) and 4 archive-domain terms (`Archive`, `Extract`, `Compress`, `Overwrite` — marked `owner review`) to `lang/hindi-terms.json` and `specs/hindi-style.md`.
+- **Selective app notifications (`typescript/tools/affected-apps.mjs`):** registered `"ks-zipextractor"` in `KOTLIN_APPS`, added `ARCHIVE_APPS = ["ks-zipextractor"]`, and routed `kotlin/archive-engine/` and `.github/workflows/archive-engine.yml` to `ARCHIVE_APPS`.
+- **Windows release verification (`typescript/tools/release-verify.mjs`):** `stopProcessTree` waits for the process tree to exit after `taskkill /PID ... /T /F` (with descendant PID polling), and `uninstallWindows` passes `/l*v` to `msiexec /x` with actionable log capture on failure (stripping `Property(S/C)` dumps).
+
 ## 2026-12-05: closing the waiting gaps (on `dev`, untagged, on top of `35e267f`)
 `67d508d`: `scripts/prepush.sh` ([usage](usage.md#the-local-check-before-a-push)), `ci-workflow`/`ci-passed` and the `tauri-dev-cache` action ([release workflow](release-workflow.md#faster-tauri-dev-builds)), `paths-ignore` on `ci.yml`. CI green. **Not measured:** the 5-minute Tauri DEV build needs an app's build jobs to call the action and pass `ci-workflow`; Download Manager is the first.
 

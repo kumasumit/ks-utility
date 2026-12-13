@@ -2,16 +2,16 @@
 // workflows keep: draft, verify with a read-only token, approval, publish.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, identityProblems, parseSums, pretendRelease, previousRelease, publishedProblems, sumProblems, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, readMsiLogTail, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -340,4 +340,80 @@ test("release speedups: ks-tools shared once, PROD restores read-only Gradle dep
   const tauri = readFileSync(new URL("../../.github/workflows/tauri-app-release-publish.yml", import.meta.url), "utf8");
   assert.match(tauri, /ks-tools/);
   assert.match(tauri, /compression-level: 0/);
+});
+
+test("stopProcessTree waits for Windows taskkill descendants and real child exit", async () => {
+  assert.deepEqual(
+    parseTaskkillPids("SUCCESS: The process with PID 412 (child of PID 100) has been terminated.\nSUCCESS: The process with PID 100 (child of PID 1) has been terminated.\n"),
+    [412, 100],
+  );
+  const calls: string[] = [];
+  const aliveCounts = new Map<number, number>([[100, 1], [200, 2], [300, 0]]);
+  let exitedResolved = false;
+  const child = { pid: 100, kill() { calls.push("sigkill"); } } as any;
+  const exited = new Promise<void>((done) => setTimeout(() => { exitedResolved = true; done(); }, 10));
+  await stopProcessTree(child, exited, {
+    platform: "win32",
+    ps: () => "100,200",
+    runFn: (cmd: string, args: string[]) => {
+      calls.push(`${cmd} ${args.join(" ")}`);
+      return "SUCCESS: The process with PID 300 (child of PID 200) has been terminated.";
+    },
+    isAlive: (pid: number) => {
+      const left = aliveCounts.get(pid) ?? 0;
+      aliveCounts.set(pid, Math.max(0, left - 1));
+      return left > 0;
+    },
+    pollMs: 5,
+    timeoutMs: 2000,
+  });
+  assert.equal(exitedResolved, true);
+  assert.deepEqual(calls, ["taskkill /PID 100 /T /F"]);
+  assert.equal(aliveCounts.get(200), 0, "waited until descendant PID exited");
+
+  const realChild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  let realDone = false;
+  const realExited = new Promise<void>((done) => realChild.once("exit", () => { realDone = true; done(); }));
+  await stopProcessTree(realChild, realExited, { platform: process.platform === "win32" ? "linux" : process.platform });
+  assert.equal(realDone, true);
+});
+
+test("uninstallWindows passes /l*v to msiexec /x and captures log tail on failure", () => {
+  const utf16Log = Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from("Action start 12:00:00: InstallFinalize.\r\nError 1721. Files in use.\r\nAction ended 12:00:01: InstallFinalize. Return value 3.\r\nProperty(S): ProgramFiles64Folder = C:\\Program Files\\\r\n", "utf16le"),
+  ]);
+  const tmpLog = join(mkdtempSync(join(tmpdir(), "ks-msilog-")), "u.log");
+  writeFileSync(tmpLog, utf16Log);
+  const parsed = readMsiLogTail(tmpLog);
+  assert.match(parsed, /Error 1721\. Files in use/);
+  assert.match(parsed, /Return value 3/);
+  assert.doesNotMatch(parsed, /Property\(S\)/);
+  assert.equal(formatMsiLog("Property(S): OnlyNoise = 1\n"), "Property(S): OnlyNoise = 1");
+
+  let seenLogDir = "";
+  const okScripts: string[] = [];
+  uninstallWindows("app.msi", "msi", "KS App", {}, (script: string, env: Record<string, string>) => {
+    okScripts.push(script);
+    if (env.KS_LOG) seenLogDir = dirname(env.KS_LOG);
+    return "";
+  });
+  assert.match(okScripts[0], /'\/x'.*'\/qn'.*'\/norestart'.*'\/l\*v'/);
+  assert.ok(seenLogDir && !existsSync(seenLogDir), "cleans up temp log dir on success");
+
+  assert.throws(
+    () => uninstallWindows("app.msi", "msi", "KS App", {}, (_script: string, env: Record<string, string>) => {
+      if (env.KS_LOG) {
+        writeFileSync(env.KS_LOG, Buffer.concat([
+          Buffer.from([0xff, 0xfe]),
+          Buffer.from("MSI (s) (12:34): MainEngineThread is returning 1603\r\nProperty(S): Noise = 1\r\n", "utf16le"),
+        ]));
+        const err: any = new Error("ps failed");
+        err.stderr = "msiexec ended with 1603";
+        throw err;
+      }
+      return "";
+    }),
+    (e: Error) => /msiexec ended with 1603/.test(e.message) && /MainEngineThread is returning 1603/.test(e.message) && !/Property\(S\)/.test(e.message),
+  );
 });

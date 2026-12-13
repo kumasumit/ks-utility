@@ -976,5 +976,29 @@
     "avoid": [
       "शाखा"
     ]
+  },
+  {
+    "en": "Archive",
+    "hi": "आर्काइव",
+    "avoid": [],
+    "review": true
+  },
+  {
+    "en": "Extract",
+    "hi": "एक्सट्रैक्ट करें",
+    "avoid": [],
+    "review": true
+  },
+  {
+    "en": "Compress",
+    "hi": "कम्प्रेस करें",
+    "avoid": [],
+    "review": true
+  },
+  {
+    "en": "Overwrite",
+    "hi": "ओवरराइट करें",
+    "avoid": [],
+    "review": true
   }
 ]

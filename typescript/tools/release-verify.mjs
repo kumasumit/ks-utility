@@ -23,7 +23,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -312,20 +312,89 @@ function fileProblems(file, kind, version, previousFile, cert, app = null, dev =
 
 const ALIVE_MS = 20_000;
 
+/** Parses terminated PIDs from `taskkill /T /F` output (ignoring "(child of PID ...)"). */
+export function parseTaskkillPids(output) {
+  const pids = new Set();
+  for (const m of (output ?? "").matchAll(/\bwith PID\s+(\d+)\b/g)) pids.add(Number(m[1]));
+  return [...pids];
+}
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === "EPERM";
+  }
+}
+
+async function waitWithTimeout(promise, ms) {
+  let timer;
+  try {
+    await Promise.race([
+      promise,
+      new Promise((done) => { timer = setTimeout(done, ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Stops `child` (and on Windows its process tree) and waits until every process exits. */
+export async function stopProcessTree(child, exited, {
+  platform = process.platform,
+  runFn = run,
+  ps = powershell,
+  isAlive = isPidAlive,
+  timeoutMs = 15_000,
+  pollMs = 100,
+} = {}) {
+  const pids = new Set(child.pid ? [child.pid] : []);
+  if (platform === "win32" && child.pid) {
+    try {
+      const tree = ps(
+        "$seen = @([int]$env:KS_PID); $q = [System.Collections.Generic.Queue[int]]::new(); $q.Enqueue([int]$env:KS_PID); $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId; while ($q.Count) { $cur = $q.Dequeue(); foreach ($c in ($all | Where-Object { $_.ParentProcessId -eq $cur })) { if ($seen -notcontains $c.ProcessId) { $seen += [int]$c.ProcessId; $q.Enqueue([int]$c.ProcessId) } } }; $seen -join ','",
+        { KS_PID: String(child.pid) },
+      );
+      for (const s of tree.split(",")) {
+        const n = Number(s.trim());
+        if (Number.isInteger(n) && n > 0) pids.add(n);
+      }
+    } catch { /* best-effort snapshot before taskkill */ }
+    try {
+      const out = runFn("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+      for (const p of parseTaskkillPids(out)) pids.add(p);
+    } catch {
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
+    }
+  } else {
+    try { child.kill("SIGKILL"); } catch { /* already gone */ }
+  }
+  const deadline = Date.now() + timeoutMs;
+  await waitWithTimeout(exited, timeoutMs);
+  if (platform === "win32") {
+    while (Date.now() < deadline && [...pids].some((p) => isAlive(p))) {
+      await sleep(pollMs);
+    }
+  }
+}
+
 /** Starts `command` and requires it to be running after a while. */
 async function staysUp(what, command, args) {
   const log = join(mkdtempSync(join(tmpdir(), "ks-start-")), "app.log");
   const out = openSync(log, "w");
   const child = spawn(command, args, { stdio: ["ignore", out, out] });
   let exit = null;
-  child.on("exit", (code, signal) => { exit = signal ?? code; });
-  child.on("error", (e) => { exit = e.message; });
+  let onExited;
+  const exited = new Promise((done) => { onExited = done; });
+  child.on("exit", (code, signal) => { exit = signal ?? code; onExited(); });
+  child.on("error", (e) => { exit = e.message; onExited(); });
   await sleep(ALIVE_MS);
   closeSync(out);
   const text = readFileSync(log, "utf8").slice(-4000);
   if (exit !== null) return [`${what} ended within ${ALIVE_MS / 1000} s (${exit})\n${text}`];
-  // On Windows the launcher's children go too, or the uninstall finds its files in use.
-  if (process.platform === "win32") { try { run("taskkill", ["/PID", String(child.pid), "/T", "/F"]); } catch { child.kill("SIGKILL"); } } else child.kill("SIGKILL");
+  // On Windows the launcher's children go too and must exit before uninstall touches the files.
+  await stopProcessTree(child, exited);
   console.log(`${what}: still running after ${ALIVE_MS / 1000} s`);
   return /Exception in thread "main"|NoClassDefFoundError|UnsatisfiedLinkError/.test(text) ? [`${what} reports an error while starting\n${text}`] : [];
 }
@@ -341,12 +410,48 @@ async function startDmg(file, version) {
 
 const UNINSTALL = "@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')";
 
+/** Keeps the actionable tail of an `msiexec /l*v` log (dropping trailing Property dumps). */
+export function formatMsiLog(text, maxChars = 4000) {
+  const lines = text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((l) => l.trim() && !/^(?:Property\([SC]\)|=== Logging (?:started|stopped))/.test(l));
+  const body = (lines.length ? lines.join("\n") : text).trim();
+  return body.length > maxChars ? body.slice(-maxChars) : body;
+}
+
+/** Reads an `msiexec` log file (UTF-8/ANSI or UTF-16LE) and formats its failure tail. */
+export function readMsiLogTail(file, maxChars = 4000) {
+  if (!existsSync(file)) return "";
+  const raw = readFileSync(file);
+  const text = raw.length >= 2 && raw[0] === 0xff && raw[1] === 0xfe
+    ? raw.subarray(2).toString("utf16le")
+    : raw.toString("utf8");
+  return formatMsiLog(text, maxChars);
+}
+
 /** Removes what was installed, and requires Windows to list it no longer. */
-function uninstallWindows(file, kind, name, entry) {
-  if (kind === "msi") powershell("$p = Start-Process msiexec -ArgumentList '/x',('\"' + $env:KS_FILE + '\"'),'/qn','/norestart' -Wait -PassThru; if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw \"msiexec ended with $($p.ExitCode)\" }", { KS_FILE: resolve(file) });
-  else powershell("Start-Process -FilePath $env:KS_UNINSTALL.Trim([char]34) -ArgumentList '/S' -Wait", { KS_UNINSTALL: entry.UninstallString ?? "" });
+export function uninstallWindows(file, kind, name, entry, ps = powershell) {
+  if (kind === "msi") {
+    const logDir = mkdtempSync(join(tmpdir(), "ks-msi-uninstall-"));
+    const logFile = join(logDir, "uninstall.log");
+    try {
+      ps(
+        "$p = Start-Process msiexec -ArgumentList '/x',('\"' + $env:KS_FILE + '\"'),'/qn','/norestart','/l*v',('\"' + $env:KS_LOG + '\"') -Wait -PassThru; if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw \"msiexec ended with $($p.ExitCode)\" }",
+        { KS_FILE: resolve(file), KS_LOG: logFile },
+      );
+    } catch (e) {
+      const reason = `${e.stderr ?? ""}`.trim() || e.message;
+      const tail = readMsiLogTail(logFile);
+      throw new Error(tail ? `${reason}\nmsiexec log:\n${tail}` : reason);
+    } finally {
+      rmSync(logDir, { recursive: true, force: true });
+    }
+  } else {
+    ps("Start-Process -FilePath $env:KS_UNINSTALL.Trim([char]34) -ArgumentList '/S' -Wait", { KS_UNINSTALL: entry.UninstallString ?? "" });
+  }
   // An NSIS uninstaller goes on after it returns: wait for the entry to disappear.
-  powershell(`$until = (Get-Date).AddSeconds(60); do { $e = Get-ItemProperty ${UNINSTALL} -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $env:KS_NAME }; if ($null -eq $e) { exit 0 }; Start-Sleep -Seconds 2 } while ((Get-Date) -lt $until); throw "Windows still lists $env:KS_NAME"`, { KS_NAME: name });
+  ps(`$until = (Get-Date).AddSeconds(60); do { $e = Get-ItemProperty ${UNINSTALL} -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $env:KS_NAME }; if ($null -eq $e) { exit 0 }; Start-Sleep -Seconds 2 } while ((Get-Date) -lt $until); throw "Windows still lists $env:KS_NAME"`, { KS_NAME: name });
 }
 
 /** The run's record of what Windows did with the file (the evidence a beta is accepted on). */

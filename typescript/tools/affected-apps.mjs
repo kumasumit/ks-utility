@@ -18,6 +18,7 @@ export const KOTLIN_APPS = [
   "ks-tv-launcher",
   "ks-vault",
   "ks-expense-manager",
+  "ks-zipextractor",
 ];
 
 export const TAURI_APPS = [
@@ -28,6 +29,10 @@ export const TAURI_APPS = [
 export const PLAYBACK_APPS = [
   "ks-jaiplayer",
   "ks-streamflix",
+];
+
+export const ARCHIVE_APPS = [
+  "ks-zipextractor",
 ];
 
 export const ALL_APPS = [...KOTLIN_APPS, ...TAURI_APPS];
@@ -46,9 +51,9 @@ export function appsForPath(rawPath) {
       p === ".github/workflows/playback-engine.yml" || p === ".github/workflows/playback-ui.yml") {
     return PLAYBACK_APPS;
   }
-  // Future archive-engine: no currently listed app until ks-zipextractor is registered in ALL_APPS.
+  // Archive engine: only apps that include it.
   if (p.startsWith("kotlin/archive-engine/") || p === ".github/workflows/archive-engine.yml") {
-    return [];
+    return ARCHIVE_APPS;
   }
   // Kotlin standard-library helpers, desktop shrinking/CDS helpers, Kotlin release workflow.
   if (p.startsWith("kotlin/") || p === ".github/workflows/kotlin-app-release.yml") {
