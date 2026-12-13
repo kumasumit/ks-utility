@@ -210,7 +210,7 @@ class RoundTripFormatTest {
         assertTrue(rarDetect.detectedByMagic)
         val rarList = ArchiveEngine.list(ArchiveSource.File(rarPart1))
         assertIs<ArchiveResult.Failure>(rarList)
-        assertIs<ArchiveError.UnsupportedFormat>(rarList.error)
+        assertIs<ArchiveError.CorruptArchive>(rarList.error)
     }
 
     @Test

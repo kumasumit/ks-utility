@@ -1,0 +1,139 @@
+name: Archive engine
+
+# Builds and tests kotlin/archive-engine (including the official RARLAB UnRAR JNI library) on
+# Linux, macOS (Apple silicon), and Windows whenever it changes (specs/archive-engine.md).
+on:
+  push:
+    branches: [dev]
+    paths: ["kotlin/archive-engine/**", ".github/workflows/archive-engine.yml"]
+  pull_request:
+    paths: ["kotlin/archive-engine/**", ".github/workflows/archive-engine.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: kotlin/archive-engine
+
+jobs:
+  linux:
+    name: Linux (x64), API and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-archive-engine-native
+          key: archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('kotlin/archive-engine/native/**', 'kotlin/archive-engine/build.gradle.kts') }}
+      - name: Public API unchanged, native UnRAR build, unit tests and JAR
+        env:
+          ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
+        run: ./gradlew apiCheck test assemble
+
+  macos:
+    name: macOS (Apple silicon)
+    # Pushes to dev, other pull requests and a run by hand. The release pull request (dev into
+    # main) holds commits that dev's own pushes have already tested, and a second Mac job then
+    # would take a runner from the releases.
+    if: >-
+      github.event_name != 'pull_request' || github.head_ref != 'dev' ||
+      github.event.pull_request.head.repo.full_name != github.repository
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      # First thing on the Mac: say that one came, and after how long (see the job "macOS runner").
+      - name: The wait for a macOS runner
+        id: started
+        working-directory: .
+        run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-archive-engine-native
+          key: archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('kotlin/archive-engine/native/**', 'kotlin/archive-engine/build.gradle.kts') }}
+      - name: Native UnRAR build, API check, unit tests and JAR
+        env:
+          ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
+        run: ./gradlew apiCheck test assemble
+      - name: The crash report
+        if: failure()
+        run: |
+          for f in hs_err_pid*.log; do
+            [ -f "$f" ] || continue
+            sed -n '/Current thread (/,/^Registers:/p' "$f" | head -80
+          done
+
+  # GitHub cancels a job that no hosted runner has taken after about 15 minutes, with only an
+  # annotation on the cancelled job. This job makes that a named failure with what to do.
+  macos-runner:
+    name: macOS runner
+    needs: [macos]
+    if: >-
+      !cancelled() && needs.macos.result != 'success' && needs.macos.result != 'skipped' &&
+      needs.macos.outputs.started != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: No macOS runner took the job
+        run: |
+          message="No macOS runner took the job: GitHub gave up waiting (hosted macOS capacity, about 15 minutes). Nothing ran and no test failed. Use 'Re-run failed jobs' when runners are free."
+          echo "::error::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  windows:
+    name: Windows (x64)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-archive-engine-native
+          key: archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('kotlin/archive-engine/native/**', 'kotlin/archive-engine/build.gradle.kts') }}
+      - name: Native UnRAR build, API check, unit tests and JAR
+        env:
+          ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
+        run: ./gradlew apiCheck test assemble

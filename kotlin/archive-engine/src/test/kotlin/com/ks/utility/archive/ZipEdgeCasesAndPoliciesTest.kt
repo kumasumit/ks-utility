@@ -286,7 +286,7 @@ class ZipEdgeCasesAndPoliciesTest {
         val caps = ArchiveEngine.capabilities()
         assertTrue(caps.formats[ArchiveFormat.ZIP]!!.canCreate)
         assertTrue(caps.formats[ArchiveFormat.SEVEN_Z]!!.supportsEncryption)
-        assertFalse(caps.formats[ArchiveFormat.RAR]!!.canExtract) // Phase 2 adds native UnRAR
+        assertTrue(caps.formats[ArchiveFormat.RAR]!!.canExtract)
         assertFalse(caps.formats[ArchiveFormat.RAR]!!.canCreate)
 
         // Coroutine Job cancellation

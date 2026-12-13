@@ -227,6 +227,17 @@ internal class ExtractionSession(
         emitProgress(entryPath)
     }
 
+    fun markExtractedFile(targetPath: Path, entryPath: String) {
+        extractedFiles.add(targetPath)
+        entriesProcessed++
+        emitProgress(entryPath)
+    }
+
+    fun markFileTested(entryPath: String) {
+        entriesProcessed++
+        emitProgress(entryPath)
+    }
+
     fun emitProgress(currentPath: String) {
         options.progressListener?.onProgress(
             ExtractProgress(

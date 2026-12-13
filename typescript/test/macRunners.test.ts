@@ -13,7 +13,12 @@ function jobs(name: string): Map<string, string> {
 }
 
 test("this repository's checks run for dev and pull requests only, and a newer push cancels the older run", () => {
-  for (const [name, group] of [["ci.yml", "ci"], ["playback-engine.yml", "playback-engine"], ["playback-ui.yml", "playback-ui"]]) {
+  for (const [name, group] of [
+    ["ci.yml", "ci"],
+    ["playback-engine.yml", "playback-engine"],
+    ["playback-ui.yml", "playback-ui"],
+    ["archive-engine.yml", "archive-engine"],
+  ]) {
     const text = read(name);
     const on = text.slice(text.indexOf("\non:\n") + 1, text.indexOf("\npermissions:"));
     assert.match(on, /  push:\n    branches: \[dev\]\n/, name);
@@ -23,8 +28,10 @@ test("this repository's checks run for dev and pull requests only, and a newer p
 });
 
 test("the engine's Mac job does not run again for the release pull request", () => {
-  const mac = jobs("playback-engine.yml").get("macos")!;
-  assert.match(mac, /github\.event_name != 'pull_request' \|\| github\.head_ref != 'dev' \|\|\s+github\.event\.pull_request\.head\.repo\.full_name != github\.repository/);
+  for (const name of ["playback-engine.yml", "archive-engine.yml"]) {
+    const mac = jobs(name).get("macos")!;
+    assert.match(mac, /github\.event_name != 'pull_request' \|\| github\.head_ref != 'dev' \|\|\s+github\.event\.pull_request\.head\.repo\.full_name != github\.repository/, name);
+  }
 });
 
 test("a Kotlin release uses one Mac job, which builds the dmg and then verifies it", () => {
@@ -64,6 +71,7 @@ test("a Mac job that no runner takes is reported as a failure, not left as a can
     ["kotlin-app-release.yml", "mac", "mac-runner"],
     ["tauri-app-release-publish.yml", "verify-mac", "mac-runner"],
     ["playback-engine.yml", "macos", "macos-runner"],
+    ["archive-engine.yml", "macos", "macos-runner"],
   ]) {
     const all = jobs(name);
     assert.match(all.get(mac)!, /outputs:\n      started: \$\{\{ steps\.started\.outputs\.started \}\}/, name);

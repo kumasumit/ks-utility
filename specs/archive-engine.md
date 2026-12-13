@@ -9,18 +9,18 @@ tags: [archive, api, module, security, zip, 7z, tar]
 
 `kotlin/archive-engine` is a standalone plain Kotlin/JVM Gradle module (`com.ks:archive-engine`, package `com.ks.utility.archive`) targeting JDK 17. It has zero Android SDK, Compose, UI, storage, or network dependencies, so desktop apps (`ks-zipextractor`) and future shared engines (`file-engine`) or Android/JVM hosts can use it directly without pulling UI or platform SDKs.
 
-## Formats (Phase 1)
+## Formats
 
 | Format | Extract | Test | Create | Encryption / Notes |
 |---|---|---|---|---|
 | `.zip` / `.cbz` | Yes | Yes | Yes | Clean-room Kotlin ZIP/ZIP64 reader & writer + JDK `Inflater`/`Deflater` + `javax.crypto`. Reads WinZip AES-128/192/256 (AE-1 & AE-2) and ZipCrypto; creates optional **WinZip AES-256** (AE-2). Rare ZIP codecs (`Deflate64`, `BZip2`) decode via `commons-compress`, and `LZMA` (method 14) via `org.tukaani:xz`. |
+| `.rar` / `.cbr` | Yes | Yes | No | RAR4 & RAR5, solid archives, multi-volume (`.part01.rar`, `.part1.rar`, `.rar` + `.r00`), encrypted data and `-hp` encrypted headers via a thin JNI bridge (`com.ks.utility.archive.unrar.UnrarNative`) over pinned official RARLAB UnRAR `7.3.2` C++ source. Compiled per host OS (`macos-arm64`, `windows-x64`, `linux-x64`) into JAR resources under `natives/<os>-<arch>/` with SHA-256 verification into a per-user cache. Returns `ArchiveError.NativeLibraryUnavailable` on unsupported hosts. |
 | `.7z` / `.cb7` | Yes | Yes | Yes | Extract, list, test, split `.7z.001` multi-volume (`MultiReadOnlySeekableByteChannel`), and AES-256 create/read (including encrypted-header `-mhe=on` read) via `commons-compress` + `org.tukaani:xz`. |
 | `.tar` | Yes | Yes | Yes | GNU & PAX long names and >8 GiB sizes via `commons-compress`. |
 | `.tar.gz` / `.tgz` | Yes | Yes | Yes | Streaming gzip + tar via `commons-compress`. |
 | `.tar.bz2` / `.tbz2` / `.tbz` | Yes | Yes | Yes | Streaming bzip2 + tar via `commons-compress`. |
 | `.tar.xz` / `.txz` | Yes | Yes | Yes | Streaming LZMA2 + tar via `commons-compress` + `org.tukaani:xz`. |
 | `.gz`, `.bz2`, `.xz` | Yes | Yes | No | Single-file compressed streams (`FNAME` metadata read for `.gz`). |
-| `.rar` / `.cbr` | Planned (Phase 2) | Planned (Phase 2) | No | Magic-byte detection and `.part01.rar` / `.r00` volume discovery active in Phase 1; extraction/test return `ArchiveError.UnsupportedFormat` until the Phase 2 RARLAB UnRAR JNI bridge is integrated. |
 
 ## API summary
 
@@ -30,16 +30,23 @@ tags: [archive, api, module, security, zip, 7z, tar]
 | Sources | `ArchiveSource.File(path)`, `ArchiveSource.MultiVolume(parts)`, `ArchiveSource.Bytes(data, nameHint)` |
 | Inspection | `ArchiveListing` with flat `ArchiveEntry` items, encryption metadata, and hierarchical `ArchiveTreeNode` (`rootTree`) |
 | Extraction & Creation | `ExtractOptions` (password, `entryFilter`, `smartExtract`, `ConflictPolicy` + `ConflictHandler`, `SecurityOptions`, `CancellationToken`, `ProgressListener`) and `CreateOptions` (`CompressionLevel`, `CreateEncryption.None` / `WinZipAes256` / `SevenZipAes256`) |
-| Errors | Sealed `ArchiveResult<T>` (`Success` / `Failure`) and `ArchiveError` (`UnsupportedFormat`, `UnsupportedFeature`, `PasswordRequired`, `WrongPassword`, `AuthenticationFailed`, `CorruptArchive`, `SecurityViolation`, `QuotaExceeded`, `SuspiciousCompressionRatio`, `EntryLimitExceeded`, `TargetExists`, `Cancelled`, `IoError`) — structured codes with zero hardcoded UI sentences |
+| Errors | Sealed `ArchiveResult<T>` (`Success` / `Failure`) and `ArchiveError` (`UnsupportedFormat`, `NativeLibraryUnavailable`, `UnsupportedFeature`, `PasswordRequired`, `WrongPassword`, `AuthenticationFailed`, `CorruptArchive`, `SecurityViolation`, `QuotaExceeded`, `SuspiciousCompressionRatio`, `EntryLimitExceeded`, `TargetExists`, `Cancelled`, `IoError`) — structured codes with zero hardcoded UI sentences |
 | Smart planning | `SmartExtractPlanner.plan(...)` collapses single-root folders/files directly into `baseDirectory` (ignoring `__MACOSX` clutter when real entries share one root) and isolates multi-item archives inside `<archive-name>/` |
 
 ## Security invariants
 
 1. **WinZip AES-256 & ZipCrypto safety:** WinZip AES derives keys with `PBKDF2WithHmacSHA1` (1,000 iterations), decrypts with little-endian 16-byte counter starting at `1, 0, ..., 0` (`AES/ECB/NoPadding`), and verifies the trailing **10-byte HMAC-SHA1** tag (`MessageDigest.isEqual`) before promoting any temp file to its destination path. ZipCrypto checks the header check byte AND entry CRC-32 before promoting.
-2. **Zip-Slip & symlink escape prevention (`SecurityGuards`):** Raw paths containing `\u0000` or `..` traversal are rejected. Windows drive prefixes (`C:\`, `C:`), UNC prefixes (`\\`), and leading `/` are rejected by default (`AbsolutePathPolicy.REJECT`, or stripped cleanly if `AbsolutePathPolicy.STRIP_ROOT` is selected). Every existing parent segment and target path is checked with `LinkOption.NOFOLLOW_LINKS` and `toRealPath()` containment so pre-existing symlinks on disk cannot redirect writes outside the destination.
-3. **Symlink & special entry filtering:** Symlinks, hardlinks, FIFOs, device nodes, and 7z anti-items are skipped by default (`SymlinkPolicy.SKIP_AND_REPORT`, recorded in `ExtractReport.skippedUnsafeEntries`) and never materialized as symlinks on disk (`SymlinkPolicy.FAIL` aborts on sight).
-4. **Windows filename sanitization:** When running on Windows or `SecurityOptions.sanitizeForWindows = true`, strips invisible bidirectional/format characters (`U+202E`, `FEFF`, etc.), replaces `< > : " / \ | ? *` and ASCII control chars with `_`, trims trailing spaces/dots, guards Windows reserved device stems (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9` matched before the first dot), and truncates segments to 200 UTF-8 bytes preserving extensions.
-5. **Decompression bomb guard & atomic writes:** Actual decompressed bytes written are counted continuously against `maxTotalBytes` (default 20 GiB), `maxEntryBytes`, `maxEntries`, and `maxCompressionRatio` (`RatioWarningHandler`). All writes stream to sibling `.ks-part-*.tmp` files deleted automatically on error, failed authentication, bomb quota cutoff, or mid-stream cancellation.
+2. **UnRAR streaming callback isolation (zero C++ disk writes):** The JNI bridge (`native/jni/ks_unrar_jni.cpp`) never permits `RAR_EXTRACT`; it opens archives with `RAROpenArchiveEx` and streams decompressed chunks strictly through `RAR_TEST` + `UCM_PROCESSDATA` callbacks into Kotlin. Returning `-1` aborts UnRAR immediately on cancellation, quota breach, or ratio abort, so Kotlin enforces identical Zip-Slip, symlink, Windows sanitization, conflict, quota, and atomic temp-file rules for `.rar` as for `.zip`/`.7z`/`.tar*`. Oversized >4 GiB RAR7 dictionaries (`UCM_LARGEDICT`) are refused by default, and native password buffers are zeroed on close.
+3. **Zip-Slip & symlink escape prevention (`SecurityGuards`):** Raw paths containing `\u0000` or `..` traversal are rejected. Windows drive prefixes (`C:\`, `C:`), UNC prefixes (`\\`), and leading `/` are rejected by default (`AbsolutePathPolicy.REJECT`, or stripped cleanly if `AbsolutePathPolicy.STRIP_ROOT` is selected). Every existing parent segment and target path is checked with `LinkOption.NOFOLLOW_LINKS` and `toRealPath()` containment so pre-existing symlinks on disk cannot redirect writes outside the destination.
+4. **Symlink & special entry filtering:** Symlinks, hardlinks, FIFOs, device nodes, and 7z anti-items are skipped by default (`SymlinkPolicy.SKIP_AND_REPORT`, recorded in `ExtractReport.skippedUnsafeEntries`) and never materialized as symlinks on disk (`SymlinkPolicy.FAIL` aborts on sight).
+5. **Windows filename sanitization:** When running on Windows or `SecurityOptions.sanitizeForWindows = true`, strips invisible bidirectional/format characters (`U+202E`, `FEFF`, etc.), replaces `< > : " / \ | ? *` and ASCII control chars with `_`, trims trailing spaces/dots, guards Windows reserved device stems (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9` matched before the first dot), and truncates segments to 200 UTF-8 bytes preserving extensions.
+6. **Decompression bomb guard & atomic writes:** Actual decompressed bytes written are counted continuously against `maxTotalBytes` (default 20 GiB), `maxEntryBytes`, `maxEntries`, and `maxCompressionRatio` (`RatioWarningHandler`). All writes stream to sibling `.ks-part-*.tmp` files deleted automatically on error, failed authentication, bomb quota cutoff, or mid-stream cancellation.
+
+## Native build & CI caching
+
+- `compileUnrarNative` compiles the vendored UnRAR library + JNI bridge for the host OS (`macos-arm64` via `clang++`, `windows-x64` via MSVC `cl.exe /MT` auto-discovered through `vswhere.exe` with `clang++`/`g++` fallback, `linux-x64` via `g++`/`clang++`) and places `<lib>` + `<lib>.sha256` under `natives/<os>-<arch>/` inside the module JAR.
+- Zero prebuilt binaries are committed to git.
+- Setting `ARCHIVE_ENGINE_NATIVE_CACHE` caches compiled binaries keyed by host OS/arch and a SHA-256 fingerprint of all native sources, avoiding recompiles on warm CI runners (`.github/workflows/archive-engine.yml`).
 
 ## Adding it to an app
 

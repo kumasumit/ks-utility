@@ -160,6 +160,22 @@ public final class com/ks/utility/archive/ArchiveError$IoError : com/ks/utility/
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ks/utility/archive/ArchiveError$NativeLibraryUnavailable : com/ks/utility/archive/ArchiveError {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveError$NativeLibraryUnavailable;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$NativeLibraryUnavailable;Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$NativeLibraryUnavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getPlatform ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ks/utility/archive/ArchiveError$PasswordRequired : com/ks/utility/archive/ArchiveError {
 	public fun <init> ()V
 	public fun <init> (ZLjava/lang/String;)V

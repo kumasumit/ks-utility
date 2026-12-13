@@ -3,6 +3,8 @@ package com.ks.utility.archive
 import com.ks.utility.archive.compress.SevenZBackend
 import com.ks.utility.archive.compress.SingleFileBackend
 import com.ks.utility.archive.compress.TarBackend
+import com.ks.utility.archive.unrar.RarBackend
+import com.ks.utility.archive.unrar.UnrarNative
 import com.ks.utility.archive.zip.ZipReader
 import com.ks.utility.archive.zip.ZipWriter
 import kotlinx.coroutines.Dispatchers
@@ -12,8 +14,8 @@ import java.nio.file.Path
 
 /**
  * Unified archive engine facade for format detection, inspection, extraction, creation, integrity
- * testing, and Smart Extraction planning across ZIP/ZIP64, 7z, TAR/TAR.GZ/TAR.BZ2/TAR.XZ, and
- * single-file compressed streams (`.gz`, `.bz2`, `.xz`).
+ * testing, and Smart Extraction planning across ZIP/ZIP64, RAR4/RAR5, 7z, TAR/TAR.GZ/TAR.BZ2/TAR.XZ,
+ * and single-file compressed streams (`.gz`, `.bz2`, `.xz`).
  */
 object ArchiveEngine {
     fun detect(path: Path): ArchiveDetection? = ArchiveDetector.detect(path)
@@ -26,9 +28,9 @@ object ArchiveEngine {
     fun discoverVolumes(path: Path): List<Path> = ArchiveDetector.discoverVolumes(path)
 
     fun capabilities(): ArchiveCapabilities {
+        val rarAvailable = UnrarNative.isAvailable()
         val map = ArchiveFormat.entries.associateWith { format ->
-            // RAR native bridge arrives in Phase 2; Phase 1 detects RAR cleanly and reports unavailable.
-            val extractable = format != ArchiveFormat.RAR
+            val extractable = if (format == ArchiveFormat.RAR) rarAvailable else format.canExtract
             FormatCapability(
                 format = format,
                 canExtract = extractable,
@@ -67,9 +69,7 @@ object ArchiveEngine {
             ArchiveFormat.GZIP,
             ArchiveFormat.BZIP2,
             ArchiveFormat.XZ -> SingleFileBackend.list(source, detection.format, nameHint, cancellationToken)
-            ArchiveFormat.RAR -> ArchiveResult.Failure(
-                ArchiveError.UnsupportedFormat(ArchiveFormat.RAR, "RAR native backend not loaded"),
-            )
+            ArchiveFormat.RAR -> RarBackend.list(source, password, cancellationToken)
         }
     }
 
@@ -93,9 +93,7 @@ object ArchiveEngine {
             ArchiveFormat.GZIP,
             ArchiveFormat.BZIP2,
             ArchiveFormat.XZ -> SingleFileBackend.extract(source, detection.format, destination, options, nameHint)
-            ArchiveFormat.RAR -> ArchiveResult.Failure(
-                ArchiveError.UnsupportedFormat(ArchiveFormat.RAR, "RAR native backend not loaded"),
-            )
+            ArchiveFormat.RAR -> RarBackend.extract(source, destination, options, nameHint)
         }
     }
 
@@ -121,9 +119,7 @@ object ArchiveEngine {
             ArchiveFormat.GZIP,
             ArchiveFormat.BZIP2,
             ArchiveFormat.XZ -> SingleFileBackend.test(source, detection.format, nameHint, security, cancellationToken, progressListener)
-            ArchiveFormat.RAR -> ArchiveResult.Failure(
-                ArchiveError.UnsupportedFormat(ArchiveFormat.RAR, "RAR native backend not loaded"),
-            )
+            ArchiveFormat.RAR -> RarBackend.test(source, password, security, cancellationToken, progressListener)
         }
     }
 

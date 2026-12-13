@@ -382,6 +382,12 @@ sealed interface ArchiveError {
         val hint: String? = null,
     ) : ArchiveError
 
+    data class NativeLibraryUnavailable(
+        val format: ArchiveFormat,
+        val platform: String,
+        val detail: String? = null,
+    ) : ArchiveError
+
     data class UnsupportedFeature(
         val feature: String,
         val format: ArchiveFormat? = null,

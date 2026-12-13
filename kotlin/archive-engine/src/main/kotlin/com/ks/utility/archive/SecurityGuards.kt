@@ -2,6 +2,7 @@ package com.ks.utility.archive
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -308,6 +309,53 @@ internal class QuotaTracker(
                 val handler = security.ratioWarningHandler
                 if (handler != null && !handler.shouldContinue(entry, entryBytesSoFar, entryCompressedSize, ratio)) {
                     return ArchiveError.SuspiciousCompressionRatio(entry.path, ratio)
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Non-suspending quota check for JNI streaming callbacks (such as UnRAR `UCM_PROCESSDATA`).
+     * Only bridges into `runBlocking` if a suspending [RatioWarningHandler] is actually triggered.
+     */
+    fun onBytesDecompressedBlocking(
+        entry: ArchiveEntry,
+        deltaBytes: Long,
+        entryBytesSoFar: Long,
+        entryCompressedSize: Long,
+    ): ArchiveError? {
+        checkCancelled()?.let { return it }
+        if (deltaBytes < 0) return ArchiveError.CorruptArchive("Negative byte count", entry.path)
+        if (entryBytesSoFar > security.maxEntryBytes) {
+            return ArchiveError.QuotaExceeded(entryBytesSoFar, security.maxEntryBytes, entry.path)
+        }
+        if (totalBytesWritten > security.maxTotalBytes - deltaBytes) {
+            return ArchiveError.QuotaExceeded(totalBytesWritten + deltaBytes, security.maxTotalBytes, entry.path)
+        }
+        totalBytesWritten += deltaBytes
+
+        if (entryCompressedSize > 0L &&
+            entryBytesSoFar >= security.minBytesForRatioWarning &&
+            entry.path !in ratioCheckedForCurrentEntry
+        ) {
+            val ratio = entryBytesSoFar.toDouble() / entryCompressedSize.toDouble()
+            if (ratio > security.maxCompressionRatio) {
+                ratioCheckedForCurrentEntry += entry.path
+                warnings += ArchiveWarning.SuspiciousCompressionRatio(
+                    entryPath = entry.path,
+                    uncompressedBytes = entryBytesSoFar,
+                    compressedBytes = entryCompressedSize,
+                    ratio = ratio,
+                )
+                val handler = security.ratioWarningHandler
+                if (handler != null) {
+                    val proceed = runBlocking {
+                        handler.shouldContinue(entry, entryBytesSoFar, entryCompressedSize, ratio)
+                    }
+                    if (!proceed) {
+                        return ArchiveError.SuspiciousCompressionRatio(entry.path, ratio)
+                    }
                 }
             }
         }

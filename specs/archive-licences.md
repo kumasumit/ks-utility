@@ -12,6 +12,7 @@ tags: [licences, dependencies, archive]
 | Component | Version | Used for | Licence | Fits MIT | Scope |
 |---|---|---|---|---|---|
 | Clean-room ZIP/ZIP64, ZipCrypto decrypt, WinZip AES-128/192/256 | In-tree | `.zip` parsing, creation, and encryption via JDK `Inflater`/`Deflater` and JCE (`PBKDF2WithHmacSHA1`, `AES/ECB/NoPadding`, `HmacSHA1`) | MIT | Yes | Production (`main`) |
+| RARLAB official UnRAR C++ library (`native/unrar/`) | `7.3.2` | `.rar` (RAR4 & RAR5, solid, multi-volume, encrypted data & `-hp` headers) decompression via thin JNI bridge (`native/jni/ks_unrar_jni.cpp`) | UnRAR Freeware License (`native/unrar/license.txt`) | Yes (decompression only; see below) | Production (`main`, compiled per host OS) |
 | `org.jetbrains.kotlin:kotlin-stdlib` | `2.4.21` | Kotlin standard library | Apache-2.0 | Yes | Production (`main`) |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` | `1.11.0` | Cooperative cancellation & `Dispatchers.IO` suspending engine API | Apache-2.0 | Yes | Production (`main`) |
 | `org.apache.commons:commons-compress` | `1.28.0` | `.7z` (`SevenZFile`/`SevenZOutputFile`), `.tar*`, `.gz`/`.bz2` codecs, ZIP `Deflate64`/`BZip2` decode, `MultiReadOnlySeekableByteChannel` | Apache-2.0 | Yes | Production (`main`) |
@@ -23,7 +24,11 @@ tags: [licences, dependencies, archive]
 | `org.jetbrains.kotlinx:kotlinx-coroutines-test` & `kotlin("test")` | `1.11.0` / `2.4.21` | Unit test suite only | Apache-2.0 | Yes | Test-only (`test`) |
 | `org.jetbrains.kotlinx.binary-compatibility-validator` | `0.18.2` | Build-time public ABI validation (`apiCheck` / `apiDump`) | Apache-2.0 | Yes | Build plugin only (not shipped) |
 
-## Planned Phase 2 component (RAR extraction)
+## Official RARLAB UnRAR source provenance & licence terms
 
-- **RARLAB official UnRAR C++ source (`native/unrar/`, not yet added in Phase 1):** Source-available UnRAR license (freeware, permits bundling for RAR decompression provided UnRAR source/restrictions are respected and RAR compression algorithm is not reverse-engineered to create RAR archives). Exact upstream version, tarball SHA-256, and unmodified `license.txt` will be pinned and recorded here when Phase 2 is implemented.
+- **Upstream version:** `7.3.2`
+- **Official source URL:** `https://www.rarlab.com/rar/unrarsrc-7.3.2.tar.gz`
+- **Tarball SHA-256:** `f61a1160d6e2ebbda2ad353c8e82f62ab4312f97fde23c6c2c982d25e0014f99`
+- **Vendored location:** `kotlin/archive-engine/native/unrar/` (unmodified library `.cpp`/`.hpp` sources for `-DRARDLL -DSILENT` plus unmodified `license.txt` and `acknow.txt`; CLI-only and IDE project files omitted; zero prebuilt binaries committed).
+- **Licence summary (`native/unrar/license.txt`):** Freeware copyright Alexander L. Roshal. UnRAR source code may be used and distributed inside other software packages free of charge without limitations to handle (list, test, extract) RAR archives, provided it is **never** used to develop a RAR/WinRAR-compatible archiver or re-create the proprietary RAR compression algorithm. `archive-engine` strictly refuses RAR creation (`ArchiveError.UnsupportedFormat`) and uses UnRAR solely for read/test/decompression.
 - **Not used:** `junrar` (only supports RAR4, lacks RAR5), `sevenzipjbinding` (LGPL/unmaintained multi-arch JNI), `zip4j` (replaced by our clean-room ZIP/WinZip-AES implementation to avoid extra third-party footprint and keep WinZip AE-1/AE-2 + Zip-Slip guards fully transparent).
