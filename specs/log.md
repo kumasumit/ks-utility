@@ -1,3 +1,7 @@
+# 2026-12-13
+
+* **Update**: [Release workflow](release-workflow.md) (on `dev`, untagged): suite-wide release & CI speed optimizations — merged Windows verification into the single Kotlin `windows` job (removing `verify-windows`), packaged `ks-tools` once and reused it across downstream jobs in both Kotlin and Tauri release workflows, added read-only PROD Gradle dependency download cache (`modules-2` + `wrapper`) paired with `--no-build-cache` on all 4 PROD Gradle builds, cached the Android API 34 emulator system image in `verify-release`, split tiny `release-meta` and folded `verify baseline` into `publish` (removing the separate `baseline` job and avoiding installer downloads in `publish`), set `compression-level: 0` on Tauri `release-files`, and added path-aware selective `notify-apps.yml` via `typescript/tools/affected-apps.mjs`.
+
 # 2026-12-06
 
 * **Update**: [Usage](usage.md): `v0.26.0` is tagged on `ed7c2cd` (the owner's approval of PR #5); `main` is there; GitHub release with `SHA256SUMS`; the bump workflow notified all eight apps.

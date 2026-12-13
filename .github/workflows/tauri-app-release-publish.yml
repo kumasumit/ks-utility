@@ -127,6 +127,22 @@ jobs:
           if [ "$KS_REHEARSAL" = true ] && git ls-files '*package.json' '*Cargo.toml' | xargs grep -hqE 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null; then ref=dev; fi
           # tools-ref script: end
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          git clone -q --depth 1 --branch "${ref:-$newest}" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
+          cp -R "$tools/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
+          [ ! -d "$tools/lang" ] || cp -R "$tools/lang" "$RUNNER_TEMP/ks-tools-bundle/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
+          path: ${{ runner.temp }}/ks-tools-bundle/
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
@@ -243,7 +259,15 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
+          compression-level: 0 # installers are compressed already
           path: release/
+          if-no-files-found: error
+          retention-days: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 1 || 14) || 30 }}
+      # Tiny (~2 KB) metadata-only artifact so publish avoids downloading installers.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-meta' || 'dev-release-meta') || 'release-meta' }}
+          path: release/meta/
           if-no-files-found: error
           retention-days: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 1 || 14) || 30 }}
 
@@ -269,19 +293,20 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: ks-utility's release tools
         env:
           KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          git clone -q --depth 1 --branch "${KS_TOOLS:-$newest}" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
-          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $newest has no release verification."; exit 1; }
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: Files and SHA256SUMS
         if: ${{ !cancelled() }}
         run: |
@@ -350,19 +375,20 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: ks-utility's release tools
         env:
           KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          git clone -q --depth 1 --branch "${KS_TOOLS:-$newest}" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
-          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $newest has no release verification."; exit 1; }
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: Any file for this Mac
         id: has
         run: |
@@ -427,19 +453,20 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: ks-utility's release tools
         env:
           KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          git clone -q --depth 1 --branch "${KS_TOOLS:-$newest}" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
-          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $newest has no release verification."; exit 1; }
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: The previous release's files
         if: ${{ !cancelled() && (inputs.rehearsal != 'true' || inputs.production-commit != '') }}
         env:
@@ -485,24 +512,25 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
-          path: release
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-meta' || 'dev-release-meta') || 'release-meta' }}
+          path: release/meta
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: ks-utility's release tools
         env:
           KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          git clone -q --depth 1 --branch "${KS_TOOLS:-$newest}" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
-          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $newest has no release verification."; exit 1; }
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: The draft still holds the verified files
         if: ${{ success() }}
         env:
@@ -551,6 +579,13 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           verify published
+      - name: Record the download baseline
+        if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify baseline
 
   # A production rehearsal tries the update key as publishing would, on a stand-in file, after the
   # owner's approval (the environment "production"), so a key the apps would refuse shows before a
@@ -573,6 +608,10 @@ jobs:
         run: |
           n="$(gh api "repos/$GH_REPO/environments/production" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')"
           [ "$n" -gt 0 ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: The update key signs for the apps' public keys
         env:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
@@ -584,61 +623,12 @@ jobs:
             exit 0
           fi
           tools="$RUNNER_TEMP/ks-utility-tools"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          git clone -q --depth 1 --branch "${TOOLS_REF:-$newest}" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
           fi
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
-
-  # The release's download counters right after publishing, attached to it for the suite's
-  # download report, with the earlier releases' files this run downloaded to check upgrades.
-  baseline:
-    name: Download baseline
-    needs: [draft, publish]
-    if: >-
-      !cancelled() &&
-      needs.publish.result == 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    env:
-      KS_REPO: ${{ github.repository }}
-      KS_TAG: ${{ inputs.tag }}
-      KS_VERSION: ${{ inputs.version }}
-      KS_REHEARSAL: ${{ inputs.rehearsal }}
-      KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
-      KS_PLATFORM: ${{ inputs.platform }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
-          path: release
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ inputs.node-version }}
-      - name: ks-utility's release tools
-        env:
-          KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
-        run: |
-          tools="$RUNNER_TEMP/ks-utility-tools"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          git clone -q --depth 1 --branch "${KS_TOOLS:-$newest}" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
-          fi
-          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $newest has no release verification."; exit 1; }
-      - name: Record the download baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
-          verify baseline
 
   discard:
     name: Delete the draft

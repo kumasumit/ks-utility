@@ -43,6 +43,22 @@ test("a Kotlin release uses one Mac job, which builds the dmg and then verifies 
   assert.match(all.get("draft")!, /needs\.mac\.result == 'success'/, "a failed check drafts nothing");
 });
 
+test("a Kotlin release uses one Windows job, which builds the msi and then verifies it", () => {
+  const all = jobs("kotlin-app-release.yml");
+  assert.deepEqual([...all].filter(([, t]) => /runs-on: windows-/.test(t)).map(([n]) => n), ["windows"]);
+  const win = all.get("windows")!;
+  const steps = win.split("\n      - ");
+  const at = (re: RegExp) => steps.findIndex((s) => re.test(s));
+  const order = [/name: Build the msi/, /actions\/upload-artifact/, /verify previous /, /verify identity /, /verify start /, /name: Tests after the upload/].map(at);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.ok(order[0] > 0);
+  assert.match(steps[order[2]], /if: needs\.version\.outputs\.prod == 'true'/);
+  assert.doesNotMatch(steps[order[4]], /GH_TOKEN|github\.token|secrets\./, "the app starts without a token or a secret");
+  for (const s of steps.slice(order[2], order[4] + 1)) assert.match(s, /KS_MODE: \$\{\{ needs\.version\.outputs\.prod != 'true' && '--report' \|\| '' \}\}/);
+  assert.doesNotMatch(win, /: write\b|continue-on-error/);
+  assert.match(all.get("draft")!, /needs\.windows\.result == 'success'/, "a failed check drafts nothing");
+});
+
 test("a Mac job that no runner takes is reported as a failure, not left as a cancelled job", () => {
   for (const [name, mac, reporter] of [
     ["kotlin-app-release.yml", "mac", "mac-runner"],

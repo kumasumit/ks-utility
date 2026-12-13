@@ -119,7 +119,7 @@ test("the Tauri workflow signs only after the approval, holds the key apart from
   assert.ok(at("verify unchanged") < at("- name: Sign SHA256SUMS") && at("- name: Attach the signature") < at("gh release edit"));
   // The key is read only there: a DEV build and a rehearsal's draft never reach it.
   assert.equal(w.split("secrets.KS_UPDATE_KEY").length - 1, 2, "read in the publishing step and in the production rehearsal only");
-  const rehearsal = w.slice(w.indexOf("\n  try-update-key:\n"), w.indexOf("\n  baseline:\n"));
+  const rehearsal = w.slice(w.indexOf("\n  try-update-key:\n"), w.indexOf("\n  discard:\n"));
   assert.match(rehearsal, /production-commit != ''/);
   assert.match(rehearsal, /environment: production/);
   assert.match(rehearsal, /required_reviewers/);

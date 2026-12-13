@@ -447,7 +447,8 @@ export async function command(name, o) {
   const filesDir = o.dir ? join(o.dir, "files") : null;
   const meta = (f) => join(o.dir, "meta", f);
   const signatureText = () => (existsSync(meta("SHA256SUMS.sig")) ? readFileSync(meta("SHA256SUMS.sig"), "utf8") : null);
-  const all = () => readdirSync(filesDir).filter((f) => f !== "SHA256SUMS").map((f) => ({ f, target: classify(f, o.tag) })).filter((x) => x.target);
+  const fileNames = () => (filesDir && existsSync(filesDir) ? readdirSync(filesDir) : [...parseSums(readFileSync(meta("SHA256SUMS"), "utf8")).keys()]);
+  const all = () => fileNames().filter((f) => f !== "SHA256SUMS").map((f) => ({ f, target: classify(f, o.tag) })).filter((x) => x.target);
   const wanted = () => all().filter((x) => !o.only || o.only.includes(x.target.kind) || o.only.includes(x.target.platform));
   // Several desktop apps in one release: which one a file is for, and a release as that app sees it.
   const apps = o.apps ? parseApps(o.apps) : null;

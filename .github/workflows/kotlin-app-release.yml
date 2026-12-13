@@ -496,6 +496,17 @@ jobs:
           git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$RUNNER_TEMP/ks-utility-newest"
           echo "ref=$from" >> "$GITHUB_OUTPUT"
           node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
+          # Package the verified release tools once so downstream jobs download ~150 KB instead of cloning ks-utility repeatedly.
+          mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
+          cp -R "$RUNNER_TEMP/ks-utility-newest/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
+          [ ! -d "$RUNNER_TEMP/ks-utility-newest/lang" ] || cp -R "$RUNNER_TEMP/ks-utility-newest/lang" "$RUNNER_TEMP/ks-tools-bundle/"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.variant.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-tools-bundle/
+          if-no-files-found: error
+          retention-days: 1
 
       # The desktop apps the builds make: the checked desktop-apps list, or the one app of
       # mac-module and windows-module.
@@ -542,6 +553,10 @@ jobs:
           [ "$n" -gt 0 ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
       # The rehearsal tries the update key as publishing would, on a stand-in file, so a key the
       # apps would refuse shows before a release.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: The update key signs for the apps' public keys
         env:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
@@ -553,7 +568,6 @@ jobs:
             exit 0
           fi
           tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
@@ -799,11 +813,21 @@ jobs:
           systemProp.org.gradle.internal.repository.initial.backoff=2000
           PROPS
       # DEV builds write Gradle's cache (dependencies and the build cache) on dev and read it
-      # everywhere; a production build and its rehearsal use no cache at all.
+      # everywhere; a production build and its rehearsal disable Gradle's build cache and restore
+      # only read-only downloaded wrapper/Maven dependencies, compiling cleanly from source.
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: Restore Gradle dependency downloads (read-only, PROD)
+        if: needs.version.outputs.prod == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
+          restore-keys: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-
       - name: The app's native cache folder
         if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
         env:
@@ -877,7 +901,7 @@ jobs:
             [ "$BUNDLE" != true ] || tasks+=("$m:$bundle")
           done
           ./gradlew "${tasks[@]}" \
-            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
+            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${{ needs.version.outputs.prod == 'true' && '--no-build-cache' || '' }} ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
 
       - name: Find the outputs
         id: out
@@ -967,6 +991,10 @@ jobs:
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's. A DEV build fails on the same
       # check, except for its own DEV version.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: Check the built version
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
@@ -977,7 +1005,6 @@ jobs:
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
           if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
@@ -1024,7 +1051,7 @@ jobs:
           tasks=()
           for m in $MODULE $TV_MODULE; do tasks+=("$m:$bundle"); done
           ./gradlew "${tasks[@]}" \
-            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
+            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${{ needs.version.outputs.prod == 'true' && '--no-build-cache' || '' }} ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
 
       - name: Verify and collect the AAB (DEV)
         if: inputs.build-aab && needs.version.outputs.prod != 'true'
@@ -1084,6 +1111,14 @@ jobs:
             ${{ inputs.native-cache-paths }}
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Save Gradle dependency downloads (for PROD read-only restore)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
 
   mac:
     name: macOS ${{ matrix.arch }}
@@ -1141,11 +1176,21 @@ jobs:
           systemProp.org.gradle.internal.repository.initial.backoff=2000
           PROPS
       # DEV builds write Gradle's cache (dependencies and the build cache) on dev and read it
-      # everywhere; a production build and its rehearsal use no cache at all.
+      # everywhere; a production build and its rehearsal disable Gradle's build cache and restore
+      # only read-only downloaded wrapper/Maven dependencies, compiling cleanly from source.
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: Restore Gradle dependency downloads (read-only, PROD)
+        if: needs.version.outputs.prod == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
+          restore-keys: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-
       - name: The app's native cache folder
         if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
         env:
@@ -1178,7 +1223,7 @@ jobs:
         run: |
           tasks=()
           while IFS= read -r module; do tasks+=("$module:packageReleaseDmg"); done < <(jq -r '.[] | ."mac-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
-          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
+          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${{ needs.version.outputs.prod == 'true' && '--no-build-cache' || '' }} ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
       - name: Collect
         env:
           APPS: ${{ needs.version.outputs.modules }}
@@ -1197,6 +1242,10 @@ jobs:
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's. A DEV build fails on the same
       # check, except for its own DEV version.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: Check the built version
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
@@ -1207,7 +1256,6 @@ jobs:
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
           if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
@@ -1289,6 +1337,14 @@ jobs:
             ${{ inputs.native-cache-paths }}
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Save Gradle dependency downloads (for PROD read-only restore)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
 
   # GitHub cancels a job that no hosted runner has taken after about 15 minutes, with only an
   # annotation on the cancelled job. This job makes that a named failure with what to do. (No
@@ -1347,11 +1403,21 @@ jobs:
           systemProp.org.gradle.internal.repository.initial.backoff=2000
           PROPS
       # DEV builds write Gradle's cache (dependencies and the build cache) on dev and read it
-      # everywhere; a production build and its rehearsal use no cache at all.
+      # everywhere; a production build and its rehearsal disable Gradle's build cache and restore
+      # only read-only downloaded wrapper/Maven dependencies, compiling cleanly from source.
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: Restore Gradle dependency downloads (read-only, PROD)
+        if: needs.version.outputs.prod == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
+          restore-keys: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-
       - name: The app's native cache folder
         if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
         env:
@@ -1384,7 +1450,7 @@ jobs:
           tasks=()
           # The app image too: the version check reads it, and not every app's msi makes one.
           while IFS= read -r module; do tasks+=("$module:createReleaseDistributable" "$module:packageReleaseMsi"); done < <(jq -r '.[] | ."windows-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
-          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
+          ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${{ needs.version.outputs.prod == 'true' && '--no-build-cache' || '' }} ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
       - name: Collect
         env:
           APPS: ${{ needs.version.outputs.modules }}
@@ -1400,6 +1466,10 @@ jobs:
       # What the built files themselves report: a release stops here, before anything is
       # published, on a DEV version or a version that is not the tag's. A DEV build fails on the same
       # check, except for its own DEV version.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: Check the built version
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
@@ -1412,7 +1482,6 @@ jobs:
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
           if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
@@ -1436,6 +1505,52 @@ jobs:
           # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
           retention-days: ${{ needs.version.outputs.days }}
 
+      # The checks of the msi run here, on the Windows runner that built it, before the draft job
+      # takes the file: one Windows runner per release (just like mac), saving a second runner
+      # spin-up and sequential wait after draft. The app starts in a step without a token.
+      - name: The files to verify
+        id: verify-files
+        run: |
+          mkdir -p release/files
+          cp dist/*.msi release/files/
+      - name: The previous release's files
+        if: needs.version.outputs.prod == 'true'
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: windows-x64
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify previous --previous previous --only "$KS_ONLY"
+      - name: Version and identity
+        if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: windows-x64
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify identity --previous previous --only "$KS_ONLY"
+      - name: Install and start
+        if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: windows-x64
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify start --only "$KS_ONLY"
+
       # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
       # test still fails this job and the run.
       - name: Tests after the upload (DEV)
@@ -1452,6 +1567,14 @@ jobs:
             ${{ inputs.native-cache-paths }}
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Save Gradle dependency downloads (for PROD read-only restore)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
 
   # From here on, specs/release-workflow.md "Draft, verify, publish". The files the builds made
   # become a draft release; the verify jobs check those exact files with a read-only token; only
@@ -1482,13 +1605,17 @@ jobs:
           pattern: "{,dev-,rehearsal-}{android,android-aab,macos-*,windows}"
           merge-multiple: true
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.version.outputs.prefix == 'rehearsal-'
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: ks-utility's release tools
         if: needs.version.outputs.prefix == 'rehearsal-'
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           if [ ! -f "$tools/typescript/tools/release-seal.mjs" ]; then
             rm -rf "$tools"
             git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
@@ -1662,6 +1789,13 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: ${{ needs.version.outputs.days }}
+      # Tiny (~2 KB) metadata-only artifact so publish avoids downloading 200+ MB of installers.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}release-meta
+          path: release/meta/
+          if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.days }}
 
   # The checks every release has, and the Android files: signing, identity, and an install on an
   # emulator (over the previous release's APK). The app runs only in steps without a token.
@@ -1687,6 +1821,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: Each file against its budget
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
@@ -1694,7 +1832,6 @@ jobs:
           PROD: ${{ needs.version.outputs.prod }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           tool="$tools/typescript/tools/size-check.mjs"
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no size check; pin the version that has it."; exit 1; }
           if node "$tool" "$BUDGETS" "$RUNNER_TEMP/ks-sizes/files" | tee -a "$GITHUB_STEP_SUMMARY"; then exit 0; fi
@@ -1728,12 +1865,15 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: ks-utility's release tools
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
@@ -1783,6 +1923,17 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           verify identity --previous previous --only apk,aab --cert "$CERT"
+      - name: Android emulator system image path
+        id: emu-path
+        if: ${{ !cancelled() && env.KS_ANDROID == 'true' }}
+        run: echo "dir=${ANDROID_HOME:?}/system-images/android-34/google_apis/x86_64" >> "$GITHUB_OUTPUT"
+      - name: Cache Android emulator system image
+        id: emu-cache
+        if: ${{ !cancelled() && env.KS_ANDROID == 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.emu-path.outputs.dir }}
+          key: ks-android-sysimg-34-google-apis-x86_64-v1
       - name: Install and start on an emulator
         if: ${{ !cancelled() && env.KS_ANDROID == 'true' }}
         env:
@@ -1793,7 +1944,11 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sdk="${ANDROID_HOME:?}"
           export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
-          (yes 2>/dev/null || true) | sdkmanager --install platform-tools emulator "$IMAGE" > /dev/null
+          if [ -d "$sdk/system-images/android-34/google_apis/x86_64" ] && [ -n "$(ls -A "$sdk/system-images/android-34/google_apis/x86_64" 2>/dev/null)" ]; then
+            (yes 2>/dev/null || true) | sdkmanager --install platform-tools emulator > /dev/null
+          else
+            (yes 2>/dev/null || true) | sdkmanager --install platform-tools emulator "$IMAGE" > /dev/null
+          fi
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n ks-verify -k "$IMAGE" --force > /dev/null
           emulator -avd ks-verify -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -1801,72 +1956,16 @@ jobs:
             { tail -n 40 "$RUNNER_TEMP/emulator.log"; echo "::error::the emulator did not start"; exit 1; }
           verify start --previous previous --only apk
 
-  verify-windows:
-    name: Verify Windows
-    needs: [version, draft]
-    if: >-
-      !cancelled() &&
-      needs.draft.result == 'success' &&
-      needs.version.outputs.windows == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      KS_REPO: ${{ github.repository }}
-      KS_VERSION: ${{ needs.version.outputs.name }}
-      KS_TAG: ${{ needs.version.outputs.tag }}
-      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
-      KS_APPS: ${{ needs.version.outputs.apps }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.version.outputs.prefix }}release-files
-          path: release
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24"
-      - name: ks-utility's release tools
-        env:
-          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
-        run: |
-          tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
-          fi
-          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
-      - name: The previous release's files
-        if: needs.version.outputs.prod == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify previous --previous previous --only windows-x64
-      - name: Version and identity
-        if: ${{ !cancelled() }}
-        run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify identity --previous previous --only windows-x64
-      - name: Install and start
-        if: ${{ !cancelled() }}
-        run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify start --only windows-x64
-
   # The owner's approval: with the environment "production" set up in the app's repository (the
   # owner as required reviewer), a verified release waits here for that click.
   publish:
     name: Publish
-    needs: [version, draft, verify-release, verify-windows]
+    needs: [version, draft, verify-release]
     if: >-
       !cancelled() &&
       needs.version.outputs.release == 'true' &&
       needs.draft.result == 'success' &&
-      needs.verify-release.result == 'success' &&
-      (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && needs.version.outputs.windows != 'true'))
+      needs.verify-release.result == 'success'
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 15
@@ -1881,17 +1980,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.version.outputs.prefix }}release-files
-          path: release
+          name: ${{ needs.version.outputs.prefix }}release-meta
+          path: release/meta
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
       - name: ks-utility's release tools
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
@@ -1946,45 +2048,6 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           verify published
-
-  # The release's download counters right after publishing, attached to it for the suite's
-  # download report, with the earlier releases' files this run downloaded to check upgrades.
-  baseline:
-    name: Download baseline
-    needs: [version, publish]
-    if: >-
-      !cancelled() &&
-      needs.publish.result == 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    env:
-      KS_REPO: ${{ github.repository }}
-      KS_VERSION: ${{ needs.version.outputs.name }}
-      KS_TAG: ${{ needs.version.outputs.tag }}
-      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
-      KS_APPS: ${{ needs.version.outputs.apps }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.version.outputs.prefix }}release-files
-          path: release
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24"
-      - name: ks-utility's release tools
-        env:
-          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
-        run: |
-          tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "$TOOLS_REF" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
-          fi
-          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       - name: Record the download baseline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1997,7 +2060,7 @@ jobs:
   # deleted, and it made no tag.
   discard:
     name: Delete the draft
-    needs: [version, draft, verify-release, verify-windows]
+    needs: [version, draft, verify-release]
     if: >-
       always() &&
       needs.version.outputs.prod == 'true' &&

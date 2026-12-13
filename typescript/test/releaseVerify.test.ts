@@ -257,7 +257,10 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
       }
     }
     assert.equal(held, 2, `${name}: the rehearsal and the publishing step hold the key`);
-    assert.match(all.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published/);
+    assert.match(all.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published[\s\S]*verify baseline/);
+    assert.match(all.get("publish")!, /release-meta/, `${name}: publish downloads only tiny release-meta`);
+    assert.doesNotMatch(all.get("publish")!, /release-files/, `${name}: publish never downloads full release-files`);
+    assert.equal(all.has("baseline"), false, `${name}: baseline is folded into publish (no separate runner)`);
     assert.match(all.get("discard")!, /gh release delete/);
     // A production rehearsal: its draft has its own name, is always deleted, and publishing needs a tag.
     assert.match(all.get("draft")!, /ks-rehearsal-\$GITHUB_RUN_ID|draft_tag/);
@@ -300,6 +303,21 @@ test("the baseline command attaches the record once", { skip: process.platform =
   } finally {
     process.env.PATH = path;
   }
+  // Baseline also works with meta/ alone (no files/ directory), as publish downloads release-meta only.
+  const metaOnly = mkdtempSync(join(tmpdir(), "ks-meta-only-"));
+  mkdirSync(join(metaOnly, "meta"));
+  writeFileSync(join(metaOnly, "meta", "SHA256SUMS"), `${hex("new")}  ks-app-v1.2.0.apk\n`);
+  writeFileSync(join(metaOnly, "meta", "releases.json"), JSON.stringify([release("v1.1.0", files("1.1.0"))]));
+  try {
+    process.env.PATH = `${bin}:${path}`;
+    writeFileSync(log, "");
+    writeFileSync(answer, JSON.stringify(published));
+    assert.deepEqual(await command("baseline", { ...o, dir: metaOnly }), []);
+    const record = JSON.parse(readFileSync(join(metaOnly, "meta", "download-baseline.json"), "utf8"));
+    assert.deepEqual(record.earlier, [{ release: "v1.1.0", file: "ks-app-v1.1.0.apk", count: 1 }]);
+  } finally {
+    process.env.PATH = path;
+  }
 });
 
 test("no shared workflow downloads a release's own files, and only production runs fetch earlier ones", () => {
@@ -309,6 +327,17 @@ test("no shared workflow downloads a release's own files, and only production ru
     for (const step of text.split("\n      - name: ").filter((s) => /verify previous /.test(s))) {
       assert.match(step, /outputs\.prod == 'true'|inputs\.production-commit != ''|\[ -n "\$KS_MODE" \] \|\|/, `${name}: ${step.split("\n")[0]}`);
     }
-    assert.match(text, /\n  baseline:\n    name: Download baseline\n    needs: \[(version|draft), publish\]/, name);
+    assert.match(text, /verify published[\s\S]*verify baseline/, name);
   }
+});
+
+test("release speedups: ks-tools shared once, PROD restores read-only Gradle deps with --no-build-cache, emulator image cached", () => {
+  const kotlin = readFileSync(new URL("../../.github/workflows/kotlin-app-release.yml", import.meta.url), "utf8");
+  assert.match(kotlin, /name: \$\{\{ steps\.variant\.outputs\.prefix \}\}ks-tools/);
+  assert.equal(kotlin.match(/Restore Gradle dependency downloads \(read-only, PROD\)/g)?.length, 3);
+  assert.equal(kotlin.match(/needs\.version\.outputs\.prod == 'true' && '--no-build-cache'/g)?.length, 4);
+  assert.match(kotlin, /Cache Android emulator system image/);
+  const tauri = readFileSync(new URL("../../.github/workflows/tauri-app-release-publish.yml", import.meta.url), "utf8");
+  assert.match(tauri, /ks-tools/);
+  assert.match(tauri, /compression-level: 0/);
 });

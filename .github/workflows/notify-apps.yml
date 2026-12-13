@@ -1,33 +1,94 @@
 name: Tell the apps about a new tag
 
-# When a ks-utility tag is pushed, every app repository gets a repository_dispatch
-# "ks-utility-released", which starts its ks-utility-bump.yml (specs/release-workflow.md,
-# "Moving to the newest ks-utility"). It needs the secret KS_APPS_DISPATCH_TOKEN, which the
-# owner sets: a fine-grained token for the app repositories with "Contents: read and write"
-# (GitHub's requirement for repository_dispatch), and nothing else. Without it, nothing is sent
-# and the apps' daily run moves them instead.
+# When a ks-utility tag is pushed, affected app repositories get a repository_dispatch
+# "ks-utility-released", which starts their ks-utility-bump.yml (specs/release-workflow.md,
+# "Moving to the newest ks-utility"). Path-aware filtering (typescript/tools/affected-apps.mjs)
+# avoids launching redundant CI bumps on unrelated apps (e.g. Tauri apps on a playback-engine tag);
+# every app's daily cron remains a safety net, and workflow_dispatch can notify all apps anytime.
+# It needs the secret KS_APPS_DISPATCH_TOKEN (Contents: read and write on the app repositories).
 
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to announce (empty: newest v* tag)."
+        required: false
+        default: ""
+        type: string
+      all:
+        description: "Notify every app regardless of what changed."
+        required: false
+        default: true
+        type: boolean
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
-  notify:
-    name: Notify ${{ matrix.app }}
+  plan:
+    name: Which apps changed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.which.outputs.tag }}
+      apps: ${{ steps.which.outputs.apps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Determine affected apps
+        id: which
+        env:
+          KS_EVENT: ${{ github.event_name }}
+          KS_REF: ${{ github.ref_name }}
+          KS_INPUT_TAG: ${{ inputs.tag }}
+          KS_ALL: ${{ inputs.all }}
+        run: |
+          tag="$KS_REF"
+          if [ "$KS_EVENT" = workflow_dispatch ]; then
+            tag="${KS_INPUT_TAG:-$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1)}"
+          fi
+          [ -n "$tag" ] || { echo "::error::Could not determine ks-utility tag."; exit 1; }
+          if [ "$KS_EVENT" = workflow_dispatch ] && [ "$KS_ALL" = true ]; then
+            apps="$(printf '' | node typescript/tools/affected-apps.mjs --json)"
+          else
+            prev="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -vxF "$tag" | sort -V | tail -n 1 || true)"
+            if [ -n "$prev" ]; then
+              changed="$(git diff --name-only "$prev" "$tag")"
+              echo "Diff $prev..$tag:"
+              printf '%s\n' "$changed"
+              apps="$(printf '%s\n' "$changed" | node typescript/tools/affected-apps.mjs --json)"
+            else
+              apps="$(printf '' | node typescript/tools/affected-apps.mjs --json)"
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          echo "Notifying for $tag: $apps"
+
+  notify:
+    name: Notify ${{ matrix.app }}
+    needs: plan
+    if: needs.plan.outputs.apps != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
     strategy:
       fail-fast: false
       matrix:
-        app: [ks-beam, ks-jaiplayer, ks-streamflix, ks-tv-launcher, ks-vault, ks-expense-manager, ks-download-manager, ks-forge]
+        app: ${{ fromJSON(needs.plan.outputs.apps) }}
     steps:
       - name: repository_dispatch
         env:
           GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
           KS_APP: ${{ matrix.app }}
-          KS_TAG: ${{ github.ref_name }}
+          KS_TAG: ${{ needs.plan.outputs.tag }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::notice::KS_APPS_DISPATCH_TOKEN is not set: $KS_APP moves to $KS_TAG on its daily run."

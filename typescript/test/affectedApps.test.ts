@@ -1,0 +1,54 @@
+// Path-aware selective app notification (typescript/tools/affected-apps.mjs and notify-apps.yml).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+// @ts-ignore: a plain JavaScript tool
+import { affectedApps, ALL_APPS, KOTLIN_APPS, PLAYBACK_APPS, TAURI_APPS } from "../tools/affected-apps.mjs";
+
+test("docs-only changes notify no app", () => {
+  assert.deepEqual(affectedApps(["specs/log.md", "specs/release-workflow.md", "README.md", "docs/notes.txt"]), []);
+});
+
+test("playback-engine and playback-ui changes notify only playback apps", () => {
+  assert.deepEqual(affectedApps(["kotlin/playback-engine/src/desktopMain/kotlin/A.kt"]), PLAYBACK_APPS);
+  assert.deepEqual(affectedApps(["kotlin/playback-ui/src/commonMain/kotlin/B.kt"]), PLAYBACK_APPS);
+  assert.deepEqual(affectedApps([".github/workflows/playback-engine.yml", "specs/log.md"]), PLAYBACK_APPS);
+});
+
+test("archive-engine changes do not wake unrelated apps before ks-zipextractor is registered", () => {
+  assert.deepEqual(affectedApps(["kotlin/archive-engine/build.gradle.kts"]), []);
+});
+
+test("Kotlin helper and Kotlin release workflow changes notify Kotlin apps only", () => {
+  assert.deepEqual(affectedApps(["kotlin/utility-app-update/src/main/kotlin/A.kt"]), KOTLIN_APPS);
+  assert.deepEqual(affectedApps([".github/workflows/kotlin-app-release.yml"]), KOTLIN_APPS);
+});
+
+test("Rust, TypeScript library, and Tauri workflow changes notify Tauri apps only", () => {
+  assert.deepEqual(affectedApps(["rust/src/app_update.rs"]), TAURI_APPS);
+  assert.deepEqual(affectedApps(["typescript/src/theme.ts"]), TAURI_APPS);
+  assert.deepEqual(affectedApps([".github/workflows/tauri-app-release-publish.yml"]), TAURI_APPS);
+  assert.deepEqual(affectedApps([".github/actions/tauri-dev-cache/action.yml"]), TAURI_APPS);
+});
+
+test("shared catalogue, tools, unknown paths, or empty diff notify every app", () => {
+  assert.deepEqual(affectedApps(["lang/common/hi.json"]), ALL_APPS);
+  assert.deepEqual(affectedApps(["typescript/tools/suite-check.mjs"]), ALL_APPS);
+  assert.deepEqual(affectedApps(["package.json"]), ALL_APPS);
+  assert.deepEqual(affectedApps([]), ALL_APPS);
+});
+
+test("mixed Kotlin and Tauri changes combine both without duplicates", () => {
+  assert.deepEqual(affectedApps(["kotlin/playback-engine/A.kt", "rust/src/lib.rs"]), ["ks-jaiplayer", "ks-streamflix", "ks-download-manager", "ks-forge"]);
+});
+
+test("CLI outputs valid JSON and notify-apps.yml uses it", () => {
+  const tool = new URL("../tools/affected-apps.mjs", import.meta.url).pathname;
+  const res = spawnSync(process.execPath, [tool, "--json"], { input: "kotlin/playback-engine/a.kt\nspecs/log.md\n", encoding: "utf8" });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(JSON.parse(res.stdout), PLAYBACK_APPS);
+  const wf = readFileSync(new URL("../../.github/workflows/notify-apps.yml", import.meta.url), "utf8");
+  assert.match(wf, /node typescript\/tools\/affected-apps\.mjs --json/);
+  assert.match(wf, /if: needs\.plan\.outputs\.apps != '\[\]'/);
+});
