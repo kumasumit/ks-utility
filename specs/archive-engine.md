@@ -59,6 +59,8 @@ tags: [archive, api, module, security, zip, 7z, tar]
 
 ### Without RAR: the no-UnRAR variant (AST-040, 2026-12-14)
 
+**Who takes which (D47, owner, 2026-12-14):** `com.ks:file-engine`, and so KS StreamFlix, takes the no-UnRAR variant; only ZipExtractor takes the full engine. See [File engine](file-engine.md), "Archive engine without UnRAR".
+
 `com.ks:archive-engine` is unchanged: every format, with the UnRAR library in its jar (what ZipExtractor ships and its `BundledNativesTest` checks). An app that needs no RAR (ZIP, 7z, TAR and the single-file compressors only) asks for the capability `com.ks:archive-engine-no-unrar`:
 
 ```kotlin

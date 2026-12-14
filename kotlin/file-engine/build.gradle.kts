@@ -42,7 +42,14 @@ kotlin {
 }
 
 dependencies {
-    api("com.ks:archive-engine")
+    // D47 (owner, 2026-12-14), AST-040 step 2: the archive engine without the native UnRAR library.
+    // The file engine needs no RAR, so its hosts (StreamFlix desktop, server, phone and TV) ship no
+    // libks_unrar; a RAR input answers ArchiveError.NativeLibraryUnavailable. Only ZipExtractor
+    // takes the full com.ks:archive-engine. Never take both in one app (the classes would be on
+    // the classpath twice). NoUnrarDependencyTest checks the resolved runtime classpath.
+    api("com.ks:archive-engine") {
+        capabilities { requireCapability("com.ks:archive-engine-no-unrar") }
+    }
     api(libs.kotlinx.coroutines.core)
 
     testImplementation(kotlin("test"))
@@ -59,6 +66,12 @@ tasks.test {
         testTmp.mkdirs()
     }
     systemProperty("java.io.tmpdir", testTmp.absolutePath)
+    // D47: NoUnrarDependencyTest checks the files a host packages, file-engine's runtime classpath.
+    val runtimeFiles = configurations.runtimeClasspath.get().incoming.files
+    inputs.files(runtimeFiles).withPropertyName("fileEngineRuntimeClasspath").withNormalizer(ClasspathNormalizer::class.java)
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        listOf("-Dks.fileEngine.runtimeClasspath=" + runtimeFiles.files.joinToString(File.pathSeparator) { it.absolutePath })
+    })
 }
 
 // The macOS PDF helper (native/pdf/ks_pdf_mac.c): a small program against the OS's own

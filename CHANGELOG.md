@@ -17,6 +17,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ### Changed
 
+- **The file engine takes the archive engine without UnRAR (D47, AST-040 step 2, `kotlin/file-engine/`):** `com.ks:file-engine` depends on the capability `com.ks:archive-engine-no-unrar`, so its hosts (KS StreamFlix desktop, server, phone and TV) package no native UnRAR library (about 326 KB on Apple silicon). Through `FileEngine`, RAR is reported as not extractable and a RAR input returns `ArchiveError.NativeLibraryUnavailable`; ZIP, CBZ, 7z and TAR are unchanged. Only ZipExtractor takes the full `com.ks:archive-engine`; an app must not take both. `NoUnrarDependencyTest` checks the resolved runtime classpath.
 - **The document path reads ZIPs only through the bounded reader (AST-039, `kotlin/file-engine/`):** `FileTypeDetector` tells DOCX/XLSX from other ZIPs with `BoundedZipReader` instead of `ArchiveEngine.list` behind `runBlocking`; the OOXML reader detects its container with `ArchiveDetector`. Same results; checked on the compiled classes.
 
 ### Fixed
