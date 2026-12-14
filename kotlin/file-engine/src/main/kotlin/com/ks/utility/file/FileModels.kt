@@ -85,6 +85,12 @@ sealed interface FileEngineError {
     data class ArchiveFailure(
         val error: ArchiveError,
     ) : FileEngineError
+
+    /** A PDF could not be opened or rendered (`com.ks.utility.file.pdf`). */
+    data class PdfFailure(
+        val reason: com.ks.utility.file.pdf.PdfFailureReason,
+        val detail: String,
+    ) : FileEngineError
 }
 
 /** Result wrapper returned by `file-engine` operations. */
