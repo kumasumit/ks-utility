@@ -91,6 +91,19 @@ function runOnce(cmd, args) {
   });
 }
 
+/**
+ * The retry's arguments: for Gradle, --stacktrace (the plain "Plugin ... was not found" hides its
+ * cause) and --refresh-dependencies (a missing or failed lookup Gradle cached, or a cache restored
+ * from another run, is asked of the repositories again; every file is still verified).
+ */
+export function retryArgs(cmd, args) {
+  if (!/(^|[\\/])gradlew?(\.bat)?$/.test(cmd)) return args;
+  const out = [...args];
+  if (!out.some((a) => /^(--stacktrace|--full-stacktrace|-s|-S)$/.test(a))) out.push("--stacktrace");
+  if (!out.includes("--refresh-dependencies")) out.push("--refresh-dependencies");
+  return out;
+}
+
 export async function run({ label, logDir, cmd, args, pause = 20, now = () => Date.now(), sleep = (s) => new Promise((r) => setTimeout(r, s * 1000)), runner = runOnce, cand = candidate }) {
   mkdirSync(logDir, { recursive: true });
   const record = (o) => appendFileSync(join(logDir, "attempts.jsonl"), `${JSON.stringify({ label, ...o })}\n`);
@@ -98,7 +111,7 @@ export async function run({ label, logDir, cmd, args, pause = 20, now = () => Da
   for (;;) {
     const before = cand();
     const started = now();
-    const { code, log } = await runner(cmd, args);
+    const { code, log } = await runner(cmd, attempt === 1 ? args : retryArgs(cmd, args));
     const seconds = Math.round((now() - started) / 1000);
     const file = join(logDir, `${label}-attempt${attempt}.log`);
     writeFileSync(file, scrub(log));
@@ -113,7 +126,7 @@ export async function run({ label, logDir, cmd, args, pause = 20, now = () => Da
       else console.log(`::notice::${label}: not retried: ${verdict.reason}.`);
       return code;
     }
-    console.log(`::warning::${label}: ${verdict.reason} (${evidenceLine(log) || "see the log"}); one retry in ${pause} s. The first log is kept as ${label}-attempt1.log.`);
+    console.log(`::warning::${label}: ${verdict.reason} (${evidenceLine(log) || "see the log"}); one retry in ${pause} s, with --stacktrace --refresh-dependencies for Gradle. The first log is kept as ${label}-attempt1.log.`);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- Retry: ${label} failed resolving a dependency on an unchanged candidate; retried once.\n`);
     await sleep(pause);
     attempt += 1;

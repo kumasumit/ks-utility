@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore: a plain .mjs tool
-import { MAX_ATTEMPTS, decide, evidenceLine, run, scrub } from "../tools/gradle-retry.mjs";
+import { MAX_ATTEMPTS, decide, evidenceLine, retryArgs, run, scrub } from "../tools/gradle-retry.mjs";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/gradle-retry/${name}`, import.meta.url), "utf8");
 const same = { head: "a".repeat(40), tracked: "" };
@@ -102,4 +102,16 @@ test("the command line runs a real command through bash and returns its code", {
   assert.equal(readFileSync(join(dir, "count"), "utf8").trim(), "2");
   const bad = spawnSync("node", [tool, "--label", "t"], { encoding: "utf8" });
   assert.equal(bad.status, 2);
+});
+
+test("the Gradle retry asks again with --stacktrace --refresh-dependencies; other commands unchanged", async () => {
+  assert.deepEqual(retryArgs("./gradlew", ["build"]), ["build", "--stacktrace", "--refresh-dependencies"]);
+  assert.deepEqual(retryArgs("./gradlew", ["build", "-s", "--refresh-dependencies"]), ["build", "-s", "--refresh-dependencies"]);
+  assert.deepEqual(retryArgs("gradlew.bat", ["x"]), ["x", "--stacktrace", "--refresh-dependencies"]);
+  assert.deepEqual(retryArgs("npm", ["ci"]), ["ci"]);
+  const seen: string[][] = [];
+  const dir = mkdtempSync(join(tmpdir(), "ks-retry-args-"));
+  const log = readFileSync(new URL("./fixtures/gradle-retry/plugin-not-found.log", import.meta.url), "utf8");
+  await run({ label: "x", logDir: dir, cmd: "./gradlew", args: ["build"], pause: 0, sleep: async () => {}, cand: () => "same", runner: async (_c: string, a: string[]) => { seen.push(a); return { code: 1, log }; } });
+  assert.deepEqual(seen, [["build"], ["build", "--stacktrace", "--refresh-dependencies"]]);
 });
