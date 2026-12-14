@@ -46,6 +46,8 @@ npm test                                       # TypeScript (Node's built-in tes
 npm run check:lang                             # language files: shared catalogue and term list
 (cd kotlin/playback-engine && ./gradlew apiCheck desktopTest assemble)  # the playback engine
 (cd kotlin/archive-engine && ./gradlew apiCheck test assemble)          # the archive engine
+(cd kotlin/file-engine && ./gradlew apiCheck test assemble)             # the file engine (PDF renders for real on macOS/Windows)
+(cd kotlin/file-engine-android && ./gradlew assemble lint)              # its Android PDF renderer (needs the Android SDK)
 ./gradlew -p ks-utility/kotlin test            # Kotlin, from a Kotlin app that has this repo as a submodule
 ```
 

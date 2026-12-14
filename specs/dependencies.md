@@ -1,7 +1,7 @@
 ---
 type: Policy
 title: Dependencies
-description: Utilities use only the standard library, with named exceptions (the playback engine, the shared player screen, the archive engine, the file engine built on it, and Ed25519 verification for signed updates in Rust).
+description: Utilities use only the standard library, with named exceptions (the playback engine, the shared player screen, the archive engine, the file engine built on it with PDF through the OS renderers, and Ed25519 verification for signed updates in Rust).
 tags: [dependencies, policy]
 ---
 
@@ -24,6 +24,8 @@ tags: [dependencies, policy]
 
 ## The file engine
 `kotlin/file-engine` is a standalone plain Kotlin/JVM module (`com.ks:file-engine`, package `com.ks.utility.file`) providing magic-byte/extension file detection, safe read-only document parsers (`TXT`, `MD`, `CSV`, `DOCX`, `XLSX`), legacy `.doc`/`.xls` OLE2 detection, seekable chunked AES-256-GCM storage (`KSENC1`), symlink-loop-safe traversal, and atomic writes ([File engine](file-engine.md)). It adds **zero new third-party dependencies**: it uses only the JDK 17 standard library (including `javax.crypto` and hardened SAX XML parsing from `javax.xml.parsers`, which Android also ships; never StAX), `kotlin-stdlib`, `kotlinx-coroutines-core` (`1.11.0`, matching `archive-engine`), and `com.ks:archive-engine` via `includeBuild("../archive-engine")` for safe `.zip`/OOXML extraction and archive delegation.
+
+PDF adds **no library** (owner-approved HomeHub plan, "PDF uses OS renderers (no PDF library)"): it uses each OS's own renderer, macOS CoreGraphics/ImageIO through a small C helper built with the Mac's `clang` at build time, Windows `Windows.Data.Pdf` through the Windows PowerShell that ships with Windows, and Android's `android.graphics.pdf.PdfRenderer` in the small Android library `kotlin/file-engine-android` (`com.ks:file-engine-android`). That module's only dependency is `com.ks:file-engine`; it builds with the Android Gradle plugin and the Kotlin Gradle plugin at the versions `playback-engine` and `file-engine` already use (build tools, not shipped code). Nothing is installed on the user's machine.
 
 ## Ed25519 verification for signed updates (Rust)
 The owner, 2026-12-04: the Rust part may use `ed25519-dalek` to check the suite's update signature ([signed updates](app-update.md#signed-updates)), so the Tauri apps install Mac updates in place as the Kotlin apps do. The Kotlin part uses the JDK's own Ed25519 and needs nothing. The plan is [Rust signed updates](plan-rust-signed-update.md).

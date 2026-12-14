@@ -89,6 +89,7 @@ test("file-engine reuses archive-engine's warm UnRAR native cache key on all OS 
   const file = read("file-engine.yml");
   const expectedKey = "archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('kotlin/archive-engine/native/**', 'kotlin/archive-engine/build.gradle.kts') }}";
   assert.equal(archive.split(expectedKey).length - 1, 3);
-  assert.equal(file.split(expectedKey).length - 1, 3);
+  // Linux, Android (file-engine-android builds file-engine and so archive-engine), macOS, Windows.
+  assert.equal(file.split(expectedKey).length - 1, 4);
   assert.doesNotMatch(file, /file-engine-unrar-/);
 });

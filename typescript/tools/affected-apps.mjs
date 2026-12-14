@@ -73,7 +73,7 @@ export function appsForPath(rawPath) {
     return ARCHIVE_APPS;
   }
   // File engine: only apps that include it.
-  if (p.startsWith("kotlin/file-engine/") || p === ".github/workflows/file-engine.yml") {
+  if (p.startsWith("kotlin/file-engine/") || p.startsWith("kotlin/file-engine-android/") || p === ".github/workflows/file-engine.yml") {
     return FILE_APPS;
   }
   // Kotlin standard-library helpers, desktop shrinking/CDS helpers, Kotlin release workflow.

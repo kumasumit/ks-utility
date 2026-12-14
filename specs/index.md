@@ -27,7 +27,7 @@ okf_version: "0.2"
 
 # File engine
 
-* [File engine](file-engine.md) - The ks-utility module kotlin/file-engine: type detection, safe read-only document parsing (TXT, MD, CSV, DOCX, XLSX), legacy DOC/XLS rejection, seekable chunked AES-256-GCM store, and archive delegation.
+* [File engine](file-engine.md) - The ks-utility module kotlin/file-engine: type detection, safe read-only document parsing (TXT, MD, CSV, DOCX, XLSX), PDF through each OS's own renderer (with kotlin/file-engine-android), legacy DOC/XLS rejection, seekable chunked AES-256-GCM store, and archive delegation.
 
 # Reference
 
@@ -43,7 +43,7 @@ okf_version: "0.2"
 # Policies
 
 * [Rules](rules.md) - What may go into KS Utility and the rules every utility must keep.
-* [Dependencies](dependencies.md) - Utilities use only the standard library, with named exceptions (the playback engine, the shared player screen, the archive engine, the file engine built on it, and Ed25519 verification for signed updates in Rust).
+* [Dependencies](dependencies.md) - Utilities use only the standard library, with named exceptions (the playback engine, the shared player screen, the archive engine, the file engine built on it with PDF through the OS renderers, and Ed25519 verification for signed updates in Rust).
 * [Rust signed updates](plan-rust-signed-update.md) - Approved plan: port the Kotlin signed, in-place Mac update to the Rust part and sign SHA256SUMS in the Tauri release workflow.
 * [Theme mode](plan-theme.md) - Approved plan: a shared System, Light and Dark theme choice (Kotlin, TypeScript, Rust) with its text in the shared catalogue.
 * [Languages](languages.md) - Every KS-Suite app supports English and Hindi through KS Utility, may add more languages with KS Utility's own translation tools, and chooses among them by one rule.

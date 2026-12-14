@@ -25,6 +25,7 @@ test("archive-engine changes notify only archive apps", () => {
 
 test("file-engine changes notify only file-engine apps", () => {
   assert.deepEqual(affectedApps(["kotlin/file-engine/build.gradle.kts"]), FILE_APPS);
+  assert.deepEqual(affectedApps(["kotlin/file-engine-android/build.gradle.kts"]), FILE_APPS);
   assert.deepEqual(affectedApps([".github/workflows/file-engine.yml", "specs/log.md"]), FILE_APPS);
   assert.deepEqual(FILE_APPS, ["ks-streamflix"]);
   assert.ok(KOTLIN_APPS.includes("ks-streamflix"));
