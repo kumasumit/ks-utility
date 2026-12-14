@@ -15,9 +15,18 @@ class MediaLimits @JvmOverloads constructor(
     val maxElements: Int = 2_000_000,
     /** The most SeekHeads followed in a Matroska file (chained SeekHeads). */
     val maxSeekHeads: Int = 8,
+    /** The deepest nesting of boxes or elements a parser descends into (real files stay under 12). */
+    val maxNestingDepth: Int = 64,
+    /** The most samples one track's tables may declare (about 90 hours at 60 frames a second). */
+    val maxSampleCount: Long = 20_000_000,
+    /** The most bytes of structures read into memory in one probe, all structures together. */
+    val maxTotalAllocationBytes: Long = 256L * 1024 * 1024,
 ) {
     init {
-        require(maxElementBytes > 0 && maxTracks > 0 && maxElements > 0 && maxSeekHeads > 0) {
+        require(
+            maxElementBytes > 0 && maxTracks > 0 && maxElements > 0 && maxSeekHeads > 0 &&
+                maxNestingDepth > 0 && maxSampleCount > 0 && maxTotalAllocationBytes > 0,
+        ) {
             "limits must be positive"
         }
     }

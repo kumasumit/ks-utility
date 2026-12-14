@@ -21,6 +21,7 @@ import com.ks.utility.media.DolbyVisionConfig
 import com.ks.utility.media.LayoutIssue
 import com.ks.utility.media.MediaError.Reason
 import com.ks.utility.media.MediaInfo
+import com.ks.utility.media.MediaLimits
 import com.ks.utility.media.TrackInfo
 import com.ks.utility.media.TrackType
 import com.ks.utility.media.VideoInfo
@@ -31,6 +32,8 @@ import com.ks.utility.media.fail
 import com.ks.utility.media.internal.Cursor
 import com.ks.utility.media.internal.SourceReader
 import com.ks.utility.media.internal.beUnsigned
+import com.ks.utility.media.internal.checkNesting
+import com.ks.utility.media.internal.checkSamples
 import com.ks.utility.media.internal.fourccAt
 
 /** Reads an MP4, MOV or M4A file's `ftyp`, `moov` and, for fragmented files, its `moof` boxes. */
@@ -71,7 +74,7 @@ internal object Mp4Probe {
             "M4A ", "M4B ", "M4P " -> ContainerFormat.M4A
             else -> ContainerFormat.MP4
         }
-        val parsed = MovieParser(movie, container == ContainerFormat.MOV, reader.limits.maxTracks).parse()
+        val parsed = MovieParser(movie, container == ContainerFormat.MOV, reader.limits).parse()
         if (moofs.isNotEmpty()) Fragments(reader, parsed).read(moofs)
 
         val issues = mutableSetOf<LayoutIssue>()
@@ -226,7 +229,9 @@ internal object Mp4Probe {
     }
 
     /** §8.2 to §8.8: the boxes inside `moov`. */
-    private class MovieParser(private val b: ByteArray, private val quickTime: Boolean, private val maxTracks: Int) {
+    private class MovieParser(private val b: ByteArray, private val quickTime: Boolean, private val limits: MediaLimits) {
+        private val maxTracks = limits.maxTracks
+
         private val movie = Movie()
         private val chapterTracks = mutableSetOf<Long>()
         private var current: Track? = null
@@ -243,7 +248,7 @@ internal object Mp4Probe {
                     }
                     "mvex" -> mvex(s, e)
                     "udta" -> udta(s, e)
-                    "meta" -> meta(s, e)
+                    "meta" -> meta(s, e, depth = 2)
                 }
             }
             for (track in movie.tracks) trimToEdits(track)
@@ -292,12 +297,13 @@ internal object Mp4Probe {
         /** QuickTime user data text (©nam, ©too): 16-bit length, 16-bit language, text. */
         private fun udta(from: Int, to: Int) {
             Boxes.forEachChild(b, from, to) { box ->
+                limits.checkNesting(3, box.start)
                 val s = (box.start + box.headerSize).toInt()
                 val e = box.end.toInt()
                 when (box.type) {
                     "©nam" -> movie.title = movie.title ?: userText(s, e)
                     "©too", "©swr" -> movie.writingApp = movie.writingApp ?: userText(s, e)
-                    "meta" -> meta(s, e)
+                    "meta" -> meta(s, e, depth = 3)
                 }
             }
         }
@@ -310,11 +316,13 @@ internal object Mp4Probe {
         }
 
         /** `meta` with an `ilst` (QuickTime "Metadata Item List"; in MP4 a full box, in QuickTime not). */
-        private fun meta(from: Int, to: Int) {
+        private fun meta(from: Int, to: Int, depth: Int) {
             // A full box in ISO files: its first four octets are version and flags, not a box size.
             val start = if (to - from >= 8 && fourccAt(b, from + 4) == "hdlr") from else from + 4
             val ilst = Boxes.child(b, start, to, "ilst") ?: return
+            limits.checkNesting(depth + 1, ilst.start)
             Boxes.forEachChild(b, (ilst.start + ilst.headerSize).toInt(), ilst.end.toInt()) { item ->
+                limits.checkNesting(depth + 3, item.start) // the item's 'data'
                 val data = Boxes.child(b, (item.start + item.headerSize).toInt(), item.end.toInt(), "data")
                     ?: return@forEachChild
                 val ds = (data.start + data.headerSize).toInt()
@@ -339,6 +347,7 @@ internal object Mp4Probe {
             }
             val t = track ?: return null
             Boxes.forEachChild(b, from, to) { box ->
+                limits.checkNesting(3, box.start)
                 val s = (box.start + box.headerSize).toInt()
                 val e = box.end.toInt()
                 when (box.type) {
@@ -433,6 +442,7 @@ internal object Mp4Probe {
         private fun mdia(t: Track, from: Int, to: Int) {
             var elng: String? = null
             Boxes.forEachChild(b, from, to) { box ->
+                limits.checkNesting(4, box.start)
                 val s = (box.start + box.headerSize).toInt()
                 val e = box.end.toInt()
                 val c = Cursor(b, s, e)
@@ -459,7 +469,10 @@ internal object Mp4Probe {
                         c.skip(4)
                         elng = String(b, c.at, e - c.at, Charsets.US_ASCII).trimEnd('\u0000').ifBlank { null }
                     }
-                    "minf" -> Boxes.child(b, s, e, "stbl")?.let { stbl(t, (it.start + it.headerSize).toInt(), it.end.toInt()) }
+                    "minf" -> Boxes.child(b, s, e, "stbl")?.let {
+                        limits.checkNesting(5, it.start)
+                        stbl(t, (it.start + it.headerSize).toInt(), it.end.toInt())
+                    }
                 }
             }
             elng?.takeIf { it != "und" }?.let { t.language = it }
@@ -479,13 +492,19 @@ internal object Mp4Probe {
 
         private fun stbl(t: Track, from: Int, to: Int) {
             Boxes.forEachChild(b, from, to) { box ->
+                limits.checkNesting(6, box.start)
                 val s = (box.start + box.headerSize).toInt()
                 val e = box.end.toInt()
                 val c = Cursor(b, s, e)
                 when (box.type) {
                     "stsd" -> {
                         c.skip(4)
-                        if (c.u32() > 0) Boxes.header(b, c.at, e)?.let { sampleEntry(t, it) }
+                        if (c.u32() > 0) {
+                            Boxes.header(b, c.at, e)?.let {
+                                limits.checkNesting(7, it.start)
+                                sampleEntry(t, it)
+                            }
+                        }
                     }
                     "stts" -> {
                         t.stts = s
@@ -500,6 +519,7 @@ internal object Mp4Probe {
                             samples += n
                             i++
                         }
+                        limits.checkSamples(samples, box.start)
                         t.sampleTicks = ticks
                         if (t.sampleCount == null) t.sampleCount = samples
                     }
@@ -507,6 +527,7 @@ internal object Mp4Probe {
                         c.skip(4)
                         val fixed = c.u32()
                         val count = c.u32()
+                        limits.checkSamples(count, box.start)
                         t.sampleCount = count
                         t.stsz = s + 4
                         t.sampleBytes = sizes(s + 4, fixed, count)
@@ -515,6 +536,7 @@ internal object Mp4Probe {
                         c.skip(7)
                         val fieldSize = c.u8()
                         val count = c.u32()
+                        limits.checkSamples(count, box.start)
                         t.sampleCount = count
                         var sum = 0L
                         var i = 0L
@@ -572,6 +594,7 @@ internal object Mp4Probe {
             t.height = beUnsigned(b, from + 26, 2).toInt()
             objectType = null
             Boxes.forEachChild(b, from + 78, to) { box ->
+                limits.checkNesting(8, box.start)
                 val s = (box.start + box.headerSize).toInt()
                 val e = box.end.toInt()
                 val payload = { b.copyOfRange(s, e) }
@@ -668,6 +691,7 @@ internal object Mp4Probe {
 
         private fun audioChildren(t: Track, from: Int, to: Int, depth: Int = 0) {
             Boxes.forEachChild(b, from, to) { box ->
+                limits.checkNesting(8 + depth, box.start)
                 val s = (box.start + box.headerSize).toInt()
                 val e = box.end.toInt()
                 when (box.type) {
@@ -771,13 +795,15 @@ internal object Mp4Probe {
         fun read(moofs: List<Box>) {
             for (moof in moofs) {
                 if (moof.dataSize > MAX_MOOF_BYTES) continue
-                val m = reader.readFully(moof.dataStart, moof.dataSize)
+                val m = reader.readFully(moof.dataStart, moof.dataSize, keep = false) // dropped before the next
                 Boxes.forEachChild(m, 0, m.size) { traf ->
-                    if (traf.type == "traf") traf(m, (traf.start + traf.headerSize).toInt(), traf.end.toInt())
+                    reader.limits.checkNesting(2, moof.dataStart + traf.start)
+                    if (traf.type == "traf") traf(m, (traf.start + traf.headerSize).toInt(), traf.end.toInt(), moof.dataStart)
                 }
             }
             for ((id, track) in byId) {
                 val n = counts[id] ?: continue
+                reader.limits.checkSamples((track.sampleCount ?: 0) + n, 0)
                 track.sampleCount = (track.sampleCount ?: 0) + n
                 track.sampleBytes = (track.sampleBytes ?: 0) + (bytes[id] ?: 0)
                 val d = ticks[id] ?: 0
@@ -785,11 +811,12 @@ internal object Mp4Probe {
             }
         }
 
-        private fun traf(m: ByteArray, from: Int, to: Int) {
+        private fun traf(m: ByteArray, from: Int, to: Int, base: Long) {
             var id = -1L
             var defaultDuration = 0L
             var defaultSize = 0L
             Boxes.forEachChild(m, from, to) { box ->
+                reader.limits.checkNesting(3, base + box.start)
                 val c = Cursor(m, (box.start + box.headerSize).toInt(), box.end.toInt())
                 when (box.type) {
                     "tfhd" -> {
@@ -808,6 +835,7 @@ internal object Mp4Probe {
                         c.skip(1)
                         val flags = c.u24()
                         val n = c.u32()
+                        reader.limits.checkSamples((counts[id] ?: 0) + n, base + box.start) // before the loop over them
                         if (flags and 0x01 != 0) c.skip(4)
                         if (flags and 0x04 != 0) c.skip(4)
                         var d = 0L

@@ -52,6 +52,12 @@ object MediaProbe {
             ProbeResult.Success(info)
         } catch (e: MediaParseException) {
             ProbeResult.Failure(MediaError(e.error.reason, e.error.message, container, e.error.position))
+        } catch (e: StackOverflowError) {
+            // A structure deeper than any limit foresaw: reported as over a limit, never a crash.
+            failure(Reason.LIMIT_EXCEEDED, "structures nested too deeply", container)
+        } catch (e: OutOfMemoryError) {
+            // The probe's own allocations are bounded by MediaLimits; this is the last guard at its boundary.
+            failure(Reason.LIMIT_EXCEEDED, "not enough memory for this file's structures", container)
         } catch (e: RuntimeException) {
             // A parser bug must not reach the caller as a crash; it is reported as a damaged file.
             failure(Reason.MALFORMED, "unreadable structure (${e.javaClass.simpleName})", container)

@@ -12,7 +12,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ks_utility::media::{CodecId, ContainerFormat, HdrFormat, MediaError, MediaInfo, Reason, TrackInfo, TrackType, probe_file};
+use ks_utility::media::{
+    ByteSource, CodecId, ContainerFormat, FileSource, HdrFormat, MediaError, MediaInfo, MediaLimits, Reason, TrackInfo, TrackType,
+    probe, probe_file,
+};
 
 fn corpus() -> PathBuf {
     std::env::var_os("MEDIA_FIXTURES_DIR")
@@ -611,4 +614,89 @@ fn bad_input_gives_errors_not_panics() {
         }
     }
     assert_eq!(probe_file(Path::new("/nonexistent/ks-media.mp4")).unwrap_err().reason, Reason::Io);
+}
+
+// ---- Limits (media-core's MediaLimitsTest) ----
+
+fn limited(name: &str, limits: MediaLimits) -> Result<MediaInfo, MediaError> {
+    let mut source = FileSource::open(&committed_corpus().join(name)).unwrap();
+    probe(&mut source, limits)
+}
+
+#[test]
+fn limits_are_enforced() {
+    // issue: KU-064
+    let files = ["mp4-h264-aac-faststart.mp4", "mp4-fragmented.mp4", "mkv-h264-aac-multitrack.mkv", "webm-vp9-opus.webm"];
+    let reason = |name: &str, limits: MediaLimits| limited(name, limits).err().map(|e| e.reason);
+    for name in files {
+        assert!(limited(name, MediaLimits::DEFAULT).is_ok(), "{name}");
+        // MP4: moov 1, trak 2, mdia 3, its children 4, stbl 5. Matroska: Segment's child 2,
+        // TrackEntry 3, its children 4, Video's children 5.
+        assert_eq!(reason(name, MediaLimits { max_nesting_depth: 4, ..MediaLimits::DEFAULT }), Some(Reason::LimitExceeded), "{name}");
+        assert!(limited(name, MediaLimits { max_nesting_depth: 12, ..MediaLimits::DEFAULT }).is_ok(), "{name}");
+        assert_eq!(
+            reason(name, MediaLimits { max_total_allocation_bytes: 64, ..MediaLimits::DEFAULT }),
+            Some(Reason::LimitExceeded),
+            "{name}"
+        );
+    }
+    // The H.264 fixtures hold 12 video samples; the fragmented one declares them in its trun boxes.
+    for name in ["mp4-h264-aac-faststart.mp4", "mp4-fragmented.mp4"] {
+        assert_eq!(reason(name, MediaLimits { max_sample_count: 5, ..MediaLimits::DEFAULT }), Some(Reason::LimitExceeded), "{name}");
+    }
+}
+
+/// A source that claims to be enormous: its first bytes, then zeros.
+struct Huge(Vec<u8>);
+
+impl ByteSource for Huge {
+    fn size(&self) -> Option<u64> {
+        Some(1 << 62)
+    }
+    fn read_at(&mut self, position: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        for (i, b) in buf.iter_mut().enumerate() {
+            *b = self.0.get(position as usize + i).copied().unwrap_or(0);
+        }
+        Ok(buf.len())
+    }
+}
+
+#[test]
+fn an_allocation_the_system_refuses_is_a_limit_result_not_an_abort() {
+    // issue: KU-064
+    // ftyp, then a moov whose 64-bit size claims 2^60 bytes, with every other limit lifted.
+    let mut head = Vec::new();
+    head.extend_from_slice(&[0, 0, 0, 16]);
+    head.extend_from_slice(b"ftypisom\0\0\0\0");
+    head.extend_from_slice(&[0, 0, 0, 1]);
+    head.extend_from_slice(b"moov");
+    head.extend_from_slice(&((1u64 << 60) + 16).to_be_bytes());
+    let limits = MediaLimits { max_element_bytes: u64::MAX, max_total_allocation_bytes: u64::MAX, ..MediaLimits::DEFAULT };
+    let e = probe(&mut Huge(head), limits).unwrap_err();
+    assert_eq!(e.reason, Reason::LimitExceeded, "{e}");
+    assert!(e.message.contains("no memory"), "{e}");
+}
+
+// ---- Fuzz regressions (media-core's FuzzRegressionsTest, over the same files) ----
+
+#[test]
+fn fuzz_regressions_replay() {
+    // Every saved fuzz failure and hand-made seed in media-core's fuzz-regressions directory must
+    // give a result (a panic fails the test) within the time bound. Passes on an empty directory.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kotlin/media-core/src/test/resources/fuzz-regressions");
+    let mut inputs: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries.map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bin")).collect(),
+        Err(_) => Vec::new(),
+    };
+    inputs.sort();
+    for input in inputs {
+        let name = input.file_name().unwrap().to_string_lossy().into_owned();
+        let started = std::time::Instant::now();
+        let result = std::panic::catch_unwind(|| probe_file(&input));
+        let Ok(result) = result else { panic!("{name}: the probe panicked") };
+        assert!(started.elapsed().as_secs() < 10, "{name}: took {:?}", started.elapsed());
+        if let Err(e) = result {
+            assert_ne!(e.reason, Reason::Io, "{name}: {e}");
+        }
+    }
 }

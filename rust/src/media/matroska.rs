@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::codecs;
 use super::ebml::{self, Element};
-use super::error::{MResult, Reason, fail};
+use super::error::{MResult, MediaLimits, Reason, fail};
 use super::mkv_demux::ids::*;
 use super::model::{AudioInfo, CodecId, ColourInfo, ContainerFormat, LayoutIssue, MediaInfo, TrackInfo, TrackType, VideoInfo};
 use super::parameter_sets;
@@ -20,15 +20,6 @@ use super::source::SourceReader;
 /// RFC 9559 element IDs the probe reads beyond those the reader shares (`mkv_demux::ids`).
 const TITLE: u64 = 0x7BA9; // §5.1.2
 const FLAG_FORCED: u64 = 0x55AA; // §5.1.4, default 0
-const DISPLAY_WIDTH: u64 = 0x54B0;
-const DISPLAY_HEIGHT: u64 = 0x54BA;
-const DISPLAY_UNIT: u64 = 0x54B2; // 0 pixels, 3 display aspect ratio
-const COLOUR: u64 = 0x55B0;
-const MATRIX_COEFFICIENTS: u64 = 0x55B1;
-const BITS_PER_CHANNEL: u64 = 0x55B2;
-const RANGE: u64 = 0x55B9; // 1 broadcast (limited), 2 full
-const TRANSFER_CHARACTERISTICS: u64 = 0x55BA;
-const PRIMARIES: u64 = 0x55BB;
 const MAX_CLL: u64 = 0x55BC;
 const MAX_FALL: u64 = 0x55BD;
 const MASTERING_METADATA: u64 = 0x55D0;
@@ -50,7 +41,7 @@ pub(crate) fn probe(reader: &mut SourceReader) -> MResult<MediaInfo> {
         return fail(Reason::Malformed, "no EBML header", 0);
     };
     let Some(header_end) = header.end() else { return fail(Reason::Malformed, "EBML header of unknown size", 0) };
-    let body = reader.read_fully(header.data_start, header.size.unwrap_or(0))?;
+    let body = reader.read_kept(header.data_start, header.size.unwrap_or(0))?;
     let mut doc_type = "matroska".to_string(); // RFC 8794 §11.2.6 has no default
     for (child, end) in ebml::children(&body, 0, body.len()) {
         if child.id == ebml::DOC_TYPE {
@@ -76,6 +67,7 @@ pub(crate) fn probe(reader: &mut SourceReader) -> MResult<MediaInfo> {
     let mut writing_app: Option<String> = None;
     if let Some(info) = &walk.info {
         for (child, end) in ebml::children(info, 0, info.len()) {
+            reader.limits.check_nesting(3, child.start)?;
             let from = child.data_start as usize;
             match child.id {
                 TIMESTAMP_SCALE => {
@@ -94,17 +86,18 @@ pub(crate) fn probe(reader: &mut SourceReader) -> MResult<MediaInfo> {
         .filter(|d| *d > 0.0 && d.is_finite())
         .map(|d| (d * timestamp_scale as f64 / 1000.0).round() as i64);
 
-    let tags = Tags::parse(&walk.tags);
+    let tags = Tags::parse(&walk.tags, &reader.limits)?;
     let mut tracks = Vec::new();
     let mut encrypted = false;
     for (entry, end) in ebml::children(&tracks_bytes, 0, tracks_bytes.len()) {
         if entry.id != TRACK_ENTRY {
             continue;
         }
+        reader.limits.check_nesting(3, entry.start)?;
         if tracks.len() >= reader.limits.max_tracks {
             return fail(Reason::LimitExceeded, format!("more than {} tracks", reader.limits.max_tracks), entry.start);
         }
-        if let Some(track) = TrackParser::new(&tracks_bytes, entry.data_start as usize, end).parse(&tags) {
+        if let Some(track) = TrackParser::new(&tracks_bytes, entry.data_start as usize, end, &reader.limits).parse(&tags)? {
             encrypted |= track.encrypted;
             tracks.push(track);
         }
@@ -266,6 +259,7 @@ impl Walk {
         let mut at = from;
         while at < self.segment_end {
             let Some(element) = ebml::header_at(reader, at)? else { return Ok(()) };
+            reader.limits.check_nesting(2, at)?;
             match element.id {
                 CLUSTER => {
                     if self.first_cluster.is_none() {
@@ -307,7 +301,7 @@ impl Walk {
 
     fn read_seek_head(&mut self, reader: &mut SourceReader, element: &Element, chained: bool) -> MResult<()> {
         self.saw_seek_head = true;
-        let body = reader.read_fully(element.data_start, element.size.unwrap_or(0))?;
+        let body = reader.read_kept(element.data_start, element.size.unwrap_or(0))?;
         for (id, position) in seeks(&body) {
             let Some(at) = self.segment_start.checked_add(position) else { continue };
             match id {
@@ -329,7 +323,7 @@ impl Walk {
     fn load(&mut self, reader: &mut SourceReader, element: &Element) -> MResult<()> {
         let Some(size) = element.size else { return Ok(()) };
         self.loaded_at.insert(element.start);
-        let body = reader.read_fully(element.data_start, size)?;
+        let body = reader.read_kept(element.data_start, size)?;
         match element.id {
             INFO if self.info.is_none() => self.info = Some(body),
             TRACKS if self.tracks.is_none() => self.tracks = Some(body),
@@ -373,7 +367,7 @@ struct Tags {
 }
 
 impl Tags {
-    fn parse(elements: &[Vec<u8>]) -> Tags {
+    fn parse(elements: &[Vec<u8>], limits: &MediaLimits) -> MResult<Tags> {
         let mut by_track: HashMap<u64, HashMap<String, String>> = HashMap::new();
         let mut global = HashMap::new();
         for bytes in elements {
@@ -381,12 +375,15 @@ impl Tags {
                 if tag.id != TAG {
                     continue;
                 }
+                limits.check_nesting(3, tag.start)?;
                 let mut uids = Vec::new();
                 let mut simple: Vec<(String, String)> = Vec::new();
                 for (child, end) in ebml::children(bytes, tag.data_start as usize, tag_end) {
+                    limits.check_nesting(4, child.start)?;
                     match child.id {
                         TARGETS => {
                             for (t, t_end) in ebml::children(bytes, child.data_start as usize, end) {
+                                limits.check_nesting(5, t.start)?;
                                 if t.id == TAG_TRACK_UID
                                     && let Some(uid) = ebml::unsigned(bytes, t.data_start as usize, t_end).filter(|&u| u != 0)
                                 {
@@ -398,6 +395,7 @@ impl Tags {
                             let mut name = None;
                             let mut value = None;
                             for (s, s_end) in ebml::children(bytes, child.data_start as usize, end) {
+                                limits.check_nesting(5, s.start)?;
                                 if s.id == TAG_NAME {
                                     name = Some(ebml::string(bytes, s.data_start as usize, s_end));
                                 }
@@ -429,7 +427,7 @@ impl Tags {
                 }
             }
         }
-        Tags { by_track, global }
+        Ok(Tags { by_track, global })
     }
 }
 
@@ -450,9 +448,10 @@ fn clamp_u32(v: Option<u64>) -> Option<u32> {
 }
 
 impl VideoFields {
-    fn parse(b: &[u8], from: usize, to: usize) -> VideoFields {
+    fn parse(b: &[u8], from: usize, to: usize, limits: &MediaLimits) -> MResult<VideoFields> {
         let mut v = VideoFields::default();
         for (c, end) in ebml::children(b, from, to) {
+            limits.check_nesting(5, c.start)?;
             let s = c.data_start as usize;
             match c.id {
                 PIXEL_WIDTH => v.width = clamp_u32(ebml::unsigned(b, s, end)),
@@ -460,14 +459,14 @@ impl VideoFields {
                 DISPLAY_WIDTH => v.display_width = ebml::unsigned(b, s, end),
                 DISPLAY_HEIGHT => v.display_height = ebml::unsigned(b, s, end),
                 DISPLAY_UNIT => v.display_unit = ebml::unsigned(b, s, end).unwrap_or(0),
-                COLOUR => v.colour = Some(Self::colour(b, s, end, &mut v.bits_per_channel)),
+                COLOUR => v.colour = Some(Self::colour(b, s, end, &mut v.bits_per_channel, limits)?),
                 _ => {}
             }
         }
-        v
+        Ok(v)
     }
 
-    fn colour(b: &[u8], from: usize, to: usize, bits: &mut Option<u64>) -> ColourInfo {
+    fn colour(b: &[u8], from: usize, to: usize, bits: &mut Option<u64>, limits: &MediaLimits) -> MResult<ColourInfo> {
         let mut c = ColourInfo {
             primaries: None,
             transfer: None,
@@ -479,6 +478,7 @@ impl VideoFields {
         };
         let mut range = None;
         for (e, end) in ebml::children(b, from, to) {
+            limits.check_nesting(6, e.start)?;
             let s = e.data_start as usize;
             let value = clamp_u32(ebml::unsigned(b, s, end));
             match e.id {
@@ -507,7 +507,7 @@ impl VideoFields {
             Some(2) => Some(true),
             _ => None,
         };
-        c
+        Ok(c)
     }
 }
 
@@ -520,11 +520,12 @@ struct AudioFields {
 }
 
 impl AudioFields {
-    fn parse(b: &[u8], from: usize, to: usize) -> AudioFields {
+    fn parse(b: &[u8], from: usize, to: usize, limits: &MediaLimits) -> MResult<AudioFields> {
         let mut a = AudioFields::default();
         let mut output = None;
         let mut sampling = None;
         for (c, end) in ebml::children(b, from, to) {
+            limits.check_nesting(5, c.start)?;
             let s = c.data_start as usize;
             match c.id {
                 SAMPLING_FREQUENCY => sampling = ebml::float(b, s, end),
@@ -536,7 +537,7 @@ impl AudioFields {
         }
         // OutputSamplingFrequency is the real rate for SBR (HE-AAC) streams.
         a.rate = output.or(sampling).filter(|r| *r > 0.0 && r.is_finite()).map(|r| r.round() as i64 as u32);
-        a
+        Ok(a)
     }
 }
 
@@ -545,14 +546,15 @@ struct TrackParser<'b> {
     b: &'b [u8],
     from: usize,
     to: usize,
+    limits: &'b MediaLimits,
 }
 
 impl<'b> TrackParser<'b> {
-    fn new(b: &'b [u8], from: usize, to: usize) -> Self {
-        TrackParser { b, from, to }
+    fn new(b: &'b [u8], from: usize, to: usize, limits: &'b MediaLimits) -> Self {
+        TrackParser { b, from, to, limits }
     }
 
-    fn parse(&self, tags: &Tags) -> Option<TrackInfo> {
+    fn parse(&self, tags: &Tags) -> MResult<Option<TrackInfo>> {
         let b = self.b;
         let mut number = None;
         let mut uid = None;
@@ -570,6 +572,7 @@ impl<'b> TrackParser<'b> {
         let mut video = None;
         let mut audio = None;
         for (c, end) in ebml::children(b, self.from, self.to) {
+            self.limits.check_nesting(4, c.start)?;
             let s = c.data_start as usize;
             match c.id {
                 TRACK_NUMBER => number = ebml::unsigned(b, s, end),
@@ -583,17 +586,20 @@ impl<'b> TrackParser<'b> {
                 LANGUAGE_BCP47 => language_bcp47 = blank_none(ebml::string(b, s, end)),
                 CODEC_ID => codec_id = ebml::string(b, s, end),
                 CODEC_PRIVATE => codec_private = Some(b[s..end].to_vec()),
-                VIDEO => video = Some(VideoFields::parse(b, s, end)),
-                AUDIO => audio = Some(AudioFields::parse(b, s, end)),
-                CONTENT_ENCODINGS => encrypted = encrypted || self.is_encrypted(s, end),
+                VIDEO => video = Some(VideoFields::parse(b, s, end, self.limits)?),
+                AUDIO => audio = Some(AudioFields::parse(b, s, end, self.limits)?),
+                CONTENT_ENCODINGS => {
+                    let found = self.is_encrypted(s, end)?;
+                    encrypted = encrypted || found;
+                }
                 BLOCK_ADDITION_MAPPING
                     if dolby_vision.is_none() => {
-                        dolby_vision = self.dolby_vision_mapping(s, end);
+                        dolby_vision = self.dolby_vision_mapping(s, end)?;
                     }
                 _ => {}
             }
         }
-        let id = number?;
+        let Some(id) = number else { return Ok(None) };
         let codec = codecs::matroska(&codec_id, codec_private.as_deref());
         let kind = match track_type {
             Some(1) => TrackType::Video,
@@ -615,7 +621,7 @@ impl<'b> TrackParser<'b> {
             let depth = a.bit_depth.filter(|_| matches!(codec, CodecId::Pcm | CodecId::Flac | CodecId::Alac));
             AudioInfo { sample_rate: Some(a.rate.unwrap_or(8000)), channels: Some(a.channels.unwrap_or(1)), bit_depth: depth }
         });
-        Some(TrackInfo {
+        Ok(Some(TrackInfo {
             id,
             kind,
             codec,
@@ -631,18 +637,20 @@ impl<'b> TrackParser<'b> {
             encrypted,
             video,
             audio,
-        })
+        }))
     }
 
     /// RFC 9559: a ContentEncoding of type 1, or with a ContentEncryption, encrypts the samples.
-    fn is_encrypted(&self, from: usize, to: usize) -> bool {
+    fn is_encrypted(&self, from: usize, to: usize) -> MResult<bool> {
         let b = self.b;
         let mut found = false;
         for (enc, end) in ebml::children(b, from, to) {
+            self.limits.check_nesting(5, enc.start)?;
             if enc.id != CONTENT_ENCODING {
                 continue;
             }
             for (c, c_end) in ebml::children(b, enc.data_start as usize, end) {
+                self.limits.check_nesting(6, c.start)?;
                 if c.id == CONTENT_ENCRYPTION {
                     found = true;
                 }
@@ -651,15 +659,16 @@ impl<'b> TrackParser<'b> {
                 }
             }
         }
-        found
+        Ok(found)
     }
 
     /// RFC 9559: a BlockAdditionMapping whose BlockAddIDType is a Dolby Vision configuration.
-    fn dolby_vision_mapping(&self, from: usize, to: usize) -> Option<Vec<u8>> {
+    fn dolby_vision_mapping(&self, from: usize, to: usize) -> MResult<Option<Vec<u8>>> {
         let b = self.b;
         let mut kind = None;
         let mut extra = None;
         for (c, end) in ebml::children(b, from, to) {
+            self.limits.check_nesting(5, c.start)?;
             let s = c.data_start as usize;
             if c.id == BLOCK_ADD_ID_TYPE {
                 kind = ebml::unsigned(b, s, end);
@@ -668,7 +677,7 @@ impl<'b> TrackParser<'b> {
                 extra = Some(b[s..end].to_vec());
             }
         }
-        extra.filter(|_| kind.is_some_and(codecs::is_dolby_vision_block_add_type))
+        Ok(extra.filter(|_| kind.is_some_and(codecs::is_dolby_vision_block_add_type)))
     }
 }
 

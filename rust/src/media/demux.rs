@@ -65,6 +65,40 @@ pub(crate) struct DemuxTrack {
     pub bits_per_sample: u32,
     /// Opus and AAC: the samples of decoder delay to cut at the start (an edit list or CodecDelay), if known.
     pub priming_samples: Option<u64>,
+    /// Video: the colour the container states (MP4 `colr`, Matroska Colour), if any.
+    pub colour: Option<VideoColour>,
+    /// Video: the pixel aspect ratio (horizontal, vertical) when the container states one that is
+    /// not square (MP4 `pasp`, Matroska DisplayWidth and DisplayHeight).
+    pub pixel_aspect: Option<(u32, u32)>,
+}
+
+/// The H.273 colour code points a container states for a video track (`None`: not stated).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct VideoColour {
+    pub primaries: Option<u8>,
+    pub transfer: Option<u8>,
+    pub matrix: Option<u8>,
+    pub full_range: Option<bool>,
+}
+
+impl VideoColour {
+    /// Whether it states anything at all.
+    pub fn is_stated(&self) -> bool {
+        self.primaries.is_some() || self.transfer.is_some() || self.matrix.is_some() || self.full_range.is_some()
+    }
+}
+
+/// `h`:`v` in lowest terms, or `None` for a square or meaningless ratio.
+pub(crate) fn pixel_aspect(h: u64, v: u64) -> Option<(u32, u32)> {
+    if h == 0 || v == 0 || h == v {
+        return None;
+    }
+    let (mut a, mut b) = (h, v);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let (h, v) = (h / a, v / a);
+    (h <= u32::MAX as u64 && v <= u32::MAX as u64).then_some((h as u32, v as u32))
 }
 
 /// One coded frame (or audio access unit) with its bytes.

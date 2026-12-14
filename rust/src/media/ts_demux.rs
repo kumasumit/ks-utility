@@ -1337,6 +1337,8 @@ fn base_track(kind: TrackType, codec: CodecId, config: CodecConfig, timescale: u
         channels: 0,
         bits_per_sample: 0,
         priming_samples: None,
+        colour: None,
+        pixel_aspect: None,
     }
 }
 

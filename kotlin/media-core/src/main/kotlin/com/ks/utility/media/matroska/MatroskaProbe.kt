@@ -12,6 +12,7 @@ import com.ks.utility.media.ContainerFormat
 import com.ks.utility.media.LayoutIssue
 import com.ks.utility.media.MediaError.Reason
 import com.ks.utility.media.MediaInfo
+import com.ks.utility.media.MediaLimits
 import com.ks.utility.media.MediaParseException
 import com.ks.utility.media.TrackInfo
 import com.ks.utility.media.TrackType
@@ -23,6 +24,7 @@ import com.ks.utility.media.ebml.Ebml
 import com.ks.utility.media.ebml.EbmlElement
 import com.ks.utility.media.fail
 import com.ks.utility.media.internal.SourceReader
+import com.ks.utility.media.internal.checkNesting
 import kotlin.math.roundToLong
 
 /** Reads a Matroska or WebM file's EBML header, Info, Tracks and Tags, wherever they stand. */
@@ -56,6 +58,7 @@ internal object MatroskaProbe {
         var writingApp: String? = null
         if (info != null) {
             Ebml.forEachChild(info, 0, info.size) { child, end ->
+                reader.limits.checkNesting(3, child.start)
                 val from = child.dataStart.toInt()
                 when (child.id) {
                     MatroskaIds.TIMESTAMP_SCALE -> Ebml.unsigned(info, from, end)?.takeIf { it > 0 }?.let { timestampScale = it }
@@ -67,13 +70,14 @@ internal object MatroskaProbe {
         }
         val durationUs = duration?.takeIf { it > 0 && it.isFinite() }?.let { (it * timestampScale / 1000.0).roundToLong() }
 
-        val tags = Tags.parse(walk.tags)
+        val tags = Tags.parse(walk.tags, reader.limits)
         val tracks = mutableListOf<TrackInfo>()
         var encrypted = false
         Ebml.forEachChild(tracksBytes, 0, tracksBytes.size) { entry, end ->
             if (entry.id != MatroskaIds.TRACK_ENTRY) return@forEachChild
+            reader.limits.checkNesting(3, entry.start)
             if (tracks.size >= reader.limits.maxTracks) fail(Reason.LIMIT_EXCEEDED, "more than ${reader.limits.maxTracks} tracks", entry.start)
-            val track = TrackParser(tracksBytes, entry.dataStart.toInt(), end).parse(tags)
+            val track = TrackParser(tracksBytes, entry.dataStart.toInt(), end, reader.limits).parse(tags)
             if (track != null) {
                 encrypted = encrypted || track.encrypted
                 tracks += track
@@ -179,6 +183,7 @@ internal object MatroskaProbe {
             var at = from
             while (at < segmentEnd) {
                 val element = Ebml.header(reader, at) ?: return
+                reader.limits.checkNesting(2, at)
                 when (element.id) {
                     MatroskaIds.CLUSTER -> {
                         if (firstCluster == null) {
@@ -228,17 +233,20 @@ internal object MatroskaProbe {
     /** The Tags elements' simple tags: per TrackUID, and for the whole file. */
     private class Tags(val byTrack: Map<Long, Map<String, String>>, val global: Map<String, String>) {
         companion object {
-            fun parse(elements: List<ByteArray>): Tags {
+            fun parse(elements: List<ByteArray>, limits: MediaLimits): Tags {
                 val byTrack = mutableMapOf<Long, MutableMap<String, String>>()
                 val global = mutableMapOf<String, String>()
                 for (bytes in elements) {
                     Ebml.forEachChild(bytes, 0, bytes.size) { tag, tagEnd ->
                         if (tag.id != MatroskaIds.TAG) return@forEachChild
+                        limits.checkNesting(3, tag.start)
                         val trackUids = mutableListOf<Long>()
                         val simple = mutableMapOf<String, String>()
                         Ebml.forEachChild(bytes, tag.dataStart.toInt(), tagEnd) { child, end ->
+                            limits.checkNesting(4, child.start)
                             when (child.id) {
                                 MatroskaIds.TARGETS -> Ebml.forEachChild(bytes, child.dataStart.toInt(), end) { t, tEnd ->
+                                    limits.checkNesting(5, t.start)
                                     if (t.id == MatroskaIds.TAG_TRACK_UID) {
                                         Ebml.unsigned(bytes, t.dataStart.toInt(), tEnd)?.takeIf { it != 0L }?.let { trackUids += it }
                                     }
@@ -247,6 +255,7 @@ internal object MatroskaProbe {
                                     var name: String? = null
                                     var value: String? = null
                                     Ebml.forEachChild(bytes, child.dataStart.toInt(), end) { s, sEnd ->
+                                        limits.checkNesting(5, s.start)
                                         if (s.id == MatroskaIds.TAG_NAME) name = Ebml.string(bytes, s.dataStart.toInt(), sEnd)
                                         if (s.id == MatroskaIds.TAG_STRING) value = Ebml.string(bytes, s.dataStart.toInt(), sEnd)
                                     }
@@ -272,7 +281,7 @@ internal object MatroskaProbe {
     }
 
     /** One TrackEntry (RFC 9559 §5.1.4). */
-    private class TrackParser(private val b: ByteArray, private val from: Int, private val to: Int) {
+    private class TrackParser(private val b: ByteArray, private val from: Int, private val to: Int, private val limits: MediaLimits) {
         private var number: Long? = null
         private var uid: Long? = null
         private var trackType: Long? = null
@@ -291,6 +300,7 @@ internal object MatroskaProbe {
 
         fun parse(tags: Tags): TrackInfo? {
             Ebml.forEachChild(b, from, to) { c, end ->
+                limits.checkNesting(4, c.start)
                 val s = c.dataStart.toInt()
                 when (c.id) {
                     MatroskaIds.TRACK_NUMBER -> number = Ebml.unsigned(b, s, end)
@@ -304,8 +314,8 @@ internal object MatroskaProbe {
                     MatroskaIds.LANGUAGE_BCP47 -> languageBcp47 = Ebml.string(b, s, end).ifBlank { null }
                     MatroskaIds.CODEC_ID -> codecId = Ebml.string(b, s, end)
                     MatroskaIds.CODEC_PRIVATE -> codecPrivate = b.copyOfRange(s, end)
-                    MatroskaIds.VIDEO -> video = VideoFields.parse(b, s, end)
-                    MatroskaIds.AUDIO -> audio = AudioFields.parse(b, s, end)
+                    MatroskaIds.VIDEO -> video = VideoFields.parse(b, s, end, limits)
+                    MatroskaIds.AUDIO -> audio = AudioFields.parse(b, s, end, limits)
                     MatroskaIds.CONTENT_ENCODINGS -> encrypted = encrypted || isEncrypted(s, end)
                     MatroskaIds.BLOCK_ADDITION_MAPPING -> dolbyVision = dolbyVision ?: dolbyVisionMapping(s, end)
                 }
@@ -387,8 +397,10 @@ internal object MatroskaProbe {
         private fun isEncrypted(from: Int, to: Int): Boolean {
             var found = false
             Ebml.forEachChild(b, from, to) { enc, end ->
+                limits.checkNesting(5, enc.start)
                 if (enc.id != MatroskaIds.CONTENT_ENCODING) return@forEachChild
                 Ebml.forEachChild(b, enc.dataStart.toInt(), end) { c, cEnd ->
+                    limits.checkNesting(6, c.start)
                     if (c.id == MatroskaIds.CONTENT_ENCRYPTION) found = true
                     if (c.id == MatroskaIds.CONTENT_ENCODING_TYPE && Ebml.unsigned(b, c.dataStart.toInt(), cEnd) == 1L) found = true
                 }
@@ -401,6 +413,7 @@ internal object MatroskaProbe {
             var type: Long? = null
             var extra: ByteArray? = null
             Ebml.forEachChild(b, from, to) { c, end ->
+                limits.checkNesting(5, c.start)
                 val s = c.dataStart.toInt()
                 if (c.id == MatroskaIds.BLOCK_ADD_ID_TYPE) type = Ebml.unsigned(b, s, end)
                 if (c.id == MatroskaIds.BLOCK_ADD_ID_EXTRA_DATA) extra = b.copyOfRange(s, end)
@@ -420,9 +433,10 @@ internal object MatroskaProbe {
         var colour: ColourInfo? = null,
     ) {
         companion object {
-            fun parse(b: ByteArray, from: Int, to: Int): VideoFields {
+            fun parse(b: ByteArray, from: Int, to: Int, limits: MediaLimits): VideoFields {
                 val v = VideoFields()
                 Ebml.forEachChild(b, from, to) { c, end ->
+                    limits.checkNesting(5, c.start)
                     val s = c.dataStart.toInt()
                     when (c.id) {
                         MatroskaIds.PIXEL_WIDTH -> v.width = Ebml.unsigned(b, s, end)?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
@@ -430,13 +444,13 @@ internal object MatroskaProbe {
                         MatroskaIds.DISPLAY_WIDTH -> v.displayWidth = Ebml.unsigned(b, s, end)
                         MatroskaIds.DISPLAY_HEIGHT -> v.displayHeight = Ebml.unsigned(b, s, end)
                         MatroskaIds.DISPLAY_UNIT -> v.displayUnit = Ebml.unsigned(b, s, end) ?: 0
-                        MatroskaIds.COLOUR -> v.colour = colour(b, s, end) { v.bitsPerChannel = it }
+                        MatroskaIds.COLOUR -> v.colour = colour(b, s, end, limits) { v.bitsPerChannel = it }
                     }
                 }
                 return v
             }
 
-            private fun colour(b: ByteArray, from: Int, to: Int, bits: (Long) -> Unit): ColourInfo {
+            private fun colour(b: ByteArray, from: Int, to: Int, limits: MediaLimits, bits: (Long) -> Unit): ColourInfo {
                 var primaries: Int? = null
                 var transfer: Int? = null
                 var matrix: Int? = null
@@ -445,6 +459,7 @@ internal object MatroskaProbe {
                 var maxCll: Int? = null
                 var maxFall: Int? = null
                 Ebml.forEachChild(b, from, to) { c, end ->
+                    limits.checkNesting(6, c.start)
                     val s = c.dataStart.toInt()
                     val value = { Ebml.unsigned(b, s, end)?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() }
                     when (c.id) {
@@ -475,11 +490,12 @@ internal object MatroskaProbe {
     /** RFC 9559 Audio. */
     private class AudioFields(var rate: Int? = null, var channels: Int? = null, var bitDepth: Int? = null) {
         companion object {
-            fun parse(b: ByteArray, from: Int, to: Int): AudioFields {
+            fun parse(b: ByteArray, from: Int, to: Int, limits: MediaLimits): AudioFields {
                 val a = AudioFields()
                 var output: Double? = null
                 var sampling: Double? = null
                 Ebml.forEachChild(b, from, to) { c, end ->
+                    limits.checkNesting(5, c.start)
                     val s = c.dataStart.toInt()
                     when (c.id) {
                         MatroskaIds.SAMPLING_FREQUENCY -> sampling = Ebml.float(b, s, end)

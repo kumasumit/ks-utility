@@ -24,13 +24,12 @@
 use std::collections::VecDeque;
 
 use super::boxes::{BoxHeader, child, children, header_at};
-use super::demux::{CodecConfig, DemuxTrack, Demuxer, Packet};
+use super::demux::{CodecConfig, DemuxTrack, Demuxer, Packet, VideoColour, pixel_aspect};
 use super::error::{MResult, MediaError, MediaLimits, Reason, fail};
 use super::model::{CodecId, ContainerFormat, TrackType};
 use super::source::{ByteSource, Cursor, SourceReader, latin1, non_blank, utf8};
 
 /// The most samples one track's tables may declare (or one fragment may hold, see below).
-pub(crate) const MAX_SAMPLES: u64 = 50_000_000;
 /// The most samples one `moof` may describe; they are held in memory until they are read.
 const MAX_FRAGMENT_SAMPLES: usize = 4_000_000;
 
@@ -223,7 +222,7 @@ impl Mp4Demuxer {
                         return Err(MediaError::new(Reason::Malformed, "moov box without a size", Some(h.start))
                             .in_container(container));
                     }
-                    let bytes = reader.read_fully(h.data_start(), h.data_size()).map_err(|e| e.in_container(container))?;
+                    let bytes = reader.read_kept(h.data_start(), h.data_size()).map_err(|e| e.in_container(container))?;
                     moov = Some((h, bytes));
                     break;
                 }
@@ -473,7 +472,7 @@ fn parse_moov(moov: &[u8], limits: &MediaLimits) -> MResult<Parsed> {
         if tracks.len() >= limits.max_tracks {
             return fail(Reason::LimitExceeded, format!("more than {} tracks", limits.max_tracks), h.start);
         }
-        let (track, mut state) = parse_trak(sub(moov, &h), movie_timescale)?;
+        let (track, mut state) = parse_trak(sub(moov, &h), movie_timescale, limits.max_sample_count)?;
         state.trex = trex.iter().find(|(id, _)| *id == state.id).map(|(_, t)| *t).unwrap_or_default();
         tracks.push(track);
         states.push(state);
@@ -484,7 +483,7 @@ fn parse_moov(moov: &[u8], limits: &MediaLimits) -> MResult<Parsed> {
     Ok((tracks, states, mvex.is_some()))
 }
 
-fn parse_trak(trak: &[u8], movie_timescale: u32) -> MResult<(DemuxTrack, TrackState)> {
+fn parse_trak(trak: &[u8], movie_timescale: u32, max_samples: u64) -> MResult<(DemuxTrack, TrackState)> {
     let Some(tkhd) = find(trak, b"tkhd") else { return fail(Reason::Malformed, "track without tkhd", 0) };
     let (version, flags, mut c) = full(tkhd)?;
     let skip = if version == 1 { 16 } else { 8 };
@@ -536,6 +535,8 @@ fn parse_trak(trak: &[u8], movie_timescale: u32) -> MResult<(DemuxTrack, TrackSt
         channels: 0,
         bits_per_sample: 0,
         priming_samples: None,
+        colour: None,
+        pixel_aspect: None,
     };
     let mut tables = Tables::default();
     if let Some(stbl) = stbl {
@@ -546,7 +547,7 @@ fn parse_trak(trak: &[u8], movie_timescale: u32) -> MResult<(DemuxTrack, TrackSt
                 sample_entry(&mut track, &entry.kind, sub(stsd, &entry))?;
             }
         }
-        tables = read_tables(stbl)?;
+        tables = read_tables(stbl, max_samples)?;
     }
     if track.width == 0 && track.kind == TrackType::Video {
         track.width = tkhd_width;
@@ -664,6 +665,19 @@ fn sample_entry(track: &mut DemuxTrack, kind: &[u8; 4], body: &[u8]) -> MResult<
         _ => body.len(),
     };
     let config_of = |name: &[u8; 4]| child(body, boxes_from, body.len(), name).map(|h| sub(body, &h));
+    if track.kind == TrackType::Video {
+        // §12.1.5 `colr` ('nclx'; QuickTime 'nclc' has no range bit) and §12.1.4 `pasp`.
+        if let Some(p) = config_of(b"colr").filter(|p| p.len() >= 10 && (&p[..4] == b"nclx" || &p[..4] == b"nclc")) {
+            let code = |at: usize| u8::try_from(u16::from_be_bytes([p[at], p[at + 1]])).ok().filter(|&v| v != 2);
+            let full_range = (&p[..4] == b"nclx" && p.len() >= 11).then(|| p[10] & 0x80 != 0);
+            track.colour = Some(VideoColour { primaries: code(4), transfer: code(6), matrix: code(8), full_range });
+        }
+        if let Some(p) = config_of(b"pasp").filter(|p| p.len() >= 8) {
+            let h = u32::from_be_bytes([p[0], p[1], p[2], p[3]]);
+            let v = u32::from_be_bytes([p[4], p[5], p[6], p[7]]);
+            track.pixel_aspect = pixel_aspect(h as u64, v as u64);
+        }
+    }
     let (codec, config) = match kind {
         b"avc1" | b"avc3" => (CodecId::H264, config_of(b"avcC").map(|b| CodecConfig::Avc(b.to_vec()))),
         b"hvc1" | b"hev1" => (CodecId::Hevc, config_of(b"hvcC").map(|b| CodecConfig::Hevc(b.to_vec()))),
@@ -794,9 +808,9 @@ pub(crate) fn opus_head(dops: &[u8]) -> MResult<Vec<u8>> {
 }
 
 /// Fails when `count` entries of `size` bytes do not fit in what is left of `c`.
-fn entries_fit(c: &Cursor, count: u32, size: usize, what: &str) -> MResult<()> {
-    if count as u64 > MAX_SAMPLES {
-        return fail(Reason::LimitExceeded, format!("{what} of {count} entries is over {MAX_SAMPLES}"), c.at as u64);
+fn entries_fit(c: &Cursor, count: u32, size: usize, what: &str, max: u64) -> MResult<()> {
+    if count as u64 > max {
+        return fail(Reason::LimitExceeded, format!("{what} of {count} entries is over {max}"), c.at as u64);
     }
     if (count as usize).saturating_mul(size) > c.remaining() {
         return fail(Reason::Malformed, format!("{what} claims {count} entries"), c.at as u64);
@@ -805,18 +819,18 @@ fn entries_fit(c: &Cursor, count: u32, size: usize, what: &str) -> MResult<()> {
 }
 
 /// §8.6-§8.7: the sample tables of one `stbl`.
-fn read_tables(stbl: &[u8]) -> MResult<Tables> {
+fn read_tables(stbl: &[u8], max: u64) -> MResult<Tables> {
     let mut t = Tables::default();
     if let Some(b) = find(stbl, b"stts") {
         let (_, _, mut c) = full(b)?;
         let n = c.u32()?;
-        entries_fit(&c, n, 8, "stts")?;
+        entries_fit(&c, n, 8, "stts", max)?;
         t.stts = (0..n).map(|_| Ok((c.u32()?, c.u32()?))).collect::<MResult<_>>()?;
     }
     if let Some(b) = find(stbl, b"ctts") {
         let (version, _, mut c) = full(b)?;
         let n = c.u32()?;
-        entries_fit(&c, n, 8, "ctts")?;
+        entries_fit(&c, n, 8, "ctts", max)?;
         t.ctts = (0..n)
             .map(|_| {
                 let count = c.u32()?;
@@ -830,13 +844,13 @@ fn read_tables(stbl: &[u8]) -> MResult<Tables> {
     if let Some(b) = find(stbl, b"stss") {
         let (_, _, mut c) = full(b)?;
         let n = c.u32()?;
-        entries_fit(&c, n, 4, "stss")?;
+        entries_fit(&c, n, 4, "stss", max)?;
         t.stss = Some((0..n).map(|_| c.u32()).collect::<MResult<_>>()?);
     }
     if let Some(b) = find(stbl, b"stsc") {
         let (_, _, mut c) = full(b)?;
         let n = c.u32()?;
-        entries_fit(&c, n, 12, "stsc")?;
+        entries_fit(&c, n, 12, "stsc", max)?;
         t.stsc = (0..n)
             .map(|_| {
                 let first = c.u32()?;
@@ -851,10 +865,10 @@ fn read_tables(stbl: &[u8]) -> MResult<Tables> {
         t.constant_size = c.u32()?;
         let n = c.u32()?;
         if t.constant_size == 0 {
-            entries_fit(&c, n, 4, "stsz")?;
+            entries_fit(&c, n, 4, "stsz", max)?;
             t.sizes = (0..n).map(|_| c.u32()).collect::<MResult<_>>()?;
-        } else if n as u64 > MAX_SAMPLES {
-            return fail(Reason::LimitExceeded, format!("{n} samples is over {MAX_SAMPLES}"), 0);
+        } else if n as u64 > max {
+            return fail(Reason::LimitExceeded, format!("{n} samples is over {max}"), 0);
         }
         t.sample_count = n;
     } else if let Some(b) = find(stbl, b"stz2") {
@@ -866,8 +880,8 @@ fn read_tables(stbl: &[u8]) -> MResult<Tables> {
             4 | 8 | 16 => field as u64,
             _ => return fail(Reason::Malformed, format!("stz2 field size {field}"), 0),
         };
-        if n as u64 > MAX_SAMPLES {
-            return fail(Reason::LimitExceeded, format!("{n} samples is over {MAX_SAMPLES}"), 0);
+        if n as u64 > max {
+            return fail(Reason::LimitExceeded, format!("{n} samples is over {max}"), 0);
         }
         if (n as u64 * bits).div_ceil(8) > c.remaining() as u64 {
             return fail(Reason::Malformed, format!("stz2 claims {n} entries"), 0);
@@ -895,12 +909,12 @@ fn read_tables(stbl: &[u8]) -> MResult<Tables> {
     if let Some(b) = find(stbl, b"stco") {
         let (_, _, mut c) = full(b)?;
         let n = c.u32()?;
-        entries_fit(&c, n, 4, "stco")?;
+        entries_fit(&c, n, 4, "stco", max)?;
         t.chunk_offsets = (0..n).map(|_| Ok(c.u32()? as u64)).collect::<MResult<_>>()?;
     } else if let Some(b) = find(stbl, b"co64") {
         let (_, _, mut c) = full(b)?;
         let n = c.u32()?;
-        entries_fit(&c, n, 8, "co64")?;
+        entries_fit(&c, n, 8, "co64", max)?;
         t.chunk_offsets = (0..n).map(|_| c.u64()).collect::<MResult<_>>()?;
     }
     Ok(t)
@@ -1310,12 +1324,13 @@ pub(crate) mod tests {
         stbl.extend_from_slice(&[0; 4]);
         stbl.extend_from_slice(&0u32.to_be_bytes());
         stbl.extend_from_slice(&u32::MAX.to_be_bytes());
-        let e = read_tables(&stbl).err().unwrap();
+        let max = MediaLimits::DEFAULT.max_sample_count;
+        let e = read_tables(&stbl, max).err().unwrap();
         assert_eq!(e.reason, Reason::LimitExceeded);
         // A constant-size stsz over the sample limit.
         stbl[12..16].copy_from_slice(&100u32.to_be_bytes());
         stbl[16..20].copy_from_slice(&60_000_000u32.to_be_bytes());
-        assert_eq!(read_tables(&stbl).err().unwrap().reason, Reason::LimitExceeded);
+        assert_eq!(read_tables(&stbl, max).err().unwrap().reason, Reason::LimitExceeded);
         // stts claiming more entries than its box holds.
         let mut stts = Vec::new();
         stts.extend_from_slice(&24u32.to_be_bytes());
@@ -1323,6 +1338,6 @@ pub(crate) mod tests {
         stts.extend_from_slice(&[0; 4]);
         stts.extend_from_slice(&1000u32.to_be_bytes());
         stts.extend_from_slice(&[0; 8]);
-        assert_eq!(read_tables(&stts).err().unwrap().reason, Reason::Malformed);
+        assert_eq!(read_tables(&stts, max).err().unwrap().reason, Reason::Malformed);
     }
 }

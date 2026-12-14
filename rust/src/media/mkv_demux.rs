@@ -25,7 +25,7 @@
 
 use std::collections::VecDeque;
 
-use super::demux::{CodecConfig, DemuxTrack, Demuxer, Packet};
+use super::demux::{CodecConfig, DemuxTrack, Demuxer, Packet, VideoColour, pixel_aspect};
 use super::ebml::{self, Element, children, float, header_at, string, unsigned, vint_length};
 use super::error::{MResult, MediaError, MediaLimits, Reason, fail};
 use super::model::{CodecId, ContainerFormat, TrackType};
@@ -72,6 +72,15 @@ pub(crate) mod ids {
     pub const VIDEO: u64 = 0xE0;
     pub const PIXEL_WIDTH: u64 = 0xB0;
     pub const PIXEL_HEIGHT: u64 = 0xBA;
+    pub const DISPLAY_WIDTH: u64 = 0x54B0;
+    pub const DISPLAY_HEIGHT: u64 = 0x54BA;
+    pub const DISPLAY_UNIT: u64 = 0x54B2; // 0 pixels, 3 display aspect ratio
+    pub const COLOUR: u64 = 0x55B0;
+    pub const MATRIX_COEFFICIENTS: u64 = 0x55B1;
+    pub const BITS_PER_CHANNEL: u64 = 0x55B2;
+    pub const RANGE: u64 = 0x55B9; // 1 broadcast (limited), 2 full
+    pub const TRANSFER_CHARACTERISTICS: u64 = 0x55BA;
+    pub const PRIMARIES: u64 = 0x55BB;
     pub const AUDIO: u64 = 0xE1;
     pub const SAMPLING_FREQUENCY: u64 = 0xB5;
     pub const OUTPUT_SAMPLING_FREQUENCY: u64 = 0x78B5;
@@ -695,6 +704,8 @@ fn parse_track_entry(bytes: &[u8], from: usize, to: usize, timescale: u32) -> MR
     let mut name = None;
     let mut is_default = true;
     let (mut width, mut height) = (0u32, 0u32);
+    let (mut display_width, mut display_height, mut display_unit) = (None, None, 0u64);
+    let mut colour = VideoColour::default();
     let (mut rate, mut output_rate, mut channels, mut bits) = (8000.0f64, None, 1u64, 0u64);
     let mut encodings: Vec<(u64, u64, u64, u64, Vec<u8>)> = Vec::new();
     let mut default_duration_ns = None;
@@ -718,6 +729,28 @@ fn parse_track_entry(bytes: &[u8], from: usize, to: usize, timescale: u32) -> MR
                     match v.id {
                         PIXEL_WIDTH => width = u32::try_from(uint(vf, v_end)).unwrap_or(0),
                         PIXEL_HEIGHT => height = u32::try_from(uint(vf, v_end)).unwrap_or(0),
+                        DISPLAY_WIDTH => display_width = unsigned(bytes, vf, v_end),
+                        DISPLAY_HEIGHT => display_height = unsigned(bytes, vf, v_end),
+                        DISPLAY_UNIT => display_unit = uint(vf, v_end),
+                        COLOUR => {
+                            for (k, k_end) in children(bytes, vf, v_end) {
+                                // 2 is "unspecified", the schema's default: not stated.
+                                let code = || unsigned(bytes, k.data_start as usize, k_end).and_then(|v| u8::try_from(v).ok()).filter(|&v| v != 2);
+                                match k.id {
+                                    PRIMARIES => colour.primaries = code(),
+                                    TRANSFER_CHARACTERISTICS => colour.transfer = code(),
+                                    MATRIX_COEFFICIENTS => colour.matrix = code(),
+                                    RANGE => {
+                                        colour.full_range = match unsigned(bytes, k.data_start as usize, k_end) {
+                                            Some(1) => Some(false),
+                                            Some(2) => Some(true),
+                                            _ => None,
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -803,6 +836,7 @@ fn parse_track_entry(bytes: &[u8], from: usize, to: usize, timescale: u32) -> MR
         0
     };
     let config = match normalise(&codec_id, private.as_deref()) {
+        Ok(CodecConfig::Vp9(None)) => CodecConfig::Vp9(vpcc_from_features(private.as_deref(), &colour)),
         Ok(config) => config,
         Err(message) => {
             if state.refused.is_none() {
@@ -821,6 +855,18 @@ fn parse_track_entry(bytes: &[u8], from: usize, to: usize, timescale: u32) -> MR
         .or_else(|| Some(language.unwrap_or_else(|| "eng".into())))
         .filter(|l| !l.is_empty() && l != "und");
     let audio = kind == TrackType::Audio;
+    let video = kind == TrackType::Video;
+    // DisplayWidth and DisplayHeight in pixels (0) or as a ratio (3): the pixel aspect ratio is
+    // (DisplayWidth × PixelHeight) : (DisplayHeight × PixelWidth).
+    let pixel_aspect = match (display_width, display_height) {
+        (Some(dw), Some(dh)) if video && matches!(display_unit, 0 | 3) => {
+            match (dw.checked_mul(height as u64), dh.checked_mul(width as u64)) {
+                (Some(h), Some(v)) => pixel_aspect(h, v),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
     let track = DemuxTrack {
         kind,
         codec,
@@ -835,6 +881,8 @@ fn parse_track_entry(bytes: &[u8], from: usize, to: usize, timescale: u32) -> MR
         channels: if audio { u32::try_from(channels).unwrap_or(0) } else { 0 },
         bits_per_sample: if audio { u32::try_from(bits).unwrap_or(0) } else { 0 },
         priming_samples,
+        colour: (video && colour.is_stated()).then_some(colour),
+        pixel_aspect,
     };
     Ok((track, state))
 }
@@ -875,6 +923,44 @@ pub(crate) fn codec_from_id(id: &str) -> CodecId {
         _ if id.starts_with("A_PCM/") => CodecId::Pcm,
         _ => CodecId::Unknown,
     }
+}
+
+/// Matroska Codec Specifications, V_VP9: the CodecPrivate is the WebM "VP9 codec feature
+/// metadata", (ID, length, value) triplets: 1 profile, 2 level, 3 bit depth, 4 chroma subsampling
+/// (the same values as `vpcC`). With all four, a `vpcC` payload (version 1, VP Codec ISO Media
+/// File Format Binding §2.2) carrying them and the Colour element's code points; otherwise
+/// `None`, and the MP4 writer derives one from the first keyframe.
+pub(crate) fn vpcc_from_features(private: Option<&[u8]>, colour: &VideoColour) -> Option<Vec<u8>> {
+    let p = private?;
+    let mut feature = [None::<u8>; 5];
+    let mut at = 0;
+    while at + 2 <= p.len() {
+        let (id, len) = (p[at] as usize, p[at + 1] as usize);
+        let value = p.get(at + 2..at + 2 + len)?;
+        if (1..=4).contains(&id) && len == 1 {
+            feature[id] = Some(value[0]);
+        }
+        at += 2 + len;
+    }
+    let [_, Some(profile), Some(level), Some(bit_depth), Some(chroma)] = feature else { return None };
+    if bit_depth > 15 || chroma > 7 {
+        return None;
+    }
+    let range = colour.full_range == Some(true);
+    Some(vec![
+        1,
+        0,
+        0,
+        0,
+        profile,
+        level,
+        bit_depth << 4 | chroma << 1 | range as u8,
+        colour.primaries.unwrap_or(2),
+        colour.transfer.unwrap_or(2),
+        colour.matrix.unwrap_or(2),
+        0,
+        0, // codecInitializationDataSize: VP9 has none
+    ])
 }
 
 /// The CodecPrivate normalised as [`CodecConfig`] documents, or why it cannot be.

@@ -10,13 +10,16 @@ import java.io.IOException
 /**
  * Reads ranges of a [ByteSource] for the parsers, keeping one window of recent bytes so the many
  * small header reads of a walk cost one read of the source each window. Counts visited structures
- * against [MediaLimits.maxElements].
+ * against [MediaLimits.maxElements] and the bytes of the structures it reads into memory against
+ * [MediaLimits.maxTotalAllocationBytes], before allocating them; the parsers check nesting depth and
+ * sample counts with [checkNesting] and [checkSamples].
  */
 internal class SourceReader(val source: ByteSource, val limits: MediaLimits) {
     val size: Long = source.size
     private var windowStart = 0L
     private var window = ByteArray(0)
     private var visited = 0
+    private var allocated = 0L
 
     /** Counts one more structure visited; fails past the limit. */
     fun visit(position: Long) {
@@ -42,11 +45,22 @@ internal class SourceReader(val source: ByteSource, val limits: MediaLimits) {
         return if (from >= to) ByteArray(0) else window.copyOfRange(from, to)
     }
 
-    /** Exactly [length] bytes at [position], within [MediaLimits.maxElementBytes]; fails when the source ends first. */
-    fun readFully(position: Long, length: Long): ByteArray {
+    /**
+     * Exactly [length] bytes at [position], within [MediaLimits.maxElementBytes]; fails when the
+     * source ends first. Kept structures ([keep], the default) also count towards
+     * [MediaLimits.maxTotalAllocationBytes]; a caller that drops the bytes before its next read
+     * (an MP4 `moof`) passes false.
+     */
+    fun readFully(position: Long, length: Long, keep: Boolean = true): ByteArray {
         if (length < 0) fail(Reason.MALFORMED, "negative length", position)
         if (length > limits.maxElementBytes) {
             fail(Reason.LIMIT_EXCEEDED, "structure of $length bytes is over ${limits.maxElementBytes}", position)
+        }
+        if (keep) {
+            if (length > limits.maxTotalAllocationBytes - allocated) {
+                fail(Reason.LIMIT_EXCEEDED, "structures of more than ${limits.maxTotalAllocationBytes} bytes in all", position)
+            }
+            allocated += length
         }
         val bytes = peek(position, length.toInt())
         if (bytes.size < length) fail(Reason.TRUNCATED, "file ends inside a structure", position)
@@ -100,4 +114,14 @@ internal fun beUnsigned(bytes: ByteArray, at: Int, length: Int): Long {
     var value = 0L
     for (i in at until at + length) value = (value shl 8) or (bytes[i].toLong() and 0xFF)
     return value
+}
+
+/** Fails when a structure at [depth] (1 for a top-level box or a Segment's child) is nested deeper than [MediaLimits.maxNestingDepth]. */
+internal fun MediaLimits.checkNesting(depth: Int, position: Long) {
+    if (depth > maxNestingDepth) fail(Reason.LIMIT_EXCEEDED, "structures nested deeper than $maxNestingDepth", position)
+}
+
+/** Fails when one track's tables declare more than [MediaLimits.maxSampleCount] samples. */
+internal fun MediaLimits.checkSamples(count: Long, position: Long) {
+    if (count < 0 || count > maxSampleCount) fail(Reason.LIMIT_EXCEEDED, "a track of $count samples is over $maxSampleCount", position)
 }

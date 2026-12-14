@@ -31,12 +31,11 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use super::demux::{CodecConfig, DemuxTrack, Demuxer, MuxedTrack};
+use super::demux::{CodecConfig, DemuxTrack, Demuxer, MuxedTrack, VideoColour};
 use super::ebml::{self, id_bytes, size_bytes};
 use super::error::{MResult, MediaError, MediaLimits, Reason};
 use super::mkv_demux::ids::*;
 use super::model::{CodecId, TrackType};
-use super::mp4_demux::MAX_SAMPLES;
 
 /// Nanoseconds per tick: ticks are milliseconds.
 const TIMESTAMP_SCALE_NS: u64 = 1_000_000;
@@ -180,8 +179,8 @@ pub(crate) fn write(inputs: &mut [Box<dyn Demuxer>], output: &Path, limits: &Med
                 return Err(MediaError::new(Reason::Malformed, "packet of an unknown track", None));
             }
             let o = &mut outs[base + p.track];
-            if o.samples.len() as u64 >= MAX_SAMPLES {
-                return limit(format!("track of more than {MAX_SAMPLES} samples"));
+            if o.samples.len() as u64 >= limits.max_sample_count {
+                return limit(format!("track of more than {} samples", limits.max_sample_count));
             }
             // Block sizes stay well inside 32 bits, with room for the block header.
             let Some(size) = u32::try_from(p.data.len()).ok().filter(|s| *s < u32::MAX - 64) else {
@@ -360,6 +359,31 @@ fn is_iso_cue(data: &[u8]) -> bool {
     data.len() >= 8 && matches!(&data[4..8], b"vttc" | b"vtte" | b"vtta")
 }
 
+/// A `vpcC` payload (version 1, VP Codec ISO Media File Format Binding §2.2) as the WebM "VP9
+/// codec feature metadata" Matroska's V_VP9 CodecPrivate holds: (ID, length, value) for profile
+/// (1), level (2), bit depth (3) and chroma subsampling (4).
+fn vp9_features(vpcc: &[u8]) -> Option<Vec<u8>> {
+    if vpcc.len() < 12 || vpcc[0] != 1 {
+        return None;
+    }
+    let (profile, level, packed) = (vpcc[4], vpcc[5], vpcc[6]);
+    Some(vec![1, 1, profile, 2, 1, level, 3, 1, packed >> 4, 4, 1, (packed >> 1) & 0x07])
+}
+
+/// The colour to write in Video's Colour: the track's, else (VP9) what its `vpcC` states.
+fn video_colour(t: &DemuxTrack) -> Option<VideoColour> {
+    if let Some(c) = t.colour.filter(|c| c.is_stated()) {
+        return Some(c);
+    }
+    let CodecConfig::Vp9(Some(p)) = &t.config else { return None };
+    if p.len() < 12 || p[0] != 1 {
+        return None;
+    }
+    let stated = |v: u8| (v != 2).then_some(v);
+    let c = VideoColour { primaries: stated(p[7]), transfer: stated(p[8]), matrix: stated(p[9]), full_range: Some(p[6] & 1 != 0) };
+    Some(c)
+}
+
 /// The Codec ID and CodecPrivate for a track, or [`Reason::UnsupportedCodec`].
 fn codec_private(t: &DemuxTrack) -> MResult<(&'static str, Option<Vec<u8>>)> {
     let video = t.kind == TrackType::Video;
@@ -369,7 +393,7 @@ fn codec_private(t: &DemuxTrack) -> MResult<(&'static str, Option<Vec<u8>>)> {
         CodecConfig::Avc(b) if video && !b.is_empty() => Some(("V_MPEG4/ISO/AVC", Some(b.clone()))),
         CodecConfig::Hevc(b) if video && !b.is_empty() => Some(("V_MPEGH/ISO/HEVC", Some(b.clone()))),
         CodecConfig::Av1(b) if video => Some(("V_AV1", some(b))),
-        CodecConfig::Vp9(_) if video => Some(("V_VP9", None)),
+        CodecConfig::Vp9(c) if video => Some(("V_VP9", c.as_deref().and_then(vp9_features))),
         CodecConfig::Vp8(_) if video => Some(("V_VP8", None)),
         CodecConfig::Aac(b) if audio && !b.is_empty() => Some(("A_AAC", Some(b.clone()))),
         CodecConfig::Opus(b) if audio && b.starts_with(b"OpusHead") => Some(("A_OPUS", Some(b.clone()))),
@@ -668,6 +692,28 @@ fn tracks(outs: &[Out], times: &[Times]) -> Vec<u8> {
                     master(e, VIDEO, |v| {
                         uint(v, PIXEL_WIDTH, tr.width as u64);
                         uint(v, PIXEL_HEIGHT, tr.height as u64);
+                        // In pixels (DisplayUnit's default): the width the picture is shown at.
+                        if let Some((h, vv)) = tr.pixel_aspect {
+                            let shown = (tr.width as u64 * h as u64 + vv as u64 / 2) / vv as u64;
+                            uint(v, DISPLAY_WIDTH, shown.max(1));
+                            uint(v, DISPLAY_HEIGHT, tr.height as u64);
+                        }
+                        if let Some(c) = video_colour(tr) {
+                            master(v, COLOUR, |k| {
+                                if let Some(m) = c.matrix {
+                                    uint(k, MATRIX_COEFFICIENTS, m as u64);
+                                }
+                                if let Some(r) = c.full_range {
+                                    uint(k, RANGE, if r { 2 } else { 1 });
+                                }
+                                if let Some(t) = c.transfer {
+                                    uint(k, TRANSFER_CHARACTERISTICS, t as u64);
+                                }
+                                if let Some(p) = c.primaries {
+                                    uint(k, PRIMARIES, p as u64);
+                                }
+                            });
+                        }
                     });
                 }
                 if tr.kind == TrackType::Audio {
@@ -712,7 +758,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::media::demux::Packet;
+    use crate::media::demux::{Packet, VideoColour};
     use crate::media::ebml::header_in;
     use crate::media::mkv_demux::MatroskaDemuxer;
     use crate::media::mkv_demux::tests::open_path;
@@ -967,6 +1013,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn vp9_vpcc_colour_and_pixel_aspect_survive_mp4_to_matroska_and_back() {
+        // issue: KU-066
+        let mut source = open_any("webm-vp9-opus.webm");
+        let video = source.tracks().iter().position(|t| t.kind == TrackType::Video).unwrap();
+        // vpcC version 1: profile 0, level 3.1, 8 bits, 4:2:0 colocated (1), full range; BT.709.
+        let vpcc = vec![1, 0, 0, 0, 0, 31, 0x80 | 1 << 1 | 1, 1, 1, 1, 0, 0];
+        let track = DemuxTrack {
+            config: CodecConfig::Vp9(Some(vpcc.clone())),
+            colour: None,
+            pixel_aspect: Some((4, 1)),
+            ..source.tracks()[video].clone()
+        };
+        let packets: Vec<Packet> =
+            all_packets(source.as_mut()).unwrap().into_iter().filter(|p| p.track == video).map(|p| Packet { track: 0, ..p }).collect();
+        let mut inputs: Vec<Box<dyn Demuxer>> = vec![Box::new(Fake { tracks: vec![track], packets: packets.clone().into_iter() })];
+        let out = scratch("vp9-vpcc.webm");
+        write(&mut inputs, &out, &MediaLimits::DEFAULT).unwrap();
+        let back = open_path(&out).unwrap();
+        let t = &back.tracks()[0];
+        assert_eq!(t.config, CodecConfig::Vp9(Some(vpcc.clone())), "the vpcC comes back from CodecPrivate and Colour");
+        assert_eq!(t.colour, Some(VideoColour { primaries: Some(1), transfer: Some(1), matrix: Some(1), full_range: Some(true) }));
+        assert_eq!(t.pixel_aspect, Some((4, 1)));
+        if let Some(json) = crate::media::mp4_mux::tests::ffprobe_first_stream(&out) {
+            for field in ["\"color_primaries\": \"bt709\"", "\"color_range\": \"pc\"", "\"sample_aspect_ratio\": \"4:1\""] {
+                assert!(json.contains(field), "{field} not in {json}");
+            }
+        }
+        // And on to MP4: the same vpcC.
+        let mut again: Vec<Box<dyn Demuxer>> = vec![Box::new(back)];
+        let mp4 = scratch("vp9-vpcc.mp4");
+        crate::media::mp4_mux::write(&mut again, &mp4, &MediaLimits::DEFAULT).unwrap();
+        let m = crate::media::mp4_demux::tests::open_path(&mp4).unwrap();
+        assert_eq!(m.tracks()[0].config, CodecConfig::Vp9(Some(vpcc)));
+        assert_eq!(m.tracks()[0].pixel_aspect, Some((4, 1)));
+        fs::remove_file(out).unwrap();
+        fs::remove_file(mp4).unwrap();
+    }
+
     fn vorbis_track() -> DemuxTrack {
         DemuxTrack {
             kind: TrackType::Audio,
@@ -982,6 +1067,8 @@ mod tests {
             channels: 2,
             bits_per_sample: 0,
             priming_samples: None,
+            colour: None,
+            pixel_aspect: None,
         }
     }
 

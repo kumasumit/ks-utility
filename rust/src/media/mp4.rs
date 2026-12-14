@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::boxes::{self, BoxHeader};
 use super::codecs;
-use super::error::{MResult, Reason, fail};
+use super::error::{MResult, MediaLimits, Reason, fail};
 use super::model::{AudioInfo, CodecId, ColourInfo, ContainerFormat, DolbyVisionConfig, LayoutIssue, MediaInfo, TrackInfo, TrackType, VideoInfo};
 use super::parameter_sets;
 use super::source::{Cursor, SourceReader, be, fourcc_at, latin1, non_blank, utf8};
@@ -40,13 +40,13 @@ pub(crate) fn probe(reader: &mut SourceReader) -> MResult<MediaInfo> {
         match &b.kind {
             b"ftyp" => {
                 if major_brand.is_none() && b.data_size() >= 4 {
-                    let bytes = reader.read_fully(b.data_start(), 4)?;
+                    let bytes = reader.read_kept(b.data_start(), 4)?;
                     major_brand = Some(fourcc_at(&bytes, 0));
                 }
             }
             b"moov" => {
                 if moov.is_none() {
-                    moov = Some(reader.read_fully(b.data_start(), b.data_size())?);
+                    moov = Some(reader.read_kept(b.data_start(), b.data_size())?);
                     moov_after_mdat = mdat_seen;
                 }
             }
@@ -71,7 +71,7 @@ pub(crate) fn probe(reader: &mut SourceReader) -> MResult<MediaInfo> {
         Some(b"M4A " | b"M4B " | b"M4P ") => ContainerFormat::M4a,
         _ => ContainerFormat::Mp4,
     };
-    let mut movie = MovieParser::new(&movie_bytes, container == ContainerFormat::Mov, reader.limits.max_tracks).parse()?;
+    let mut movie = MovieParser::new(&movie_bytes, container == ContainerFormat::Mov, reader.limits).parse()?;
     if !moofs.is_empty() {
         read_fragments(reader, &mut movie, &moofs)?;
     }
@@ -290,7 +290,7 @@ impl Track {
 struct MovieParser<'b> {
     b: &'b [u8],
     quick_time: bool,
-    max_tracks: usize,
+    limits: MediaLimits,
     movie: Movie,
     chapter_tracks: HashSet<i64>,
     object_type: Option<u8>,
@@ -302,8 +302,8 @@ fn stated(v: u32) -> Option<u32> {
 }
 
 impl<'b> MovieParser<'b> {
-    fn new(b: &'b [u8], quick_time: bool, max_tracks: usize) -> Self {
-        MovieParser { b, quick_time, max_tracks, movie: Movie::default(), chapter_tracks: HashSet::new(), object_type: None }
+    fn new(b: &'b [u8], quick_time: bool, limits: MediaLimits) -> Self {
+        MovieParser { b, quick_time, limits, movie: Movie::default(), chapter_tracks: HashSet::new(), object_type: None }
     }
 
     fn parse(mut self) -> MResult<Movie> {
@@ -313,16 +313,16 @@ impl<'b> MovieParser<'b> {
             match &h.kind {
                 b"mvhd" => self.mvhd(s, e)?,
                 b"trak" => {
-                    if self.movie.tracks.len() >= self.max_tracks {
-                        return fail(Reason::LimitExceeded, format!("more than {} tracks", self.max_tracks), h.start);
+                    if self.movie.tracks.len() >= self.limits.max_tracks {
+                        return fail(Reason::LimitExceeded, format!("more than {} tracks", self.limits.max_tracks), h.start);
                     }
                     if let Some(t) = self.trak(s, e)? {
                         self.movie.tracks.push(t);
                     }
                 }
                 b"mvex" => self.mvex(s, e)?,
-                b"udta" => self.udta(s, e),
-                b"meta" => self.meta(s, e),
+                b"udta" => self.udta(s, e)?,
+                b"meta" => self.meta(s, e, 2)?,
                 _ => {}
             }
         }
@@ -383,8 +383,9 @@ impl<'b> MovieParser<'b> {
     }
 
     /// QuickTime user data text (©nam, ©too): 16-bit length, 16-bit language, text.
-    fn udta(&mut self, from: usize, to: usize) {
+    fn udta(&mut self, from: usize, to: usize) -> MResult<()> {
         for h in boxes::children(self.b, from, to) {
+            self.limits.check_nesting(3, h.start)?;
             let (s, e) = h.range();
             match &h.kind {
                 b"\xA9nam" => {
@@ -397,10 +398,11 @@ impl<'b> MovieParser<'b> {
                         self.movie.writing_app = self.user_text(s, e);
                     }
                 }
-                b"meta" => self.meta(s, e),
+                b"meta" => self.meta(s, e, 3)?,
                 _ => {}
             }
         }
+        Ok(())
     }
 
     fn user_text(&self, from: usize, to: usize) -> Option<String> {
@@ -415,13 +417,15 @@ impl<'b> MovieParser<'b> {
     }
 
     /// `meta` with an `ilst` (in MP4 a full box, in QuickTime not).
-    fn meta(&mut self, from: usize, to: usize) {
+    fn meta(&mut self, from: usize, to: usize, depth: u32) -> MResult<()> {
         let b = self.b;
         // A full box in ISO files: its first four octets are version and flags, not a box size.
         let start = if to - from >= 8 && &fourcc_at(b, from + 4) == b"hdlr" { from } else { from + 4 };
-        let Some(ilst) = boxes::child(b, start, to, b"ilst") else { return };
+        let Some(ilst) = boxes::child(b, start, to, b"ilst") else { return Ok(()) };
+        self.limits.check_nesting(depth + 1, ilst.start)?;
         let (is, ie) = ilst.range();
         for item in boxes::children(b, is, ie) {
+            self.limits.check_nesting(depth + 3, item.start)?; // the item's 'data'
             let (s, e) = item.range();
             let Some(data) = boxes::child(b, s, e, b"data") else { continue };
             let (ds, de) = data.range();
@@ -435,6 +439,7 @@ impl<'b> MovieParser<'b> {
                 _ => {}
             }
         }
+        Ok(())
     }
 
     fn trak(&mut self, from: usize, to: usize) -> MResult<Option<Track>> {
@@ -448,6 +453,7 @@ impl<'b> MovieParser<'b> {
         let mut t = Track::new(c.u32()? as i64);
         t.enabled = flags & 0x01 != 0;
         for h in boxes::children(b, from, to) {
+            self.limits.check_nesting(3, h.start)?;
             let (s, e) = h.range();
             match &h.kind {
                 b"mdia" => self.mdia(&mut t, s, e)?,
@@ -562,6 +568,7 @@ impl<'b> MovieParser<'b> {
         let b = self.b;
         let mut elng: Option<String> = None;
         for h in boxes::children(b, from, to) {
+            self.limits.check_nesting(4, h.start)?;
             let (s, e) = h.range();
             let mut c = Cursor::new(b, s, e);
             match &h.kind {
@@ -590,6 +597,7 @@ impl<'b> MovieParser<'b> {
                 }
                 b"minf" => {
                     if let Some(stbl) = boxes::child(b, s, e, b"stbl") {
+                        self.limits.check_nesting(5, stbl.start)?;
                         let (ss, se) = stbl.range();
                         self.stbl(t, ss, se)?;
                     }
@@ -606,6 +614,7 @@ impl<'b> MovieParser<'b> {
     fn stbl(&mut self, t: &mut Track, from: usize, to: usize) -> MResult<()> {
         let b = self.b;
         for h in boxes::children(b, from, to) {
+            self.limits.check_nesting(6, h.start)?;
             let (s, e) = h.range();
             let mut c = Cursor::new(b, s, e);
             match &h.kind {
@@ -614,7 +623,8 @@ impl<'b> MovieParser<'b> {
                     if c.u32()? > 0
                         && let Some(entry) = boxes::header_in(b, c.at, e, 0)
                     {
-                        self.sample_entry(t, &entry);
+                        self.limits.check_nesting(7, entry.start)?;
+                        self.sample_entry(t, &entry)?;
                     }
                 }
                 b"stts" => {
@@ -630,6 +640,7 @@ impl<'b> MovieParser<'b> {
                         samples += n;
                         i += 1;
                     }
+                    self.limits.check_samples(samples as u64, h.start)?;
                     t.sample_ticks = Some(ticks);
                     if t.sample_count.is_none() {
                         t.sample_count = Some(samples);
@@ -639,6 +650,7 @@ impl<'b> MovieParser<'b> {
                     c.skip(4)?;
                     let fixed = c.u32()? as i64;
                     let count = c.u32()? as i64;
+                    self.limits.check_samples(count as u64, h.start)?;
                     t.sample_count = Some(count);
                     t.stsz = Some(s + 4);
                     t.sample_bytes = Some(self.sizes(s + 4, fixed, count)?);
@@ -647,6 +659,7 @@ impl<'b> MovieParser<'b> {
                     c.skip(7)?;
                     let field_size = c.u8()?;
                     let count = c.u32()? as i64;
+                    self.limits.check_samples(count as u64, h.start)?;
                     t.sample_count = Some(count);
                     let mut sum = 0i64;
                     let mut i = 0i64;
@@ -690,15 +703,15 @@ impl<'b> MovieParser<'b> {
         Ok(())
     }
 
-    fn sample_entry(&mut self, t: &mut Track, entry: &BoxHeader) {
+    fn sample_entry(&mut self, t: &mut Track, entry: &BoxHeader) -> MResult<()> {
         let b = self.b;
         let (s, e) = entry.range();
         t.format = entry.kind;
         let mut format = entry.kind;
         self.object_type = None;
         match &t.handler {
-            b"vide" => self.visual(t, s, e),
-            b"soun" => self.audio(t, s, e),
+            b"vide" => self.visual(t, s, e)?,
+            b"soun" => self.audio(t, s, e)?,
             _ => {}
         }
         if &format == b"encv" || &format == b"enca" {
@@ -718,13 +731,14 @@ impl<'b> MovieParser<'b> {
         if t.codec == CodecId::Unknown || format != entry.kind {
             t.codec = codecs::mp4(&format, self.object_type);
         }
+        Ok(())
     }
 
     /// §8.5.2.2 VisualSampleEntry: 8 octets of SampleEntry, then 70 of visual fields, then boxes.
-    fn visual(&mut self, t: &mut Track, from: usize, to: usize) {
+    fn visual(&mut self, t: &mut Track, from: usize, to: usize) -> MResult<()> {
         let b = self.b;
         if to - from < 78 {
-            return;
+            return Ok(());
         }
         let mut avc_config: Option<&[u8]> = None;
         let mut hevc_config: Option<&[u8]> = None;
@@ -732,6 +746,7 @@ impl<'b> MovieParser<'b> {
         t.height = be(b, from + 26, 2) as u32;
         self.object_type = None;
         for h in boxes::children(b, from + 78, to) {
+            self.limits.check_nesting(8, h.start)?;
             let (s, e) = h.range();
             let payload = &b[s..e];
             match &h.kind {
@@ -792,14 +807,15 @@ impl<'b> MovieParser<'b> {
             }
         }
         t.codec = codecs::mp4(&t.format, self.object_type);
+        Ok(())
     }
 
     /// AudioSampleEntry (§8.5.2.2) and QuickTime's sound sample descriptions: 28 octets; QuickTime
     /// version 1 adds 16 octets, version 2 adds 36 (with the real rate and channel count).
-    fn audio(&mut self, t: &mut Track, from: usize, to: usize) {
+    fn audio(&mut self, t: &mut Track, from: usize, to: usize) -> MResult<()> {
         let b = self.b;
         if to - from < 28 {
-            return;
+            return Ok(());
         }
         let version = be(b, from + 8, 2);
         t.channels = Some(be(b, from + 16, 2) as u32);
@@ -818,7 +834,7 @@ impl<'b> MovieParser<'b> {
             children += 36;
         }
         self.object_type = None;
-        self.audio_children(t, children.min(to), to, 0);
+        self.audio_children(t, children.min(to), to, 0)?;
         t.codec = codecs::mp4(&t.format, self.object_type);
         match t.codec {
             CodecId::Opus => t.sample_rate = Some(48_000), // RFC 7845 §5.1: Opus decodes at 48 kHz
@@ -830,18 +846,20 @@ impl<'b> MovieParser<'b> {
             }
             _ => {}
         }
+        Ok(())
     }
 
-    fn audio_children(&mut self, t: &mut Track, from: usize, to: usize, depth: u32) {
+    fn audio_children(&mut self, t: &mut Track, from: usize, to: usize, depth: u32) -> MResult<()> {
         let b = self.b;
         for h in boxes::children(b, from, to) {
+            self.limits.check_nesting(8 + depth, h.start)?;
             let (s, e) = h.range();
             match &h.kind {
                 b"esds" => self.object_type = esds_object_type(b, s, e),
                 // QuickTime: the codec's own atoms sit inside 'wave'.
                 b"wave" => {
                     if depth < 2 {
-                        self.audio_children(t, s, e, depth + 1);
+                        self.audio_children(t, s, e, depth + 1)?;
                     }
                 }
                 b"dac3" => {
@@ -872,6 +890,7 @@ impl<'b> MovieParser<'b> {
                 _ => {}
             }
         }
+        Ok(())
     }
 }
 
@@ -1061,11 +1080,13 @@ fn read_fragments(reader: &mut SourceReader, movie: &mut Movie, moofs: &[BoxHead
         if moof.data_size() > MAX_MOOF_BYTES {
             continue;
         }
-        let m = reader.read_fully(moof.data_start(), moof.data_size())?;
+        let m = reader.read_fully(moof.data_start(), moof.data_size())?; // dropped before the next
+        let base = moof.data_start();
         for traf in boxes::children(&m, 0, m.len()) {
+            reader.limits.check_nesting(2, base + traf.start)?;
             if &traf.kind == b"traf" {
                 let (s, e) = traf.range();
-                read_traf(&m, s, e, &movie.trex, &mut counts, &mut ticks, &mut bytes)?;
+                read_traf(&m, s, e, base, &reader.limits, &movie.trex, &mut counts, &mut ticks, &mut bytes)?;
             }
         }
     }
@@ -1079,6 +1100,7 @@ fn read_fragments(reader: &mut SourceReader, movie: &mut Movie, moofs: &[BoxHead
             continue;
         }
         let Some(&n) = counts.get(&track.id) else { continue };
+        reader.limits.check_samples((track.sample_count.unwrap_or(0) + n) as u64, 0)?;
         track.sample_count = Some(track.sample_count.unwrap_or(0) + n);
         track.sample_bytes = Some(track.sample_bytes.unwrap_or(0) + bytes.get(&track.id).copied().unwrap_or(0));
         let d = ticks.get(&track.id).copied().unwrap_or(0);
@@ -1089,10 +1111,13 @@ fn read_fragments(reader: &mut SourceReader, movie: &mut Movie, moofs: &[BoxHead
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_traf(
     m: &[u8],
     from: usize,
     to: usize,
+    base: u64,
+    limits: &MediaLimits,
     trex: &HashMap<i64, (i64, i64)>,
     counts: &mut HashMap<i64, i64>,
     ticks: &mut HashMap<i64, i64>,
@@ -1102,6 +1127,7 @@ fn read_traf(
     let mut default_duration = 0i64;
     let mut default_size = 0i64;
     for h in boxes::children(m, from, to) {
+        limits.check_nesting(3, base + h.start)?;
         let (s, e) = h.range();
         let mut c = Cursor::new(m, s, e);
         match &h.kind {
@@ -1129,6 +1155,8 @@ fn read_traf(
                 c.skip(1)?;
                 let flags = c.u24()?;
                 let n = c.u32()? as i64;
+                // Before the loop over them.
+                limits.check_samples((counts.get(&id).copied().unwrap_or(0) + n) as u64, base + h.start)?;
                 if flags & 0x01 != 0 {
                     c.skip(4)?;
                 }

@@ -106,12 +106,13 @@ pub(crate) struct SourceReader<'a> {
     window_start: u64,
     window: Vec<u8>,
     visited: u64,
+    kept: u64,
 }
 
 impl<'a> SourceReader<'a> {
     pub fn new(source: Box<dyn ByteSource + 'a>, limits: MediaLimits) -> Self {
         let size = source.size();
-        SourceReader { source, limits, size, window_start: 0, window: Vec::new(), visited: 0 }
+        SourceReader { source, limits, size, window_start: 0, window: Vec::new(), visited: 0, kept: 0 }
     }
 
     /// Counts one more structure visited; fails past the limit.
@@ -144,7 +145,23 @@ impl<'a> SourceReader<'a> {
         Ok(if from >= to { Vec::new() } else { self.window[from..to].to_vec() })
     }
 
-    /// Exactly `length` bytes at `position`, within the element limit; fails when the source ends first.
+    /// [`SourceReader::read_fully`] for a structure the caller keeps (a `moov`, a Tracks element):
+    /// it also counts towards [`MediaLimits::max_total_allocation_bytes`], checked before reading.
+    pub fn read_kept(&mut self, position: u64, length: u64) -> MResult<Vec<u8>> {
+        if length > self.limits.max_total_allocation_bytes.saturating_sub(self.kept) {
+            return fail(
+                Reason::LimitExceeded,
+                format!("structures of more than {} bytes in all", self.limits.max_total_allocation_bytes),
+                position,
+            );
+        }
+        let bytes = self.read_fully(position, length)?;
+        self.kept += length;
+        Ok(bytes)
+    }
+
+    /// Exactly `length` bytes at `position`, within the element limit; fails when the source ends
+    /// first. For bytes dropped before the next read (a `moof`, a packet); see [`SourceReader::read_kept`].
     pub fn read_fully(&mut self, position: u64, length: u64) -> MResult<Vec<u8>> {
         if length > self.limits.max_element_bytes {
             return fail(
@@ -165,7 +182,12 @@ impl<'a> SourceReader<'a> {
             Some(s) => (length as u64).min(s.saturating_sub(position)) as usize,
             None => length,
         };
-        let mut out = vec![0u8; want];
+        // The allocation is tried, not assumed: no memory is a limit result, never an abort.
+        let mut out = Vec::new();
+        if out.try_reserve_exact(want).is_err() {
+            return fail(Reason::LimitExceeded, format!("no memory for {want} bytes"), position);
+        }
+        out.resize(want, 0);
         let mut done = 0;
         while done < want {
             match self.source.read_at(position + done as u64, &mut out[done..]) {

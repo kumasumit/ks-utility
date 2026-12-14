@@ -18,12 +18,43 @@ pub struct MediaLimits {
     pub max_elements: u64,
     /// The most SeekHeads followed in a Matroska file.
     pub max_seek_heads: usize,
+    /// The deepest nesting of boxes or elements a parser descends into (real files stay under 12).
+    pub max_nesting_depth: u32,
+    /// The most samples one track may hold: declared in its tables, or written by a merge (about
+    /// 90 hours at 60 frames a second).
+    pub max_sample_count: u64,
+    /// The most bytes of structures one probe or reader keeps in memory, all structures together.
+    pub max_total_allocation_bytes: u64,
 }
 
 impl MediaLimits {
     /// The defaults, the same as media-core's.
-    pub const DEFAULT: MediaLimits =
-        MediaLimits { max_element_bytes: 64 * 1024 * 1024, max_tracks: 512, max_elements: 2_000_000, max_seek_heads: 8 };
+    pub const DEFAULT: MediaLimits = MediaLimits {
+        max_element_bytes: 64 * 1024 * 1024,
+        max_tracks: 512,
+        max_elements: 2_000_000,
+        max_seek_heads: 8,
+        max_nesting_depth: 64,
+        max_sample_count: 20_000_000,
+        max_total_allocation_bytes: 256 * 1024 * 1024,
+    };
+
+    /// Fails when a structure at `depth` (1 for a top-level box or a Segment's child) is nested
+    /// deeper than [`MediaLimits::max_nesting_depth`].
+    pub(crate) fn check_nesting(&self, depth: u32, position: u64) -> MResult<()> {
+        if depth > self.max_nesting_depth {
+            return fail(Reason::LimitExceeded, format!("structures nested deeper than {}", self.max_nesting_depth), position);
+        }
+        Ok(())
+    }
+
+    /// Fails when one track declares more than [`MediaLimits::max_sample_count`] samples.
+    pub(crate) fn check_samples(&self, count: u64, position: u64) -> MResult<()> {
+        if count > self.max_sample_count {
+            return fail(Reason::LimitExceeded, format!("a track of {count} samples is over {}", self.max_sample_count), position);
+        }
+        Ok(())
+    }
 }
 
 impl Default for MediaLimits {
