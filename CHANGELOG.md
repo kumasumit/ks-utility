@@ -2,13 +2,13 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
-## [0.28.0] - Unreleased
+## [0.28.0] - 2026-12-14
 
 ### Added
 
 - **Archive engine (`kotlin/archive-engine/`):** standalone plain Kotlin/JVM module (`com.ks:archive-engine`, package `com.ks.utility.archive`) supporting ZIP/ZIP64/ZipCrypto/WinZip-AES, `.7z` (including `.7z.001` split volumes), `.tar`/`.tar.gz`/`.tar.bz2`/`.tar.xz`, `.gz`/`.bz2`/`.xz`, `SecurityGuards`, `SmartExtractPlanner`, and `.github/workflows/archive-engine.yml` (Phase 1).
 - **Archive engine UnRAR JNI bridge (Phase 2):** official RARLAB UnRAR `7.3.2` C++ library compiled per host OS (`macos-arm64`, `windows-x64`, `linux-x64`) with streaming `RAR_TEST` + `UCM_PROCESSDATA` callback isolation (zero C++ disk writes), RAR4/RAR5/solid/multi-volume/encrypted/`-hp` support, `UCM_LARGEDICT` guard, and `ArchiveError.NativeLibraryUnavailable`.
-- **Hindi glossary (`lang/hindi-terms.json`, `specs/hindi-style.md`):** added 8 owner-approved terms (`Workflow`, `Autocomplete`, `Command block`, `Workspace`, `Broadcast`, `Preview`, `Composer`, `Branch (Git)`) and 4 archive-domain terms (`Archive`, `Extract`, `Compress`, `Overwrite`, marked `owner review`).
+- **Hindi glossary (`lang/hindi-terms.json`, `specs/hindi-style.md`):** added 8 owner-approved terms (`Workflow`, `Autocomplete`, `Command block`, `Workspace`, `Broadcast`, `Preview`, `Composer`, `Branch (Git)`) and 4 archive-domain terms (`Archive`, `Extract`, `Compress`, `Overwrite`, owner-approved).
 
 ### Changed
 
