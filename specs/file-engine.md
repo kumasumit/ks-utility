@@ -90,7 +90,7 @@ Each OS's own PDF renderer, no PDF library (owner-approved HomeHub plan: "PDF us
 
 ## PDF status (2026-12-14)
 
-- **Done:** API and shared limits in `file-engine`; macOS CoreGraphics helper (renderer tests pass on this Mac and CI); Windows.Data.Pdf through one long-lived PowerShell process per open document (rewritten from a process per call the same day; `PdfSessionTest` passes on macOS; the Windows renderer tests run on CI's Windows 2025 runner, see the CI line below); Android `AndroidPdfRenderer` in `kotlin/file-engine-android` (builds and lints; CI job `android`).
+- **Done:** API and shared limits in `file-engine`; macOS CoreGraphics helper (renderer tests pass on this Mac and CI); Windows.Data.Pdf through one long-lived PowerShell process per open document (rewritten from a process per call the same day; `PdfSessionTest` passes on macOS; on CI's Windows 2025 runner the 10 `PdfRendererTest` tests, including the two new Windows process tests, and the 8 `PdfSessionTest` tests passed, run 49227022813); Android `AndroidPdfRenderer` in `kotlin/file-engine-android` (builds and lints; CI job `android`).
 - **Windows timings, measured 2026-12-14 on the owner's laptop (Sumit-PC, Windows 11 build 26100, AMD graphics driver)** with a PowerShell harness that starts `powershell.exe` exactly as the engine does (same `-EncodedCommand` script, same protocol, stdin/stdout pipes), no JVM there (none is installed): 
 
   | Step | Old: process per call | New: one process per document |
