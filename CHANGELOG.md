@@ -2,6 +2,21 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
+## [0.29.0] - Unreleased
+
+### Added
+
+- **File engine (`kotlin/file-engine/`):** standalone plain Kotlin/JVM module (`com.ks:file-engine`, package `com.ks.utility.file`) with `FileTypeDetector` (`PDF`, `TXT`, `MD`, `CSV`, `DOCX`, `XLSX`, `DOC`, `XLS`, `IMAGE`, `AUDIO`, `VIDEO`, `ARCHIVE`, `UNKNOWN`), safe read-only parsers (`TXT`, `MD`, RFC-4180 `CSV`, clean-room OOXML `DOCX`/`XLSX` using `ArchiveEngine` + hardened StAX/DOM XML blocking DTD/XXE/macros/zip bombs with 200 MiB default cap), legacy OLE2 `DOC`/`XLS` `DocumentResult.UnsupportedLegacyFormat`, `extractSearchableText`, `FileEngineError`, seekable chunked `AES-256-GCM` store (`ChunkedAesGcm` `KSENC1` + `KeyWrapper`), unified `FileEngine` facade (archive delegation, atomic writes, symlink-loop-safe traversal), and `.github/workflows/file-engine.yml`.
+- **Playback engine encrypted media source (`kotlin/playback-engine/`):** added `EncryptedMediaSource`, `SeekableDataSource`, `SeekableDataSourceFactory`, `ChannelSeekableDataSource`, Android Media3 `SeekableEncryptedDataSource`, and Desktop libVLC `libvlc_media_new_callbacks` integration (`CallbackMediaSession`) so host apps can stream/seek encrypted media in memory with zero plaintext written to disk.
+
+### Changed
+
+- **Selective app notifications (`typescript/tools/affected-apps.mjs`):** added `FILE_APPS = ["ks-streamflix"]` and routed `kotlin/file-engine/` and `.github/workflows/file-engine.yml` to `FILE_APPS`.
+
+### Fixed
+
+- **Desktop player title wrapping (`KU-040` / `JP-021`, `kotlin/playback-ui/`):** switched `DesktopControlsAt` top bar to weighted `Row` layout with `softWrap = false, maxLines = 1, overflow = TextOverflow.Ellipsis` and added single-line ellipsis bounds to `AudioOnly` (`PlayerScreen.kt`) so titles at `480x360` dp never wrap or overlap.
+
 ## [0.28.0] - 2026-12-14
 
 ### Added

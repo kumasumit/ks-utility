@@ -1,7 +1,7 @@
 ---
 type: Policy
 title: Dependencies
-description: Utilities use only the standard library, with four named exceptions (the playback engine, the shared player screen, the archive engine, and Ed25519 verification for signed updates in Rust).
+description: Utilities use only the standard library, with named exceptions (the playback engine, the shared player screen, the archive engine, the file engine built on it, and Ed25519 verification for signed updates in Rust).
 tags: [dependencies, policy]
 ---
 
@@ -21,6 +21,9 @@ tags: [dependencies, policy]
 
 ## The archive engine
 `kotlin/archive-engine` (owner-approved execution plan, 2026-12-13) is a plain Kotlin/JVM module (`com.ks:archive-engine`, package `com.ks.utility.archive`) providing format detection, security guards, clean-room ZIP/ZIP64/ZipCrypto/WinZip AES-256, official RAR4/RAR5 extraction via JNI, and container/codec support for `.7z`, `.tar*`, `.gz`, `.bz2`, and `.xz`. It uses `kotlinx-coroutines-core` (`1.11.0`, Apache-2.0; `kotlinx-coroutines-test` in tests), `org.apache.commons:commons-compress` (`1.28.0`, Apache-2.0, pulling Apache-2.0 transitive libraries `commons-codec`, `commons-io`, `commons-lang3`), `org.tukaani:xz` (`1.12`, 0BSD / Public Domain), and pinned official RARLAB UnRAR C++ library source `7.3.2` (`https://www.rarlab.com/rar/unrarsrc-7.3.2.tar.gz`, SHA-256 `f61a1160d6e2ebbda2ad353c8e82f62ab4312f97fde23c6c2c982d25e0014f99`, UnRAR freeware license in `native/unrar/license.txt`, compiled per host OS at build time with zero prebuilt binaries in git) — see [Archive engine licences](archive-licences.md). Why approved: re-implementing RAR4/RAR5, LZMA2, BZip2, Deflate64, PAX/GNU TAR, and AES-256 7z stream codecs in scratch Kotlin is error-prone and high-risk, whereas Apache Commons Compress + XZ for Java are standard, permissive (Apache-2.0 / 0BSD), zero-network JVM libraries and RARLAB's official UnRAR is the authoritative RAR4/RAR5 decompressor; all cryptography for WinZip AES uses JDK JCE (`PBKDF2WithHmacSHA1`, `AES/ECB/NoPadding`, `HmacSHA1`), never hand-rolled primitives. Nothing outside `kotlin/archive-engine` may use these dependencies, and adding any new library requires the owner's approval.
+
+## The file engine
+`kotlin/file-engine` is a standalone plain Kotlin/JVM module (`com.ks:file-engine`, package `com.ks.utility.file`) providing magic-byte/extension file detection, safe read-only document parsers (`TXT`, `MD`, `CSV`, `DOCX`, `XLSX`), legacy `.doc`/`.xls` OLE2 detection, seekable chunked AES-256-GCM storage (`KSENC1`), symlink-loop-safe traversal, and atomic writes ([File engine](file-engine.md)). It adds **zero new third-party dependencies**: it uses only the JDK 17 standard library (including `javax.crypto` and hardened JDK StAX/DOM XML parsers), `kotlin-stdlib`, `kotlinx-coroutines-core` (`1.11.0`, matching `archive-engine`), and `com.ks:archive-engine` via `includeBuild("../archive-engine")` for safe `.zip`/OOXML extraction and archive delegation.
 
 ## Ed25519 verification for signed updates (Rust)
 The owner, 2026-12-04: the Rust part may use `ed25519-dalek` to check the suite's update signature ([signed updates](app-update.md#signed-updates)), so the Tauri apps install Mac updates in place as the Kotlin apps do. The Kotlin part uses the JDK's own Ed25519 and needs nothing. The plan is [Rust signed updates](plan-rust-signed-update.md).

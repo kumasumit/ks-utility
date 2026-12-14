@@ -7,6 +7,12 @@ tags: [progress]
 
 # Progress
 
+## 2026-12-14: file-engine, playback-engine encrypted media source, and KU-040 (`JP-021`) (on `dev`, untagged, on top of `v0.28.0` / `19f6de1`)
+- **`file-engine` (`kotlin/file-engine/`, `com.ks:file-engine`):** standalone plain Kotlin/JVM module with `FileTypeDetector`, clean-room read-only parsers (`TXT`, `MD`, `CSV`, `DOCX`, `XLSX` via `ArchiveEngine` + hardened DTD/entity-disabled StAX/DOM XML, 200 MiB default byte cap), legacy `.doc`/`.xls` OLE2 detection (`DocumentResult.UnsupportedLegacyFormat`), `extractSearchableText`, seekable chunked AES-256-GCM store (`ChunkedAesGcm` `KSENC1` + `KeyWrapper`), unified `FileEngine` facade, and `.github/workflows/file-engine.yml`.
+- **Encrypted media playback (`kotlin/playback-engine/`):** added `EncryptedMediaSource`, `SeekableDataSource`, `SeekableDataSourceFactory`, `ChannelSeekableDataSource`, Android Media3 `SeekableEncryptedDataSource` / `EncryptedRoutingDataSourceFactory`, and Desktop libVLC `libvlc_media_new_callbacks` (`CallbackMediaSession`), keeping existing public APIs compatible.
+- **Desktop title wrapping (`KU-040` / `JP-021`, `kotlin/playback-ui/`):** updated `DesktopControlsAt` top bar to weighted `Row` spacing + `softWrap = false, maxLines = 1, overflow = TextOverflow.Ellipsis` and capped `AudioOnly` center title to one ellipsized line; regression test in `ScreenTest.kt`.
+- **CI & selective notifications:** routed `kotlin/file-engine/` and `.github/workflows/file-engine.yml` to `FILE_APPS = ["ks-streamflix"]` in `typescript/tools/affected-apps.mjs`, and excluded `archive-engine`/`file-engine` from `ci.yml` Kotlin helper fanout in `.github/ci-changes.sh`.
+
 ## 2026-12-13: archive-engine Phase 1+2, Hindi terms, affected-apps, and verify polish (on `dev`, untagged, on top of `v0.27.0` / `f895c58`)
 - **`archive-engine` Phase 1 (`6fcc506`) & Phase 2 (`2383883`, `933577e`):** standalone Kotlin/JVM module `kotlin/archive-engine/` (`com.ks:archive-engine`) with clean-room ZIP/ZIP64/ZipCrypto/WinZip-AES, `commons-compress` + `xz` backends (`.7z`/`.7z.001`, `.tar*`, `.gz`/`.bz2`/`.xz`), official RARLAB UnRAR `7.3.2` JNI bridge (`RAR_TEST` + `UCM_PROCESSDATA` streaming with zero C++ disk writes), `SecurityGuards`, `SmartExtractPlanner`, and `.github/workflows/archive-engine.yml`. CI run `49115581468` green on `dev`.
 - **Hindi glossary terms:** added 8 owner-approved Forge terms (`d7d25f8`) and 4 archive-domain terms (`Archive`, `Extract`, `Compress`, `Overwrite` — marked `owner review`) to `lang/hindi-terms.json` and `specs/hindi-style.md`.

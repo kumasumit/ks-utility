@@ -58,6 +58,8 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ks.utility.playbackengine.player.AudioNotice
@@ -477,7 +479,7 @@ private fun Player(
         val song = state.episodes?.current
         if (cover && song != null) {
             if (!config.inPictureInPicture) SongCover(song, form, upright, slots.artwork) else slots.artwork?.invoke(song, Modifier.fillMaxSize())
-        } else if (!playback.hasVideo && playback.status == PlaybackStatus.Playing) {
+        } else if (!playback.hasVideo && (playback.status == PlaybackStatus.Playing || playback.status == PlaybackStatus.Paused)) {
             AudioOnly(playback)
         }
         // Over the picture; while the controls show, their spinner says it.
@@ -632,11 +634,20 @@ private fun GestureHintBadge(hint: GestureHint, modifier: Modifier) {
 
 @Composable
 private fun AudioOnly(state: PlaybackState) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(PlayerIcons.Audio, null, Modifier.size(72.px), tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.size(16.px))
-            Text(state.media?.title.orEmpty(), fontSize = 22.text, color = Color.White)
+            Text(
+                state.media?.title.orEmpty(),
+                Modifier.probe("audioTitle"),
+                fontSize = 22.text,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

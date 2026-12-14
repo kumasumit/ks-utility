@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 // @ts-ignore: a plain JavaScript tool
-import { affectedApps, ALL_APPS, ARCHIVE_APPS, KOTLIN_APPS, PLAYBACK_APPS, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { affectedApps, ALL_APPS, ARCHIVE_APPS, FILE_APPS, KOTLIN_APPS, PLAYBACK_APPS, TAURI_APPS } from "../tools/affected-apps.mjs";
 
 test("docs-only changes notify no app", () => {
   assert.deepEqual(affectedApps(["specs/log.md", "specs/release-workflow.md", "README.md", "docs/notes.txt"]), []);
@@ -21,6 +21,14 @@ test("archive-engine changes notify only archive apps", () => {
   assert.deepEqual(affectedApps([".github/workflows/archive-engine.yml", "specs/log.md"]), ARCHIVE_APPS);
   assert.ok(KOTLIN_APPS.includes("ks-zipextractor"));
   assert.ok(ALL_APPS.includes("ks-zipextractor"));
+});
+
+test("file-engine changes notify only file-engine apps", () => {
+  assert.deepEqual(affectedApps(["kotlin/file-engine/build.gradle.kts"]), FILE_APPS);
+  assert.deepEqual(affectedApps([".github/workflows/file-engine.yml", "specs/log.md"]), FILE_APPS);
+  assert.deepEqual(FILE_APPS, ["ks-streamflix"]);
+  assert.ok(KOTLIN_APPS.includes("ks-streamflix"));
+  assert.ok(ALL_APPS.includes("ks-streamflix"));
 });
 
 test("Kotlin helper and Kotlin release workflow changes notify Kotlin apps only", () => {

@@ -1,9 +1,23 @@
 package com.ks.utility.playbackengine.vlc
 
 import com.sun.jna.Callback
+import com.sun.jna.IntegerType
 import com.sun.jna.Library
+import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.IntByReference
+
+/** Pointer-sized unsigned `size_t` across LP64 (macOS/Linux) and LLP64 (Windows x64). */
+internal class SizeT @JvmOverloads constructor(value: Long = 0L) : IntegerType(Native.POINTER_SIZE, value, true) {
+    override fun toByte(): Byte = toLong().toByte()
+    override fun toShort(): Short = toLong().toShort()
+}
+
+/** Pointer-sized signed `ssize_t` across LP64 (macOS/Linux) and LLP64 (Windows x64). */
+internal class SSizeT @JvmOverloads constructor(value: Long = 0L) : IntegerType(Native.POINTER_SIZE, value, false) {
+    override fun toByte(): Byte = toLong().toByte()
+    override fun toShort(): Short = toLong().toShort()
+}
 
 /**
  * The part of the libVLC 3.x C API that KS JaiPlayer uses, called through JNA. libVLC is
@@ -20,6 +34,14 @@ internal interface LibVlc : Library {
 
     fun libvlc_media_new_path(instance: Pointer, path: String): Pointer?
     fun libvlc_media_new_location(instance: Pointer, mrl: String): Pointer?
+    fun libvlc_media_new_callbacks(
+        instance: Pointer,
+        openCb: MediaOpenCallback,
+        readCb: MediaReadCallback,
+        seekCb: MediaSeekCallback?,
+        closeCb: MediaCloseCallback?,
+        opaque: Pointer?,
+    ): Pointer?
     fun libvlc_media_release(media: Pointer)
     /** Fills a libvlc_media_stats_t (15 four-byte fields); returns 1 when the stats are valid. */
     fun libvlc_media_get_stats(media: Pointer, stats: Pointer): Int
@@ -101,6 +123,26 @@ internal interface LibVlc : Library {
 
     /** `void (*cleanup)(void *opaque)`. */
     fun interface CleanupCallback : Callback { fun invoke(opaque: Pointer?) }
+
+    /** `int (*libvlc_media_open_cb)(void *opaque, void **datap, uint64_t *sizep)`. */
+    fun interface MediaOpenCallback : Callback {
+        fun invoke(opaque: Pointer?, datap: Pointer, sizep: Pointer): Int
+    }
+
+    /** `ssize_t (*libvlc_media_read_cb)(void *opaque, unsigned char *buf, size_t len)`. */
+    fun interface MediaReadCallback : Callback {
+        fun invoke(opaque: Pointer?, buf: Pointer?, len: SizeT): SSizeT
+    }
+
+    /** `int (*libvlc_media_seek_cb)(void *opaque, uint64_t offset)`. */
+    fun interface MediaSeekCallback : Callback {
+        fun invoke(opaque: Pointer?, offset: Long): Int
+    }
+
+    /** `void (*libvlc_media_close_cb)(void *opaque)`. */
+    fun interface MediaCloseCallback : Callback {
+        fun invoke(opaque: Pointer?)
+    }
 
     companion object {
         // libvlc_state_t

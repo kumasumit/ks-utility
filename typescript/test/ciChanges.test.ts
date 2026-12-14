@@ -22,5 +22,6 @@ test("a change runs its own tests, the modules that use it and the wrapper", () 
   assert.deepEqual(run("lang/common/hi.json"), ["kotlin=utility-lang utility", "rust=false", "typescript=true"]);
   assert.deepEqual(run(".github/workflows/kotlin-app-release.yml"), ["kotlin=", "rust=false", "typescript=true"]);
   assert.deepEqual(run("kotlin/playback-engine/src/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
+  assert.deepEqual(run("kotlin/file-engine/src/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
   assert.deepEqual(run(".github/workflows/ci.yml"), [all, "rust=true", "typescript=true"]);
 });

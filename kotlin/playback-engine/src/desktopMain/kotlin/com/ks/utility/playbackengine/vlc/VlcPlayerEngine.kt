@@ -3,6 +3,7 @@ package com.ks.utility.playbackengine.vlc
 import com.ks.utility.playbackengine.audio.AudioChain
 import com.ks.utility.playbackengine.audio.AudioSupport
 import com.ks.utility.playbackengine.player.Chapter
+import com.ks.utility.playbackengine.player.EncryptedMediaSource
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.clampSpeed
 import com.ks.utility.playbackengine.player.PlaybackState
@@ -31,6 +32,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
@@ -187,9 +189,25 @@ class VlcPlayerEngine private constructor(
      */
     @Volatile private var proxy: PinnedProxy? = null
 
+    private val encryptedSources = ConcurrentHashMap<String, EncryptedMediaSource>()
+    @Volatile private var activeCallback: CallbackMediaSession? = null
+
     private fun closeProxy() {
         proxy?.close()
         proxy = null
+    }
+
+    private fun closeCallbackMedia() {
+        activeCallback?.closeAll()
+        activeCallback = null
+    }
+
+    override fun registerEncryptedSource(source: EncryptedMediaSource) {
+        encryptedSources[source.uri] = source
+    }
+
+    override fun unregisterEncryptedSource(uri: String) {
+        encryptedSources.remove(uri)
     }
 
     override fun capabilities() = desktopCapabilities(platformHdr = nativeOutput != null)
@@ -211,8 +229,25 @@ class VlcPlayerEngine private constructor(
             openDeadline = 0
             l.libvlc_media_player_stop(mp)
             closeProxy()
+            closeCallbackMedia()
             frames.clear()
             applyEffects(l, mp, audioOnly = false)
+            bufferedPercent = 100f
+
+            val encrypted = encryptedSources[media.uri]
+            if (encrypted != null) {
+                currentPath = null
+                val session = CallbackMediaSession(encrypted.factory).also { activeCallback = it }
+                frames.colour = session.readColour()
+                frames.colour.let { c -> nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel) }
+                if (!startCallback(l, inst, mp, session, startMs = startPositionMs.coerceAtLeast(0))) {
+                    closeCallbackMedia()
+                    _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.CannotOpen) }
+                }
+                FrameStats.mark("mediaStarted")
+                return@launch
+            }
+
             // A stream goes to libVLC as its URL; a file as its path.
             val path = if (media.isStream) {
                 if (media.serverPins.isEmpty()) media.uri
@@ -221,7 +256,6 @@ class VlcPlayerEngine private constructor(
                 runCatching { File(URI(media.uri)).path }.getOrNull()
             }
             currentPath = path
-            bufferedPercent = 100f
             // HDR is tone-mapped by the surface, which needs the colours the media states. Where
             // none are found the surface guesses them from the picture's size.
             frames.colour = path?.let { if (media.isStream) StreamColour.read(it) else VideoColour.read(it) } ?: VideoColour.Unknown
@@ -236,6 +270,29 @@ class VlcPlayerEngine private constructor(
             }
             FrameStats.mark("mediaStarted")
         }
+    }
+
+    /** Starts an in-memory [session] via `libvlc_media_new_callbacks`; false if libVLC refuses it. */
+    private fun startCallback(
+        l: LibVlc,
+        inst: Pointer,
+        mp: Pointer,
+        session: CallbackMediaSession,
+        startMs: Long,
+    ): Boolean {
+        val m = l.libvlc_media_new_callbacks(
+            inst,
+            session.openCb,
+            session.readCb,
+            session.seekCb,
+            session.closeCb,
+            null,
+        ) ?: return false
+        if (startMs > 0) l.libvlc_media_add_option(m, ":start-time=${startMs / 1000.0}")
+        l.libvlc_media_player_set_media(mp, m)
+        l.libvlc_media_release(m)
+        hardwareNow = false
+        return l.libvlc_media_player_play(mp) == 0
     }
 
     /** Starts [path] from [startMs], decoding in hardware or software; false if libVLC refuses it. */
@@ -285,12 +342,18 @@ class VlcPlayerEngine private constructor(
      */
     private fun switchToSoftware(l: LibVlc, mp: Pointer, slave: String? = null, spu: Int? = null) {
         val inst = instance ?: return
-        val path = currentPath ?: return
+        val callbackSession = activeCallback
+        val path = currentPath
+        if (callbackSession == null && path == null) return
         val position = l.libvlc_media_player_get_time(mp).coerceAtLeast(0)
         slaveAfterSwitch = slave
         spuAfterSwitch = spu
         l.libvlc_media_player_stop(mp)
-        start(l, inst, mp, path, hardware = false, startMs = position)
+        if (callbackSession != null) {
+            startCallback(l, inst, mp, callbackSession, startMs = position)
+        } else if (path != null) {
+            start(l, inst, mp, path, hardware = false, startMs = position)
+        }
     }
 
     override fun play() = call { mp ->
@@ -414,6 +477,7 @@ class VlcPlayerEngine private constructor(
         call { mp ->
             libvlc_media_player_stop(mp)
             closeProxy()
+            closeCallbackMedia()
             frames.clear()
         }
     }
@@ -423,6 +487,8 @@ class VlcPlayerEngine private constructor(
         scope.launch {
             player?.let { l?.libvlc_media_player_stop(it); l?.libvlc_media_player_release(it) }
             closeProxy()
+            closeCallbackMedia()
+            encryptedSources.clear()
             instance?.let { l?.libvlc_release(it) }
             player = null
             instance = null
@@ -466,7 +532,9 @@ class VlcPlayerEngine private constructor(
                     // A stream that ends without ever playing could not be opened (a missing page, say):
                     // libVLC 3 reports it as ended.
                     // Pinned media that stops because its server was refused or lost is an error too.
-                    LibVlc.STATE_ENDED -> if (current.media.isStream && (!everPlayed || proxy?.failure != null)) {
+                    LibVlc.STATE_ENDED -> if ((current.media.isStream && (!everPlayed || proxy?.failure != null)) ||
+                        (activeCallback != null && (!everPlayed || activeCallback?.failed == true))
+                    ) {
                         PlaybackStatus.Error
                     } else {
                         PlaybackStatus.Ended

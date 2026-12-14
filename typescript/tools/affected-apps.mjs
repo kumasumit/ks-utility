@@ -35,6 +35,10 @@ export const ARCHIVE_APPS = [
   "ks-zipextractor",
 ];
 
+export const FILE_APPS = [
+  "ks-streamflix",
+];
+
 export const ALL_APPS = [...KOTLIN_APPS, ...TAURI_APPS];
 
 /**
@@ -54,6 +58,10 @@ export function appsForPath(rawPath) {
   // Archive engine: only apps that include it.
   if (p.startsWith("kotlin/archive-engine/") || p === ".github/workflows/archive-engine.yml") {
     return ARCHIVE_APPS;
+  }
+  // File engine: only apps that include it.
+  if (p.startsWith("kotlin/file-engine/") || p === ".github/workflows/file-engine.yml") {
+    return FILE_APPS;
   }
   // Kotlin standard-library helpers, desktop shrinking/CDS helpers, Kotlin release workflow.
   if (p.startsWith("kotlin/") || p === ".github/workflows/kotlin-app-release.yml") {

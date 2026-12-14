@@ -45,6 +45,7 @@ import com.ks.utility.playbackengine.ffmpeg.FfmpegLibrary
 import com.ks.utility.playbackengine.net.PinnedHttp
 import com.ks.utility.playbackengine.player.AudioFallback
 import com.ks.utility.playbackengine.player.AudioNotice
+import com.ks.utility.playbackengine.player.EncryptedMediaSource
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.SEEK_STEP_MS
 import com.ks.utility.playbackengine.player.ServerPin
@@ -65,6 +66,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
@@ -84,8 +86,10 @@ import kotlin.math.abs
 class ExoPlayerEngine(context: Context) : PlayerEngine {
     private val context = context.applicationContext
 
-    /** The reader for the current media when it has server pins, else null (Media3's own). */
-    private var pinnedSources: MediaSource.Factory? = null
+    /** The reader for the current media when it has server pins or an encrypted source, else null (Media3's own). */
+    private var customSources: MediaSource.Factory? = null
+
+    private val encryptedSources = ConcurrentHashMap<String, EncryptedMediaSource>()
 
     override fun capabilities() = androidCapabilities(context)
 
@@ -381,6 +385,14 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     /** The video's size in pixels, (0, 0) before it is known; for picture-in-picture. */
     fun videoSize(): Pair<Int, Int> = player.videoSize.let { it.width to it.height }
 
+    override fun registerEncryptedSource(source: EncryptedMediaSource) {
+        encryptedSources[source.uri] = source
+    }
+
+    override fun unregisterEncryptedSource(uri: String) {
+        encryptedSources.remove(uri)
+    }
+
     override fun open(media: MediaRef, startPositionMs: Long) {
         everPlayed = false
         subtitles = emptyList()
@@ -395,10 +407,19 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         _state.update {
             PlaybackState(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), buffering = true, volume = it.volume, muted = it.muted, speed = it.speed, pictureReady = false)
         }
+        val encrypted = encryptedSources[media.uri]
         // The title shows in the media session: picture-in-picture, Bluetooth, the TV's now-playing card.
         val metadata = MediaMetadata.Builder().setTitle(media.title).setDisplayTitle(media.title).build()
-        val item = MediaItem.Builder().setUri(Uri.parse(media.uri)).setMediaMetadata(metadata).build()
-        pinnedSources = if (media.serverPins.isEmpty()) null else pinnedSourcesFor(media.serverPins, media.headers)
+        val item = MediaItem.Builder()
+            .setUri(Uri.parse(media.uri))
+            .setMediaMetadata(metadata)
+            .apply { encrypted?.mimeType?.let(::setMimeType) }
+            .build()
+        customSources = when {
+            encrypted != null -> DefaultMediaSourceFactory(EncryptedRoutingDataSourceFactory(context, encrypted), SeekableExtractorsFactory())
+            media.serverPins.isNotEmpty() -> pinnedSourcesFor(media.serverPins, media.headers)
+            else -> null
+        }
         setItem(item, startPositionMs.coerceAtLeast(0))
         player.prepare()
         startPlaying()
@@ -430,11 +451,11 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     }
 
     private fun setItem(item: MediaItem, positionMs: Long) {
-        val pinned = pinnedSources
-        if (pinned == null) {
+        val custom = customSources
+        if (custom == null) {
             player.setMediaItem(item, positionMs)
         } else {
-            player.setMediaSource(pinned.createMediaSource(item), positionMs)
+            player.setMediaSource(custom.createMediaSource(item), positionMs)
         }
     }
 
@@ -547,6 +568,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
     override fun release() {
         audioManager?.unregisterAudioDeviceCallback(outputsChanged)
+        encryptedSources.clear()
         scope.cancel()
         player.release()
     }

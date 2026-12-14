@@ -18,6 +18,7 @@ test("this repository's checks run for dev and pull requests only, and a newer p
     ["playback-engine.yml", "playback-engine"],
     ["playback-ui.yml", "playback-ui"],
     ["archive-engine.yml", "archive-engine"],
+    ["file-engine.yml", "file-engine"],
   ]) {
     const text = read(name);
     const on = text.slice(text.indexOf("\non:\n") + 1, text.indexOf("\npermissions:"));
@@ -28,7 +29,7 @@ test("this repository's checks run for dev and pull requests only, and a newer p
 });
 
 test("the engine's Mac job does not run again for the release pull request", () => {
-  for (const name of ["playback-engine.yml", "archive-engine.yml"]) {
+  for (const name of ["playback-engine.yml", "archive-engine.yml", "file-engine.yml"]) {
     const mac = jobs(name).get("macos")!;
     assert.match(mac, /github\.event_name != 'pull_request' \|\| github\.head_ref != 'dev' \|\|\s+github\.event\.pull_request\.head\.repo\.full_name != github\.repository/, name);
   }
@@ -72,6 +73,7 @@ test("a Mac job that no runner takes is reported as a failure, not left as a can
     ["tauri-app-release-publish.yml", "verify-mac", "mac-runner"],
     ["playback-engine.yml", "macos", "macos-runner"],
     ["archive-engine.yml", "macos", "macos-runner"],
+    ["file-engine.yml", "macos", "macos-runner"],
   ]) {
     const all = jobs(name);
     assert.match(all.get(mac)!, /outputs:\n      started: \$\{\{ steps\.started\.outputs\.started \}\}/, name);

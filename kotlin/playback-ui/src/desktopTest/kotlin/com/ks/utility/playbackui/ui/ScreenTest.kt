@@ -5,6 +5,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,6 +19,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.ks.utility.playbackengine.audio.AudioOutput
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.PlaybackState
@@ -36,6 +38,7 @@ import com.ks.utility.playbackui.ui.PlayerControlButton
 import com.ks.utility.playbackui.PlayerEvent
 import com.ks.utility.playbackui.PlayerFormFactor
 import com.ks.utility.playbackui.PlayerSlots
+import com.ks.utility.playbackui.PlayerTheme
 import com.ks.utility.playbackui.PlayerUiState
 import com.ks.utility.playbackui.ResumePrompt
 import com.ks.utility.playbackui.SongDetails
@@ -1028,6 +1031,54 @@ class ScreenTest {
             }
         } finally {
             Locale.setDefault(before)
+        }
+    }
+
+    // issue: KU-040
+    @Test fun theDesktopTitleStaysSingleLineWithEllipsisAtTheSmallestWindowAtAnyScale() {
+        for (scale in listOf(1f, 1.25f, 1.5f, 1.75f)) {
+            for (title in listOf("Alarm01.wav", "Alarm01_Very_Long_Morning_Notification_Sound_File_Name.wav")) {
+                val bounds = mutableMapOf<String, androidx.compose.ui.geometry.Rect>()
+                val audioOnly = PlayerUiState(
+                    playing.copy(
+                        status = PlaybackStatus.Paused,
+                        hasVideo = false,
+                        media = MediaRef("file:///$title", title),
+                    ),
+                )
+                val scene = ImageComposeScene((480 * scale).toInt(), (360 * scale).toInt(), Density(scale)) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalBoundsProbe provides { name, rect -> bounds[name] = rect }) {
+                        ThemedPlayer(
+                            audioOnly,
+                            {},
+                            PlayerConfig(PlayerFormFactor.Desktop, reduceMotion = true, episodeMenu = false, fullScreenButton = true),
+                            PlayerSlots(
+                                video = { m, _ -> Box(m.background(Color(0xFF45546A))) },
+                                top = { PlayerControlButton(PlayerIcons.Settings, "Top", {}) },
+                            ),
+                            Modifier.fillMaxSize(),
+                            theme = PlayerTheme(logo = { Box(Modifier.size(56.dp, 20.dp)) }),
+                        )
+                    }
+                }
+                var time = 0L
+                repeat(40) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+                scene.render(time)
+                scene.close()
+
+                val topTitle = bounds.getValue("title")
+                val centerTitle = bounds.getValue("audioTitle")
+                val back = bounds.getValue("back")
+                val topSlot = bounds.getValue("top")
+                val width = 480 * scale
+
+                assertTrue(topTitle.height <= 26f * scale, "$scale '$title': top bar title wrapped (${topTitle.height} px)")
+                assertTrue(centerTitle.height <= 36f * scale, "$scale '$title': audio title wrapped (${centerTitle.height} px)")
+                assertFalse(back.overlaps(topTitle), "$scale '$title': back $back overlaps title $topTitle")
+                assertFalse(topTitle.overlaps(topSlot), "$scale '$title': title $topTitle overlaps top $topSlot")
+                assertTrue(topTitle.left >= 0f && topTitle.right <= width + 1f, "$scale '$title': top title leaves window: $topTitle")
+                assertTrue(centerTitle.left >= 0f && centerTitle.right <= width + 1f, "$scale '$title': center title leaves window: $centerTitle")
+            }
         }
     }
 }

@@ -171,8 +171,8 @@ private fun ControlsScope.TvControls() {
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = 48.px, end = 48.px, top = 32.px)) {
             logo?.let { Box(Modifier.padding(end = 16.px)) { it() } }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.px)) {
-                if (!cover) Text(title, color = Color.White, fontSize = 30.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                detail?.takeUnless { cover }?.let { Text(it, color = Overlay.softer, fontSize = 20.text, maxLines = 1) }
+                if (!cover) Text(title, color = Color.White, fontSize = 30.text, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                detail?.takeUnless { cover }?.let { Text(it, color = Overlay.softer, fontSize = 20.text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
             }
             slots.top(this, state)
             if (config.clock) {
@@ -361,8 +361,8 @@ private fun ControlsScope.PhoneControls() {
         val name: @Composable (Modifier) -> Unit = { m ->
             Column(m) {
                 if (cover) return@Column
-                Text(title, color = Color.White, fontSize = 16.text, fontWeight = FontWeight.SemiBold, maxLines = if (upright) 2 else 1, overflow = TextOverflow.Ellipsis)
-                detail?.let { Text(it, color = Overlay.softer, fontSize = 12.text, maxLines = 1) }
+                Text(title, color = Color.White, fontSize = 16.text, fontWeight = FontWeight.SemiBold, maxLines = if (upright) 2 else 1, softWrap = upright, overflow = TextOverflow.Ellipsis)
+                detail?.let { Text(it, color = Overlay.softer, fontSize = 12.text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
             }
         }
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
@@ -432,18 +432,29 @@ private fun ControlsScope.DesktopControls() {
 private fun ControlsScope.DesktopControlsAt(stacked: Boolean, compact: Boolean) {
     Box(Modifier.fillMaxSize()) {
         // The title lies where the window's title bar is; the traffic lights keep the left end.
-        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = config.titleBarInset).height(44.dp).background(Overlay.dim.copy(alpha = 0.6f))) {
-            Row(Modifier.align(Alignment.CenterStart).padding(start = 80.dp).probe("back")) {
+        Row(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = config.titleBarInset).height(44.dp)
+                .background(Overlay.dim.copy(alpha = 0.6f))
+                .padding(start = 80.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.probe("back"), verticalAlignment = Alignment.CenterVertically) {
                 PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_close), { send(PlayerEvent.Close) })
                 logo?.let { Box(Modifier.padding(start = 8.dp)) { it() } }
             }
-            // A small window gives the title the room between the two ends; a long one ends in an ellipsis.
+            // Give the title all remaining room between the ends cleanly without wrapping or overlap.
             Text(
                 if (cover) "" else listOfNotNull(title, detail).joinToString(" · "),
-                Modifier.align(Alignment.Center).padding(horizontal = if (compact) 140.dp else 180.dp).probe("title"),
-                color = Overlay.soft, fontSize = 14.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Modifier.weight(1f).probe("title"),
+                color = Overlay.soft,
+                fontSize = 14.text,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
-            Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { slots.top(this, state) }
+            Row(Modifier.probe("top"), verticalAlignment = Alignment.CenterVertically) { slots.top(this, state) }
         }
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(if (compact) 12.dp else 24.dp).clip(RoundedCornerShape(16.dp))

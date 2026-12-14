@@ -1,3 +1,11 @@
+# 2026-12-14
+
+* **Creation & Updates**: [File engine](file-engine.md), [Dependencies](dependencies.md), [Issues](issues.md), and [Progress](progress.md) (on `dev`, untagged, on top of `v0.28.0` / `19f6de1`):
+  - Added standalone plain Kotlin/JVM module `kotlin/file-engine/` (`com.ks:file-engine`, package `com.ks.utility.file`, Gradle 9.9.1, JDK 17, `binary-compatibility-validator` `api/file-engine.api`, `includeBuild("../archive-engine")`, zero heavy third-party dependencies): `FileTypeDetector` (magic bytes + OOXML zip + extension fallback), clean-room read-only `TXT`/`MD`/`CSV`/`DOCX`/`XLSX` parsers with 200 MiB bomb limits and hardened DTD/entity-disabled JDK StAX/DOM XML (`FileEngineError.XxeAttempt`, `ZipBomb`), legacy `.doc`/`.xls` OLE2 `DocumentResult.UnsupportedLegacyFormat`, `extractSearchableText`, seekable chunked AES-256-GCM store (`ChunkedAesGcm` `KSENC1` with deterministic per-chunk nonce + header/index/flag AAD + `KeyWrapper`), unified `FileEngine` facade (archive delegation, atomic temp writes, symlink-loop-safe traversal), `.github/workflows/file-engine.yml`, and full unit tests.
+  - Added seekable in-memory encrypted media playback in `kotlin/playback-engine/` (`SeekableDataSource`, `SeekableDataSourceFactory`, `EncryptedMediaSource`, `ChannelSeekableDataSource`, Android Media3 `SeekableEncryptedDataSource` + `EncryptedRoutingDataSourceFactory`, Desktop libVLC `libvlc_media_new_callbacks` + `CallbackMediaSession`) and refreshed `api/desktop/playback-engine.api`.
+  - Fixed `KU-040` (downstream `ks-jaiplayer JP-021`) in `kotlin/playback-ui/` (`Controls.kt` weighted top-bar `Row` + `softWrap = false, maxLines = 1, overflow = TextOverflow.Ellipsis`, plus single-line ellipsis in `AudioOnly` `PlayerScreen.kt`) with regression test `theDesktopTitleStaysSingleLineWithEllipsisAtTheSmallestWindowAtAnyScale` in `ScreenTest.kt`.
+  - Routed `kotlin/file-engine/` and `.github/workflows/file-engine.yml` to `FILE_APPS = ["ks-streamflix"]` in `typescript/tools/affected-apps.mjs`, added workflow/CI routing tests (`affectedApps.test.ts`, `macRunners.test.ts`, `ciChanges.test.ts`), and added `## [0.29.0] - Unreleased` to `CHANGELOG.md`.
+
 # 2026-12-13
 
 * **Update**: [Hindi style guide](hindi-style.md) and [Progress](progress.md) (on `dev`, untagged):

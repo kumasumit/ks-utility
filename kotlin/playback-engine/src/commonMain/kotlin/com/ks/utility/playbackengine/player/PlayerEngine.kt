@@ -17,6 +17,24 @@ interface PlayerEngine {
     /** Opens [media] and starts playing it at [startPositionMs], replacing whatever was playing. */
     fun open(media: MediaRef, startPositionMs: Long = 0)
 
+    /**
+     * Opens a seekable encrypted [source] whose bytes are decrypted strictly in memory without
+     * writing plaintext to disk, starting at [startPositionMs].
+     */
+    fun open(source: EncryptedMediaSource, startPositionMs: Long = 0) {
+        registerEncryptedSource(source)
+        open(source.toMediaRef(), startPositionMs)
+    }
+
+    /**
+     * Registers [source] under [EncryptedMediaSource.uri] so calls to [open] with a matching
+     * [MediaRef] (including retries from a UI state holder) resolve through [source.factory].
+     */
+    fun registerEncryptedSource(source: EncryptedMediaSource) {}
+
+    /** Removes a previously registered [EncryptedMediaSource] for [uri]. */
+    fun unregisterEncryptedSource(uri: String) {}
+
     fun play()
     fun pause()
 
