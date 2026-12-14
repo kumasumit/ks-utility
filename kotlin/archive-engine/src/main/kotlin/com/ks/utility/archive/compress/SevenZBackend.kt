@@ -42,6 +42,12 @@ import java.nio.file.StandardCopyOption
 import javax.crypto.BadPaddingException
 
 internal object SevenZBackend {
+    private const val UNIX_DIR_MODE = 0x41ED // 040755
+    private const val UNIX_FILE_MODE = 0x81A4 // 0100644
+    private const val UNIX_EXTENSION_FLAG = 0x8000
+    private const val WIN_DIRECTORY = 0x10
+    private const val WIN_ARCHIVE = 0x20
+
     fun list(
         source: ArchiveSource,
         password: CharArray?,
@@ -75,7 +81,7 @@ internal object SevenZBackend {
                         entries = entries,
                         totalUncompressedSize = totalUncompressed,
                         totalCompressedSize = totalCompressed,
-                        isHeaderEncrypted = false,
+                        isHeaderEncrypted = SevenZHeaderEncryption.isHeaderEncrypted(source),
                     ),
                 )
             }
@@ -221,9 +227,13 @@ internal object SevenZBackend {
         inputs: List<CreateInput>,
         options: CreateOptions,
     ): ArchiveResult<CreateReport> {
+        var encryptHeaders = false
         val password: CharArray? = when (val enc = options.encryption) {
             CreateEncryption.None -> null
-            is CreateEncryption.SevenZipAes256 -> enc.password
+            is CreateEncryption.SevenZipAes256 -> {
+                encryptHeaders = enc.encryptHeaders
+                enc.password
+            }
             is CreateEncryption.WinZipAes256 -> {
                 return ArchiveResult.Failure(
                     ArchiveError.UnsupportedFeature("WinZipAes256 encryption is only valid for .zip", ArchiveFormat.SEVEN_Z),
@@ -268,6 +278,14 @@ internal object SevenZBackend {
                         name = if (item.isDirectory) item.archivePath.trimEnd('/') + "/" else item.archivePath
                         isDirectory = item.isDirectory
                         setLastModifiedTime(java.nio.file.attribute.FileTime.fromMillis(item.lastModifiedMs))
+                        // Windows attribute bits, the "Unix extension" flag (0x8000) and the Unix mode in the high
+                        // 16 bits: 040755 for a directory, 0100644 for a file, so Unix tools extract them usable.
+                        setHasWindowsAttributes(true)
+                        windowsAttributes = if (item.isDirectory) {
+                            (UNIX_DIR_MODE shl 16) or UNIX_EXTENSION_FLAG or WIN_DIRECTORY
+                        } else {
+                            (UNIX_FILE_MODE shl 16) or UNIX_EXTENSION_FLAG or WIN_ARCHIVE
+                        }
                     }
                     sz.putArchiveEntry(entry)
                     if (!item.isDirectory && item.sourcePath != null) {
@@ -294,6 +312,10 @@ internal object SevenZBackend {
                 sz.finish()
             }
 
+            if (password != null && encryptHeaders) {
+                // "Encrypt file names": hide the header (names, sizes, dates) behind the same password.
+                SevenZHeaderEncryption.encryptInPlace(tempFile, password)
+            }
             Files.move(tempFile, absOut, StandardCopyOption.REPLACE_EXISTING)
             promoted = true
             return ArchiveResult.Success(

@@ -188,8 +188,10 @@ class EncryptionSecurityTest {
         )
         assertIs<ArchiveResult.Success<CreateReport>>(created)
 
-        val listing = ArchiveEngine.list(ArchiveSource.File(archive))
+        // The header is encrypted by default (issue: KU-044), so listing needs the password too.
+        val listing = ArchiveEngine.list(ArchiveSource.File(archive), password = pw)
         assertIs<ArchiveResult.Success<ArchiveListing>>(listing)
+        assertTrue(listing.value.isHeaderEncrypted)
         assertTrue(listing.value.hasEncryptedEntries)
         assertEquals(EncryptionMethod.SEVEN_Z_AES_256, listing.value.entries.first { !it.isDirectory }.encryptionMethod)
 

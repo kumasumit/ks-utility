@@ -1,4 +1,5 @@
 # 2026-12-14
+* **Update**: [Archive engine](archive-engine.md) and [Issues](issues.md) (on `dev`, untagged): fixed `KU-043` (ZIP Unix modes were hex of octal, now 040755/0100644), `KU-044` (7z `encryptHeaders` was ignored; the header is now AES-256 encrypted, listing needs the password) and `KU-045` (7z directories lacked the x bit; entries now carry Unix modes); tests in `UnixModesAndHeaderEncryptionTest.kt` including macOS `unzip` and `bsdtar`.
 - `CLAUDE.md`, [Usage](usage.md): the once-a-day tag limit is removed (owner, 2026-12-14); tag when needed, avoiding a running app release.
 
 * **Creation**: [Media fixtures](media-fixtures.md) (on `dev`, untagged): phase 0 test fixtures for the clean-room media engine: `tools/media-fixtures/` (catalogue, deterministic generator that runs ffmpeg/ffprobe on the dev Mac only, ffprobe baseline schema `ks-media-baseline/1`, corpus and oracle tests, `no-ffmpeg-on-path.sh` guard) and a committed core corpus of about 30 synthetic files (0.4 MB) in `kotlin/media-core/src/test/resources/fixtures/`; the extended corpus (about 36 more) is built locally and git-ignored.

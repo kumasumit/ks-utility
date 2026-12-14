@@ -287,7 +287,9 @@ internal object ZipWriter {
                     ZipSpec.putU16(hdr, 0) // comment length
                     ZipSpec.putU16(hdr, 0) // disk start
                     ZipSpec.putU16(hdr, 0) // internal attrs
-                    val extAttrs = if (rec.isDirectory) (0x40755L shl 16) or 0x10L else (0x80644L shl 16)
+                    // Unix mode in the high 16 bits: 040755 (0x41ED) for a directory, 0100644 (0x81A4) for a file;
+                    // the low byte keeps the MS-DOS directory bit (0x10). The made-by host above is 3 (Unix).
+                    val extAttrs = if (rec.isDirectory) (0x41EDL shl 16) or 0x10L else (0x81A4L shl 16)
                     ZipSpec.putU32(hdr, extAttrs)
                     ZipSpec.putU32(hdr, if (needsZip64Offset) ZipSpec.ZIP64_LIMIT_U32 else rec.localHeaderOffset)
                     hdr.flip()

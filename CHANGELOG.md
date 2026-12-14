@@ -2,6 +2,14 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
+## [0.29.1] - Unreleased
+
+### Fixed
+
+- **ZIP Unix modes written correctly (`KU-043`, `kotlin/archive-engine/`):** the central directory carried `0x40755`/`0x80644` (octal digits written as hex), which the 32-bit field truncated, so macOS `unzip` extracted files as `---x---r--`. Now 040755 (`0x41ED`, plus the MS-DOS directory bit) for directories and 0100644 (`0x81A4`) for files, made-by host Unix.
+- **7z "encrypt file names" now encrypts (`KU-044`, `kotlin/archive-engine/`):** `CreateEncryption.SevenZipAes256(encryptHeaders = true)` was ignored. The end header is now stored as an AES-256 encrypted encoded header (clean-room from the public 7z format description; random salt and IV, 2^19 SHA-256 rounds); listing without the password gives `PasswordRequired(headerEncrypted = true)`, with it `ArchiveListing.isHeaderEncrypted = true`. `encryptHeaders = false` keeps names visible. Tested with the engine's own reader and with macOS `bsdtar` (refuses to list). Not yet tried with 7-Zip itself.
+- **7z entries carry Unix modes (`KU-045`, `kotlin/archive-engine/`):** directories were written without the x bit (`drw-r--r--`); entries now have the Unix-extension attribute with 040755 for directories and 0100644 for files.
+
 ## [0.29.0] - 2026-12-14
 
 ### Added
