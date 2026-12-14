@@ -30,7 +30,7 @@ class ProbeResultsTest {
             val committed = File(results, "${file.name}.json")
             if (update) {
                 committed.writeText(json)
-            } else if (!committed.isFile || committed.readText() != json) {
+            } else if (!committed.isFile || committed.readText().replace("\r\n", "\n") != json) { // a Windows checkout may add CRs
                 stale += file.name
             }
         }
