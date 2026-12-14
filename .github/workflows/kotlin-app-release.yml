@@ -2580,6 +2580,8 @@ jobs:
           mapfile -t files < <(find "$RUNNER_TEMP/per-system" -name verification-metadata.xml | sort)
           [ "${#files[@]}" -gt 0 ] || { echo "::error::no system wrote a verification file"; exit 1; }
           node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/verification-metadata.mjs" merge "$RUNNER_TEMP/merged/gradle/verification-metadata.xml" "${files[@]}"
+          # Plugin markers: Maven Central's and the Gradle Plugin Portal's bytes differ; trust both (KU-061).
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/verification-metadata.mjs" markers "$RUNNER_TEMP/merged/gradle/verification-metadata.xml"
           echo "Merged ${#files[@]} system file(s) into dev-verification-metadata: review the diff, then commit gradle/verification-metadata.xml." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

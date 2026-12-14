@@ -16,11 +16,16 @@
 // The kept logs are scrubbed of the values of secret-looking environment variables (the job log
 // itself is masked by GitHub; these files are not).
 //
+// A refusal by Gradle's dependency verification is never retried (a checksum cannot change on a
+// retry): it is found in the log or by the verification report Gradle writes under
+// build/reports/dependency-verification/ (the plain log of a refused plugin marker says only
+// "Plugin ... was not found"); the reports are copied next to the logs and named.
+//
 // KS_RETRY_PAUSE (seconds, default 20) is the pause before the retry.
 
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classify } from "./failure-class.mjs";
 
@@ -61,12 +66,36 @@ export function evidenceLine(log) {
  * Whether a failed run may be retried: only a dependency-resolution failure, only the first
  * attempt, only on the same candidate. Returns {retry, reason, cls}.
  */
-export function decide({ log, attempt, before, after }) {
+export function decide({ log, attempt, before, after, reports = [] }) {
+  if (reports.length || VERIFICATION.test(log)) return { retry: false, cls: "dependency-verification", reason: "Gradle's dependency verification refused a file (its checksum is not in gradle/verification-metadata.xml); a retry cannot change that" };
   const cls = classify(log);
   if (attempt >= MAX_ATTEMPTS) return { retry: false, cls, reason: "already retried once" };
   if (cls !== "dependency-resolution") return { retry: false, cls, reason: cls === "deterministic" ? "a fault in the tree (compile, test, signing or verification), never retried" : "not a dependency-resolution failure" };
   if (!before || !after || before.head !== after.head || before.tracked !== after.tracked) return { retry: false, cls, reason: "the candidate changed during the run" };
   return { retry: true, cls, reason: "dependency resolution failed on an unchanged candidate" };
+}
+
+const VERIFICATION = /Dependency verification failed|dependency-verification-report\.html|verification-metadata\.xml.*(not|fail)|One or more verification errors/i;
+const SKIP = new Set([".git", ".gradle", "node_modules", ".idea", ".kotlin"]);
+
+/** Gradle's dependency verification reports written since `since` (ms), in any build/ folder under root. */
+export function verificationReports(root, since, depth = 5) {
+  const out = [];
+  const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
+  const walk = (dir, d) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory() || SKIP.has(e.name)) continue;
+      const p = join(dir, e.name);
+      if (e.name === "build") {
+        const r = join(p, "reports", "dependency-verification");
+        if (existsSync(r)) for (const f of files(r)) if (statSync(f).mtimeMs >= since - 1000 && /\.html$/.test(f)) out.push(f);
+      } else if (d < depth) walk(p, d + 1);
+    }
+  };
+  walk(root, 0);
+  return out;
 }
 
 /** HEAD and the state of the tracked files, to prove the retry builds the same candidate. */
@@ -104,7 +133,7 @@ export function retryArgs(cmd, args) {
   return out;
 }
 
-export async function run({ label, logDir, cmd, args, pause = 20, now = () => Date.now(), sleep = (s) => new Promise((r) => setTimeout(r, s * 1000)), runner = runOnce, cand = candidate }) {
+export async function run({ label, logDir, cmd, args, reports = (since) => verificationReports(process.cwd(), since), pause = 20, now = () => Date.now(), sleep = (s) => new Promise((r) => setTimeout(r, s * 1000)), runner = runOnce, cand = candidate }) {
   mkdirSync(logDir, { recursive: true });
   const record = (o) => appendFileSync(join(logDir, "attempts.jsonl"), `${JSON.stringify({ label, ...o })}\n`);
   let attempt = 1;
@@ -119,7 +148,10 @@ export async function run({ label, logDir, cmd, args, pause = 20, now = () => Da
       record({ attempt, result: "pass", seconds, log: file });
       return code;
     }
-    const verdict = decide({ log, attempt, before, after: cand() });
+    const refused = reports(started);
+    refused.forEach((f, i) => { try { copyFileSync(f, join(logDir, `${label}-verification-${i + 1}-${basename(f)}`)); } catch { /* named below anyway */ } });
+    if (refused.length) console.log(`::error::${label}: dependency verification refused a file; report(s): ${refused.join(", ")} (copied next to the logs). Fix gradle/verification-metadata.xml (review the new checksum), never by turning verification off.`);
+    const verdict = decide({ log, attempt, before, after: cand(), reports: refused });
     record({ attempt, result: "fail", seconds, code, class: verdict.cls, retried: verdict.retry, reason: verdict.reason, evidence: evidenceLine(log), log: file });
     if (!verdict.retry) {
       if (attempt > 1) console.log(`::error::${label}: failed again after one retry (${verdict.cls}); both logs are kept (${label}-attempt1.log, ${label}-attempt2.log).`);

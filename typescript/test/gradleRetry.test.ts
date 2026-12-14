@@ -4,12 +4,12 @@
 // fixtures/gradle-retry/.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore: a plain .mjs tool
-import { MAX_ATTEMPTS, decide, evidenceLine, retryArgs, run, scrub } from "../tools/gradle-retry.mjs";
+import { MAX_ATTEMPTS, decide, evidenceLine, retryArgs, run, scrub, verificationReports } from "../tools/gradle-retry.mjs";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/gradle-retry/${name}`, import.meta.url), "utf8");
 const same = { head: "a".repeat(40), tracked: "" };
@@ -25,7 +25,7 @@ test("only a dependency-resolution failure on the first attempt of an unchanged 
   for (const name of ["compile-error.log", "verification-mismatch.log", "missing-artifact.log", "failing-test.log"]) {
     const d = decide({ log: fixture(name), attempt: 1, before: same, after: same });
     assert.equal(d.retry, false, name);
-    assert.equal(d.cls, "deterministic", name);
+    assert.equal(d.cls, name === "verification-mismatch.log" ? "dependency-verification" : "deterministic", name);
   }
   assert.equal(decide({ log: "BUILD FAILED\nsomething else", attempt: 1, before: same, after: same }).retry, false, "an unknown failure is not retried");
   assert.equal(MAX_ATTEMPTS, 2);
@@ -77,7 +77,7 @@ test("a deterministic failure: one run, never retried", async () => {
     const r = await scripted([{ code: 1, log: fixture(name) }, { code: 0, log: "never" }]);
     assert.equal(r.code, 1, name);
     assert.equal(r.calls, 1, name);
-    assert.equal(r.records[0].class, "deterministic", name);
+    assert.equal(r.records[0].class, name === "verification-mismatch.log" ? "dependency-verification" : "deterministic", name);
   }
 });
 
@@ -114,4 +114,30 @@ test("the Gradle retry asks again with --stacktrace --refresh-dependencies; othe
   const log = readFileSync(new URL("./fixtures/gradle-retry/plugin-not-found.log", import.meta.url), "utf8");
   await run({ label: "x", logDir: dir, cmd: "./gradlew", args: ["build"], pause: 0, sleep: async () => {}, cand: () => "same", runner: async (_c: string, a: string[]) => { seen.push(a); return { code: 1, log }; } });
   assert.deepEqual(seen, [["build"], ["build", "--stacktrace", "--refresh-dependencies"]]);
+});
+
+// issue: KU-061
+test("a dependency-verification refusal is never retried, even when the log only says the plugin was not found", async () => {
+  const log = readFileSync(new URL("./fixtures/gradle-retry/plugin-not-found.log", import.meta.url), "utf8");
+  const same = { head: "h", tracked: "" };
+  assert.equal(decide({ log, attempt: 1, before: same, after: same }).retry, true, "without a report: a download failure");
+  const v = decide({ log, attempt: 1, before: same, after: same, reports: ["r.html"] });
+  assert.equal(v.retry, false);
+  assert.equal(v.cls, "dependency-verification");
+  assert.equal(decide({ log: "> Dependency verification failed for configuration ':x'", attempt: 1, before: same, after: same }).retry, false);
+  // The report Gradle writes is found in any build/ folder (an included build's too) and kept.
+  const root = mkdtempSync(join(tmpdir(), "ks-verif-"));
+  const reportDir = join(root, "ks-utility/kotlin/build/reports/dependency-verification/at-1");
+  mkdirSync(reportDir, { recursive: true });
+  writeFileSync(join(reportDir, "dependency-verification-report.html"), "<html>refused</html>");
+  const found = verificationReports(root, Date.now() - 5000);
+  assert.equal(found.length, 1);
+  assert.deepEqual(verificationReports(root, Date.now() + 60_000), [], "an older report is not this run's");
+  const logDir = join(root, "logs");
+  let calls = 0;
+  const code = await run({ label: "android-build", logDir, cmd: "./gradlew", args: ["x"], reports: () => found, pause: 0, sleep: async () => {}, cand: () => same, runner: async () => { calls += 1; return { code: 1, log }; } });
+  assert.equal(code, 1);
+  assert.equal(calls, 1, "one run only");
+  assert.ok(readdirSync(logDir).some((f) => f.startsWith("android-build-verification-1-")));
+  assert.match(readFileSync(join(logDir, "attempts.jsonl"), "utf8"), /"class":"dependency-verification"/);
 });

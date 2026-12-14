@@ -10,12 +10,21 @@
 //   node verification-metadata.mjs merge <out> <in.xml>...
 //       One file from the per-system files a DEV build writes (Linux for Android, macOS, Windows:
 //       Compose Desktop and others resolve per-system artifacts), for the app's writer to review
-//       and commit. Two files that give one artifact different checksums stop the merge.
+//       and commit. Two files that give one artifact different checksums stop the merge, except a
+//       plugin marker POM (below), whose checksums are kept together.
+//   node verification-metadata.mjs markers <file.xml>
+//       Plugin marker POMs (<id>.gradle.plugin-<version>.pom) are published to Maven Central and the
+//       Gradle Plugin Portal with different bytes (seen 2026-12-14 for kotlin.jvm, kotlin.multiplatform,
+//       kotlin.plugin.compose and compose, JaiPlayer JP-040): Gradle records only the one it fetched,
+//       and a build that resolves from the other source, or restores a cache that did, is refused.
+//       This fetches each marker from both and records the other's SHA-256 as <also-trust>. Run by
+//       the DEV job that writes the file; the app's writer reviews it like the rest.
 //
 // The workflow also runs Gradle with org.gradle.dependency.verification=strict, so a cached or
 // downloaded artifact whose checksum does not match fails the build.
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +113,57 @@ export function check(root) {
   return { problems: found, notes, ...counts(text) };
 }
 
+const MARKER = /\.gradle\.plugin-[^/]+\.pom$/;
+export const SOURCES = ["https://repo.maven.apache.org/maven2", "https://plugins.gradle.org/m2"];
+
+/** An artifact block with these SHA-256 values trusted too (as Gradle writes <also-trust>). */
+export function withAlsoTrust(inner, extra) {
+  const have = sums(inner).sha256;
+  const add = [...new Set(extra.map((x) => x.toLowerCase()))].filter((x) => !have.includes(x));
+  if (add.length === 0) return inner;
+  const lines = add.map((v) => `               <also-trust value="${v}"/>`).join("\n");
+  // <sha256 value=".." origin=".."/> becomes <sha256 ...> <also-trust/> </sha256>
+  const selfClosing = /<sha256(\s+[^>]*?)\s*\/>/;
+  if (selfClosing.test(inner)) return inner.replace(selfClosing, (_, a) => `<sha256${a}>\n${lines}\n            </sha256>`);
+  const open = /<\/sha256>/;
+  if (open.test(inner)) return inner.replace(open, `${lines.trimStart() ? `\n${lines}\n            ` : ""}</sha256>`);
+  return `${inner}\n            <sha256 value="${add[0]}" origin="Plugin marker, both sources">${add.slice(1).map((v) => `\n               <also-trust value="${v}"/>`).join("")}</sha256>\n         `;
+}
+
+/** The URL of an artifact of a component (group:name:version) under a Maven repository. */
+export function artifactUrl(base, key, name) {
+  const [group, module, version] = key.split(":");
+  return `${base}/${group.replaceAll(".", "/")}/${module}/${version}/${name}`;
+}
+
+/** Records, for every plugin marker POM, the SHA-256 of both sources. Returns {text, changed: [..], failed: [..]}. */
+export async function markers(text, fetchSha = fetchSha256) {
+  const changed = [], failed = [];
+  let out = text;
+  for (const c of parse(text)) {
+    for (const [name, inner] of c.artifacts) {
+      if (!MARKER.test(name)) continue;
+      const found = [];
+      for (const base of SOURCES) {
+        try { const sha = await fetchSha(artifactUrl(base, c.key, name)); if (sha) found.push(sha); } catch (e) { failed.push(`${c.key} ${name} from ${base}: ${e.message}`); }
+      }
+      const next = withAlsoTrust(inner, found);
+      if (next !== inner) {
+        changed.push(`${c.key} ${name}`);
+        out = out.replace(`<artifact name="${name}">${inner}</artifact>`, `<artifact name="${name}">${next}</artifact>`);
+      }
+    }
+  }
+  return { text: out, changed, failed };
+}
+
+async function fetchSha256(url) {
+  const res = await fetch(url, { redirect: "follow" });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return createHash("sha256").update(Buffer.from(await res.arrayBuffer())).digest("hex");
+}
+
 /** One file from several: the union of their components and artifacts. Throws on a conflict. */
 export function merge(texts) {
   if (texts.length === 0) throw new Error("nothing to merge");
@@ -118,7 +178,11 @@ export function merge(texts) {
         if (had !== undefined) {
           const a = sums(had), b = sums(inner);
           const same = (x, y) => x.length === 0 || y.length === 0 || x.some((v) => y.includes(v));
-          if (!same(a.sha256, b.sha256) || !same(a.sha512, b.sha512)) conflicts.push(`${c.key} ${name}`);
+          if (!same(a.sha256, b.sha256) || !same(a.sha512, b.sha512)) {
+            // A plugin marker differs by source, not by system: keep both (see markers).
+            if (MARKER.test(name) && b.sha256.length) into.artifacts.set(name, withAlsoTrust(had, b.sha256));
+            else conflicts.push(`${c.key} ${name}`);
+          }
           continue;
         }
         into.artifacts.set(name, inner);
@@ -134,7 +198,7 @@ export function merge(texts) {
   return `${head.trimEnd()}\n   <components>\n${body.join("\n")}\n   </components>\n</verification-metadata>\n`;
 }
 
-function main(argv) {
+async function main(argv) {
   const [cmd, ...rest] = argv;
   if (cmd === "check" && rest[0]) {
     const dev = rest.includes("--dev");
@@ -157,8 +221,15 @@ function main(argv) {
     for (const p of r) console.log(`::warning::${p}`);
     return 0;
   }
-  console.error("usage: verification-metadata.mjs check <app root> [--dev] | merge <out> <in.xml>...");
+  if (cmd === "markers" && rest[0]) {
+    const r = await markers(readFileSync(rest[0], "utf8"));
+    writeFileSync(rest[0], r.text);
+    for (const f of r.failed) console.log(`::warning::plugin marker not fetched: ${f}`);
+    console.log(`plugin markers: ${r.changed.length} recorded with both sources' SHA-256${r.changed.length ? `: ${r.changed.join(", ")}` : ""}`);
+    return r.failed.length ? 1 : 0;
+  }
+  console.error("usage: verification-metadata.mjs check <app root> [--dev] | merge <out> <in.xml>... | markers <file.xml>");
   return 2;
 }
 
-if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) process.exit(main(process.argv.slice(2)));
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) main(process.argv.slice(2)).then((code) => process.exit(code));
