@@ -36,6 +36,7 @@ okf_version: "0.2"
 * [Progress](progress.md) - The checkpoint of ks-utility's work, where a new session starts.
 * [Utilities](utilities.md) - The utilities KS Utility provides in each language, and what each one is for.
 * [How apps depend on KS Utility](usage.md) - The dependency mechanism for each kind of app, and the steps to move an app to a newer commit.
+* [Media fixtures](media-fixtures.md) - The synthetic fixture corpus and ffprobe baselines the clean-room media engine is tested against, how they are made, where FFmpeg may run, and the guard that keeps it out of build jobs.
 
 # Plans
 

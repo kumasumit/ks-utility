@@ -15,5 +15,5 @@ TAURI_CMDS=(
   "cargo test --manifest-path rust/Cargo.toml --features signed-update"
   "cargo clippy --manifest-path rust/Cargo.toml --features signed-update --all-targets -- -D warnings"
 )
-TS_PATHS='^(typescript/|lang/|package\.json$|\.github/|specs/hindi-style\.md$)'
-TS_CMDS=("npm test" "npm run check:lang")
+TS_PATHS='^(typescript/|lang/|package\.json$|\.github/|specs/hindi-style\.md$|tools/media-fixtures/|kotlin/media-core/src/test/resources/fixtures/)'
+TS_CMDS=("npm test" "npm run check:lang" "npm run test:media-fixtures")

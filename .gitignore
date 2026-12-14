@@ -57,3 +57,6 @@ node_modules/
 
 # ---- graphify: generated output ----
 graphify-out/
+
+# ---- media fixtures: the extended corpus is made locally (tools/media-fixtures/README.md) ----
+tools/media-fixtures/out/

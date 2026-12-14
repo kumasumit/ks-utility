@@ -23,6 +23,7 @@
   ],
   "scripts": {
     "test": "node --test \"typescript/test/*.test.ts\"",
+    "test:media-fixtures": "node --test tools/media-fixtures/test/",
     "check:lang": "node typescript/tools/lang.mjs check",
     "translate": "node typescript/tools/lang.mjs translate lang/common"
   },
