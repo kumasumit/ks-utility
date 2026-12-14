@@ -17,9 +17,7 @@ import com.ks.utility.file.FileType
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
-import javax.xml.stream.XMLStreamConstants
-import javax.xml.stream.XMLStreamException
-import javax.xml.stream.XMLStreamReader
+import org.xml.sax.Attributes
 
 internal data class SafeOoxmlPackage(
     val entries: Map<String, ByteArray>,
@@ -212,7 +210,7 @@ internal object OoxmlZipHelper {
 
 internal class FileEngineException(val error: FileEngineError) : RuntimeException(error.toString())
 
-/** Clean-room, hardened StAX OOXML `.docx` parser. */
+/** Clean-room, hardened SAX OOXML `.docx` parser. */
 internal object DocxParser {
     private data class Relationship(val target: String, val isExternal: Boolean)
 
@@ -264,7 +262,7 @@ internal object DocxParser {
             )
         } catch (e: XxeSecurityException) {
             DocumentResult.Failure(FileEngineError.XxeAttempt(e.message ?: "XXE attempt blocked in DOCX"))
-        } catch (e: XMLStreamException) {
+        } catch (e: MalformedXmlException) {
             DocumentResult.Failure(FileEngineError.MalformedDocument(e.message ?: "Malformed XML in DOCX", FileType.DOCX))
         } catch (e: Exception) {
             DocumentResult.Failure(FileEngineError.MalformedDocument(e.message ?: "Failed to parse DOCX", FileType.DOCX))
@@ -286,10 +284,9 @@ internal object DocxParser {
         rels: Map<String, OoxmlRel>,
         docDir: String,
     ): List<DocumentBlock> {
-        val reader = SafeXml.openReader(xmlBytes)
         val rawBlocks = mutableListOf<Any>() // RawParagraph or DocumentBlock.Table
 
-        try {
+        run {
             var inBody = false
             var inTable = false
             var tableRows = mutableListOf<List<String>>()
@@ -328,15 +325,13 @@ internal object DocxParser {
                 }
             }
 
-            while (reader.hasNext()) {
-                val event = SafeXml.nextSafeEvent(reader)
-                when (event) {
-                    XMLStreamConstants.START_ELEMENT -> {
-                        val name = reader.localName
+            SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+                override fun onStart(name: String, attrs: Attributes) {
+                    run {
                         if (name == "body") {
                             inBody = true
                         } else if (!inBody) {
-                            continue
+                            return
                         }
                         when (name) {
                             "del" -> inDeleted++
@@ -365,17 +360,17 @@ internal object DocxParser {
                                 pendingImageAlt = null
                             }
                             "pStyle" -> if (inParagraph) {
-                                pStyle = attr(reader, "val")
+                                pStyle = attrs.attr("val")
                             }
                             "outlineLvl" -> if (inParagraph) {
-                                pOutline = attr(reader, "val")?.toIntOrNull()?.let { it + 1 }
+                                pOutline = attrs.attr("val")?.toIntOrNull()?.let { it + 1 }
                             }
                             "numId" -> if (inParagraph) {
-                                pNumId = attr(reader, "val")
+                                pNumId = attrs.attr("val")
                             }
                             "hyperlink" -> if (inParagraph) {
-                                activeLinkId = attr(reader, "id")
-                                activeLinkAnchor = attr(reader, "anchor")
+                                activeLinkId = attrs.attr("id")
+                                activeLinkAnchor = attrs.attr("anchor")
                                 linkSpans = mutableListOf()
                             }
                             "r" -> if (inParagraph && inDeleted == 0) {
@@ -386,16 +381,16 @@ internal object DocxParser {
                                 runCode = false
                             }
                             "b" -> if (inRun) {
-                                runBold = attr(reader, "val") !in setOf("0", "false")
+                                runBold = attrs.attr("val") !in setOf("0", "false")
                             }
                             "i" -> if (inRun) {
-                                runItalic = attr(reader, "val") !in setOf("0", "false")
+                                runItalic = attrs.attr("val") !in setOf("0", "false")
                             }
                             "strike" -> if (inRun) {
-                                runStrike = attr(reader, "val") !in setOf("0", "false")
+                                runStrike = attrs.attr("val") !in setOf("0", "false")
                             }
                             "rFonts" -> if (inRun) {
-                                val font = attr(reader, "ascii")?.lowercase().orEmpty()
+                                val font = attrs.attr("ascii")?.lowercase().orEmpty()
                                 if ("mono" in font || "courier" in font || "consolas" in font) runCode = true
                             }
                             "br" -> if (inRun && inDeleted == 0 && inInstr == 0) {
@@ -407,15 +402,16 @@ internal object DocxParser {
                                 else emitRunText("\t", if (activeLinkId != null || activeLinkAnchor != null) linkSpans else pSpans)
                             }
                             "t" -> if (inParagraph && inDeleted == 0 && inInstr == 0) {
-                                val text = readSafeElementText(reader)
-                                if (inCell) {
-                                    cellText.append(text)
-                                } else {
-                                    emitRunText(text, if (activeLinkId != null || activeLinkAnchor != null) linkSpans else pSpans)
+                                captureText { text ->
+                                    if (inCell) {
+                                        cellText.append(text)
+                                    } else {
+                                        emitRunText(text, if (activeLinkId != null || activeLinkAnchor != null) linkSpans else pSpans)
+                                    }
                                 }
                             }
                             "blip" -> if (inParagraph && !inCell) {
-                                val rId = attr(reader, "embed") ?: attr(reader, "link")
+                                val rId = attrs.attr("embed") ?: attrs.attr("link")
                                 if (rId != null) {
                                     val rel = rels[rId]
                                     val target = if (rel != null && !rel.isExternal) resolvePackageTarget(docDir, rel.target) else null
@@ -424,8 +420,8 @@ internal object DocxParser {
                                 }
                             }
                             "docPr" -> if (inParagraph && !inCell) {
-                                val descr = attr(reader, "descr")?.takeIf { it.isNotBlank() }
-                                    ?: attr(reader, "name")?.takeIf { it.isNotBlank() }
+                                val descr = attrs.attr("descr")?.takeIf { it.isNotBlank() }
+                                    ?: attrs.attr("name")?.takeIf { it.isNotBlank() }
                                 if (descr != null) {
                                     val last = pImages.lastOrNull()
                                     if (last != null && last.altText == null) {
@@ -437,10 +433,11 @@ internal object DocxParser {
                             }
                         }
                     }
+                }
 
-                    XMLStreamConstants.END_ELEMENT -> {
-                        val name = reader.localName
-                        if (!inBody) continue
+                override fun onEnd(name: String) {
+                    run {
+                        if (!inBody) return
                         when (name) {
                             "del" -> if (inDeleted > 0) inDeleted--
                             "instrText" -> if (inInstr > 0) inInstr--
@@ -489,9 +486,7 @@ internal object DocxParser {
                         }
                     }
                 }
-            }
-        } finally {
-            reader.close()
+            })
         }
 
         return groupBlocks(rawBlocks, styles, orderedNumIds)
@@ -555,36 +550,34 @@ internal object DocxParser {
     }
 
     private fun parseStyles(xmlBytes: ByteArray): Map<String, Int> {
-        val reader = SafeXml.openReader(xmlBytes)
         val out = mutableMapOf<String, Int>()
-        try {
-            var currentId: String? = null
-            var currentName: String? = null
-            var currentOutline: Int? = null
-            while (reader.hasNext()) {
-                when (SafeXml.nextSafeEvent(reader)) {
-                    XMLStreamConstants.START_ELEMENT -> when (reader.localName) {
-                        "style" -> {
-                            currentId = attr(reader, "styleId")
-                            currentName = null
-                            currentOutline = null
-                        }
-                        "name" -> if (currentId != null) currentName = attr(reader, "val")
-                        "outlineLvl" -> if (currentId != null) currentOutline = attr(reader, "val")?.toIntOrNull()?.plus(1)
+        var currentId: String? = null
+        var currentName: String? = null
+        var currentOutline: Int? = null
+        SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+            override fun onStart(name: String, attrs: Attributes) {
+                when (name) {
+                    "style" -> {
+                        currentId = attrs.attr("styleId")
+                        currentName = null
+                        currentOutline = null
                     }
-                    XMLStreamConstants.END_ELEMENT -> if (reader.localName == "style") {
-                        val id = currentId
-                        if (id != null) {
-                            val level = currentOutline?.coerceIn(1, 6) ?: parseHeadingName(currentName)
-                            if (level != null) out[id] = level
-                        }
-                        currentId = null
-                    }
+                    "name" -> if (currentId != null) currentName = attrs.attr("val")
+                    "outlineLvl" -> if (currentId != null) currentOutline = attrs.attr("val")?.toIntOrNull()?.plus(1)
                 }
             }
-        } finally {
-            reader.close()
-        }
+
+            override fun onEnd(name: String) {
+                if (name == "style") {
+                    val id = currentId
+                    if (id != null) {
+                        val level = currentOutline?.coerceIn(1, 6) ?: parseHeadingName(currentName)
+                        if (level != null) out[id] = level
+                    }
+                    currentId = null
+                }
+            }
+        })
         return out
     }
 
@@ -597,45 +590,43 @@ internal object DocxParser {
     }
 
     private fun parseOrderedNumIds(xmlBytes: ByteArray): Set<String> {
-        val reader = SafeXml.openReader(xmlBytes)
         val orderedAbstracts = mutableSetOf<String>()
         val numToAbstract = mutableMapOf<String, String>()
-        try {
-            var currentAbstractId: String? = null
-            var currentNumId: String? = null
-            while (reader.hasNext()) {
-                when (SafeXml.nextSafeEvent(reader)) {
-                    XMLStreamConstants.START_ELEMENT -> when (reader.localName) {
-                        "abstractNum" -> currentAbstractId = attr(reader, "abstractNumId")
-                        "numFmt" -> {
-                            val fmt = attr(reader, "val")
-                            val absId = currentAbstractId
-                            if (absId != null && fmt in ORDERED_NUM_FORMATS) {
-                                orderedAbstracts += absId
-                            }
-                        }
-                        "num" -> currentNumId = attr(reader, "numId")
-                        "abstractNumId" -> {
-                            val numId = currentNumId
-                            if (numId != null) {
-                                attr(reader, "val")?.let { absId -> numToAbstract[numId] = absId }
-                            }
+        var currentAbstractId: String? = null
+        var currentNumId: String? = null
+        SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+            override fun onStart(name: String, attrs: Attributes) {
+                when (name) {
+                    "abstractNum" -> currentAbstractId = attrs.attr("abstractNumId")
+                    "numFmt" -> {
+                        val fmt = attrs.attr("val")
+                        val absId = currentAbstractId
+                        if (absId != null && fmt in ORDERED_NUM_FORMATS) {
+                            orderedAbstracts += absId
                         }
                     }
-                    XMLStreamConstants.END_ELEMENT -> when (reader.localName) {
-                        "abstractNum" -> currentAbstractId = null
-                        "num" -> currentNumId = null
+                    "num" -> currentNumId = attrs.attr("numId")
+                    "abstractNumId" -> {
+                        val numId = currentNumId
+                        if (numId != null) {
+                            attrs.attr("val")?.let { absId -> numToAbstract[numId] = absId }
+                        }
                     }
                 }
             }
-        } finally {
-            reader.close()
-        }
+
+            override fun onEnd(name: String) {
+                when (name) {
+                    "abstractNum" -> currentAbstractId = null
+                    "num" -> currentNumId = null
+                }
+            }
+        })
         return numToAbstract.filterValues { it in orderedAbstracts }.keys
     }
 }
 
-/** Clean-room, hardened StAX OOXML `.xlsx` parser. */
+/** Clean-room, hardened SAX OOXML `.xlsx` parser. */
 internal object XlsxParser {
     private data class SheetRef(val name: String, val relId: String)
 
@@ -686,7 +677,7 @@ internal object XlsxParser {
             DocumentResult.Success(TableDocument(type = FileType.XLSX, title = title, sheets = sheets))
         } catch (e: XxeSecurityException) {
             DocumentResult.Failure(FileEngineError.XxeAttempt(e.message ?: "XXE attempt blocked in XLSX"))
-        } catch (e: XMLStreamException) {
+        } catch (e: MalformedXmlException) {
             DocumentResult.Failure(FileEngineError.MalformedDocument(e.message ?: "Malformed XML in XLSX", FileType.XLSX))
         } catch (e: Exception) {
             DocumentResult.Failure(FileEngineError.MalformedDocument(e.message ?: "Failed to parse XLSX", FileType.XLSX))
@@ -694,148 +685,142 @@ internal object XlsxParser {
     }
 
     private fun parseSharedStrings(xmlBytes: ByteArray, options: DocumentReadOptions): List<String> {
-        val reader = SafeXml.openReader(xmlBytes)
         val strings = mutableListOf<String>()
-        try {
-            var inSi = false
-            val buf = StringBuilder()
-            while (reader.hasNext()) {
-                when (SafeXml.nextSafeEvent(reader)) {
-                    XMLStreamConstants.START_ELEMENT -> when (reader.localName) {
-                        "si" -> {
-                            inSi = true
-                            buf.setLength(0)
-                        }
-                        "t" -> if (inSi) {
-                            val t = readSafeElementText(reader)
+        var inSi = false
+        val buf = StringBuilder()
+        SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+            override fun onStart(name: String, attrs: Attributes) {
+                when (name) {
+                    "si" -> {
+                        inSi = true
+                        buf.setLength(0)
+                    }
+                    "t" -> if (inSi) {
+                        captureText { t ->
                             if (buf.length + t.length <= options.maxCellChars) {
                                 buf.append(t)
                             }
                         }
                     }
-                    XMLStreamConstants.END_ELEMENT -> if (reader.localName == "si") {
-                        strings += buf.toString()
-                        inSi = false
-                    }
                 }
             }
-        } finally {
-            reader.close()
-        }
+
+            override fun onEnd(name: String) {
+                if (name == "si") {
+                    strings += buf.toString()
+                    inSi = false
+                }
+            }
+        })
         return strings
     }
 
     private fun parseWorkbookSheets(xmlBytes: ByteArray): List<SheetRef> {
-        val reader = SafeXml.openReader(xmlBytes)
         val sheets = mutableListOf<SheetRef>()
-        try {
-            while (reader.hasNext()) {
-                if (SafeXml.nextSafeEvent(reader) == XMLStreamConstants.START_ELEMENT && reader.localName == "sheet") {
-                    val name = attr(reader, "name") ?: "Sheet${sheets.size + 1}"
-                    val rId = attr(reader, "id")
+        SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+            override fun onStart(name: String, attrs: Attributes) {
+                if (name == "sheet") {
+                    val sheetName = attrs.attr("name") ?: "Sheet${sheets.size + 1}"
+                    val rId = attrs.attr("id")
                     if (!rId.isNullOrBlank()) {
-                        sheets += SheetRef(name, rId)
+                        sheets += SheetRef(sheetName, rId)
                     }
                 }
             }
-        } finally {
-            reader.close()
-        }
+        })
         return sheets
     }
 
+    /** Streams a worksheet with SAX (no DOM), enforcing the row, column and cell caps as it reads. */
     private fun parseWorksheet(
         sheetName: String,
         xmlBytes: ByteArray,
         sharedStrings: List<String>,
         options: DocumentReadOptions,
     ): SheetTable {
-        val reader = SafeXml.openReader(xmlBytes)
         val rawRows = mutableListOf<MutableList<String>>()
         var maxCols = 0
         var truncated = false
-        try {
-            var inRow = false
-            var skipRow = false
-            var currentRow = mutableListOf<String>()
-            var inCell = false
-            var cellColIndex = 0
-            var cellType = "n"
-            var cellValue = StringBuilder()
-            var inInlineStr = false
+        var inRow = false
+        var currentRow = mutableListOf<String>()
+        var inCell = false
+        var cellColIndex = 0
+        var cellType = "n"
+        var cellValue = StringBuilder()
+        var inInlineStr = false
 
-            while (reader.hasNext()) {
-                when (SafeXml.nextSafeEvent(reader)) {
-                    XMLStreamConstants.START_ELEMENT -> when (reader.localName) {
-                        "row" -> {
-                            inRow = true
-                            if (rawRows.size >= options.maxRows) {
-                                truncated = true
-                                skipRow = true
-                            } else {
-                                skipRow = false
-                                currentRow = mutableListOf()
+        SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+            override fun onStart(name: String, attrs: Attributes) {
+                when (name) {
+                    "row" -> {
+                        if (rawRows.size >= options.maxRows) {
+                            // Row cap reached: the rest of the sheet is never read.
+                            truncated = true
+                            throw StopXmlParsing()
+                        }
+                        inRow = true
+                        currentRow = mutableListOf()
+                    }
+                    "c" -> if (inRow) {
+                        inCell = true
+                        val ref = attrs.attr("r")
+                        cellColIndex = ref?.let(::columnIndexFromRef) ?: currentRow.size
+                        cellType = attrs.attr("t") ?: "n"
+                        cellValue = StringBuilder()
+                        inInlineStr = false
+                    }
+                    "is" -> if (inCell) {
+                        inInlineStr = true
+                    }
+                    "v" -> if (inCell) {
+                        captureText { v ->
+                            if (cellValue.length + v.length <= options.maxCellChars) {
+                                cellValue.append(v)
                             }
                         }
-                        "c" -> if (inRow && !skipRow) {
-                            inCell = true
-                            val ref = attr(reader, "r")
-                            cellColIndex = ref?.let(::columnIndexFromRef) ?: currentRow.size
-                            cellType = attr(reader, "t") ?: "n"
-                            cellValue = StringBuilder()
-                            inInlineStr = false
-                        }
-                        "is" -> if (inCell) {
-                            inInlineStr = true
-                        }
-                        "v" -> if (inCell) {
-                            cellValue.append(readSafeElementText(reader))
-                        }
-                        "t" -> if (inCell && (inInlineStr || cellType == "inlineStr")) {
-                            val part = readSafeElementText(reader)
+                    }
+                    "t" -> if (inCell && (inInlineStr || cellType == "inlineStr")) {
+                        captureText { part ->
                             if (cellValue.length + part.length <= options.maxCellChars) {
                                 cellValue.append(part)
                             }
                         }
                     }
+                }
+            }
 
-                    XMLStreamConstants.END_ELEMENT -> when (reader.localName) {
-                        "is" -> inInlineStr = false
-                        "c" -> if (inCell) {
-                            val resolved = when (cellType) {
-                                "s" -> {
-                                    val idx = cellValue.toString().trim().toIntOrNull()
-                                    if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else ""
-                                }
-                                "b" -> when (cellValue.toString().trim()) {
-                                    "1", "true", "TRUE" -> "TRUE"
-                                    "0", "false", "FALSE" -> "FALSE"
-                                    else -> cellValue.toString()
-                                }
+            override fun onEnd(name: String) {
+                when (name) {
+                    "is" -> inInlineStr = false
+                    "c" -> if (inCell) {
+                        val resolved = when (cellType) {
+                            "s" -> {
+                                val idx = cellValue.toString().trim().toIntOrNull()
+                                if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else ""
+                            }
+                            "b" -> when (cellValue.toString().trim()) {
+                                "1", "true", "TRUE" -> "TRUE"
+                                "0", "false", "FALSE" -> "FALSE"
                                 else -> cellValue.toString()
                             }
-                            if (cellColIndex >= options.maxColumns) {
-                                truncated = true
-                            } else {
-                                while (currentRow.size < cellColIndex) currentRow += ""
-                                currentRow += resolved
-                                if (currentRow.size > maxCols) maxCols = currentRow.size
-                            }
-                            inCell = false
+                            else -> cellValue.toString()
                         }
-                        "row" -> if (inRow) {
-                            if (!skipRow) {
-                                rawRows += currentRow
-                            }
-                            inRow = false
-                            skipRow = false
+                        if (cellColIndex >= options.maxColumns) {
+                            truncated = true
+                        } else {
+                            while (currentRow.size < cellColIndex) currentRow += ""
+                            currentRow += resolved
+                            if (currentRow.size > maxCols) maxCols = currentRow.size
                         }
+                        inCell = false
+                    }
+                    "row" -> if (inRow) {
+                        rawRows += currentRow
+                        inRow = false
                     }
                 }
             }
-        } finally {
-            reader.close()
-        }
+        })
 
         val normalizedRows = rawRows.map { row ->
             if (row.size >= maxCols) row.toList()
@@ -872,63 +857,38 @@ internal data class OoxmlRel(
 )
 
 private fun parseRelationships(xmlBytes: ByteArray): Map<String, OoxmlRel> {
-    val reader = SafeXml.openReader(xmlBytes)
     val rels = mutableMapOf<String, OoxmlRel>()
-    try {
-        while (reader.hasNext()) {
-            if (SafeXml.nextSafeEvent(reader) == XMLStreamConstants.START_ELEMENT && reader.localName == "Relationship") {
-                val id = attr(reader, "Id") ?: continue
-                val type = attr(reader, "Type").orEmpty()
-                val target = attr(reader, "Target") ?: continue
-                val mode = attr(reader, "TargetMode").orEmpty()
-                rels[id] = OoxmlRel(
-                    id = id,
-                    typeSuffix = type.substringAfterLast('/'),
-                    target = target,
-                    isExternal = mode.equals("External", ignoreCase = true),
-                )
-            }
+    SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+        override fun onStart(name: String, attrs: Attributes) {
+            if (name != "Relationship") return
+            val id = attrs.attr("Id") ?: return
+            val type = attrs.attr("Type").orEmpty()
+            val target = attrs.attr("Target") ?: return
+            val mode = attrs.attr("TargetMode").orEmpty()
+            rels[id] = OoxmlRel(
+                id = id,
+                typeSuffix = type.substringAfterLast('/'),
+                target = target,
+                isExternal = mode.equals("External", ignoreCase = true),
+            )
         }
-    } finally {
-        reader.close()
-    }
+    })
     return rels
 }
 
 private fun parseCoreTitle(xmlBytes: ByteArray): String? {
-    val reader = SafeXml.openReader(xmlBytes)
-    try {
-        while (reader.hasNext()) {
-            if (SafeXml.nextSafeEvent(reader) == XMLStreamConstants.START_ELEMENT && reader.localName == "title") {
-                return readSafeElementText(reader).trim().takeIf { it.isNotEmpty() }
+    var title: String? = null
+    SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+        override fun onStart(name: String, attrs: Attributes) {
+            if (name == "title") {
+                captureText { text ->
+                    title = text.trim().takeIf { it.isNotEmpty() }
+                    throw StopXmlParsing()
+                }
             }
         }
-    } finally {
-        reader.close()
-    }
-    return null
-}
-
-private fun readSafeElementText(reader: XMLStreamReader): String {
-    val sb = StringBuilder()
-    var depth = 1
-    while (reader.hasNext() && depth > 0) {
-        when (SafeXml.nextSafeEvent(reader)) {
-            XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA, XMLStreamConstants.SPACE -> sb.append(reader.text)
-            XMLStreamConstants.START_ELEMENT -> depth++
-            XMLStreamConstants.END_ELEMENT -> depth--
-        }
-    }
-    return sb.toString()
-}
-
-private fun attr(reader: XMLStreamReader, localName: String): String? {
-    for (i in 0 until reader.attributeCount) {
-        if (reader.getAttributeLocalName(i) == localName) {
-            return reader.getAttributeValue(i)
-        }
-    }
-    return null
+    })
+    return title
 }
 
 private fun relsPathFor(partPath: String): String {

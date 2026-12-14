@@ -1,5 +1,6 @@
 # 2026-12-14
 
+* **Update**: [File engine](file-engine.md), [Dependencies](dependencies.md) and [Issues](issues.md) (on `dev`, untagged): fixed `KU-041` (downstream ks-streamflix `SF-073`): `kotlin/file-engine` reads DOCX/XLSX with hardened SAX instead of StAX (`javax.xml.stream` is missing on Android), streams worksheets with row/column/cell caps, refuses `<!DOCTYPE`/`<!ENTITY` byte-level (now also UTF-16) before parsing; regression tests in `NoStaxTest.kt` (no main class or source references `javax.xml.stream`).
 * **Update**: [Progress](progress.md) (on `dev`, untagged, on top of `84cad49`):
   - Hardened `typescript/tools/dev-loop.sh` (`$HOME/Applications/aiDevTest` default, refusing `/Applications*`/`/System*`, `safe_rm_rf` guard).
   - Fixed `ks-tv-launcher` dispatch target (`kumarsumit17/ks-tv-launcher`) via `repoFullName`/`APP_REPOS`/`--repos-json` in `typescript/tools/affected-apps.mjs` and `.github/workflows/notify-apps.yml` with graceful cross-owner 403/404 handling.
