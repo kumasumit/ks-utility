@@ -133,7 +133,7 @@ test("the apps of a tag are judged by that tag's build files, not today's", () =
   put("kotlin/file-engine/settings.gradle.kts", 'includeBuild("../archive-engine")\n'); put("kotlin/archive-engine/A.kt", "3");
   git(dir, "add", "."); git(dir, "commit", "-q", "-m", "c"); git(dir, "tag", "v0.2.0");
   const run = (tag: string) => {
-    const r = spawnSync(process.execPath, [notifyPlan], { cwd: dir, encoding: "utf8", env: { ...env, KS_EVENT: "push", KS_REF: tag, KS_ALL: "false" } });
+    const r = spawnSync(process.execPath, [notifyPlan], { cwd: dir, encoding: "utf8", env: { ...env, KS_EVENT: "push", KS_REF: tag, KS_ALL: "false", GITHUB_OUTPUT: "" } });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(/^apps=(.*)$/m.exec(r.stdout)![1]);
   };
