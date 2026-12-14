@@ -14,6 +14,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 - **7z "encrypt file names" now encrypts (`KU-044`, `kotlin/archive-engine/`):** `CreateEncryption.SevenZipAes256(encryptHeaders = true)` was ignored. The end header is now stored as an AES-256 encrypted encoded header (clean-room from the public 7z format description; random salt and IV, 2^19 SHA-256 rounds); listing without the password gives `PasswordRequired(headerEncrypted = true)`, with it `ArchiveListing.isHeaderEncrypted = true`. `encryptHeaders = false` keeps names visible. Tested with the engine's own reader and with macOS `bsdtar` (refuses to list). Not yet tried with 7-Zip itself.
 - **7z entries carry Unix modes (`KU-045`, `kotlin/archive-engine/`):** directories were written without the x bit (`drw-r--r--`); entries now have the Unix-extension attribute with 040755 for directories and 0100644 for files.
 
+### Changed
+
+- **`playback-engine` reads Matroska SeekHeads through `media-core`:** its internal `SeekHeads`/`CuesSearch` copy and their tests are gone; `ChainedCues` (Android) uses `com.ks.utility.media.matroska` from `kotlin/media-core`, included with `includeBuild("../media-core")`. No API or behaviour change; hosts that include `playback-engine` get `media-core` through it.
+
 ## [0.29.0] - 2026-12-14
 
 ### Added

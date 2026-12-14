@@ -72,6 +72,8 @@ kotlin {
             implementation(libs.compose.material3)
             // HLS streams: ExoPlayer picks it up for .m3u8 links.
             implementation(libs.media3.exoplayer.hls)
+            // Matroska SeekHeads and Cues (ChainedCues), from the clean-room media core.
+            implementation("com.ks:media-core")
             implementation(libs.media3.ui.compose)
             implementation(libs.kotlinx.coroutines.android)
             // AC-3 and E-AC-3 when the device has no working decoder (specs/plan-audio-codecs.md).

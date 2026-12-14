@@ -106,9 +106,10 @@ SeekHead before Media3 reads the file and hands it the Cues' position. Media3 1.
 for this were open on 2026-12-01 (androidx/media 3588 among them). The wrapper
 (`ChainedCues.kt`) goes when a Media3 release does it. Up to four chained SeekHeads are followed,
 nothing outside the file is read, and files of unknown length, or whose first SeekHead names the
-Cues, are read as before. The test file
-`src/desktopTest/resources/matroska/chained-seekheads.mkv` is made by
-`tools/chain-seekheads.mjs`; checked 2026-12-01 on the API 36 phone emulator: the old build went
+Cues, are read as before. The SeekHead and Cues reading itself (`SeekHeads`, `CuesSearch`,
+`TracksLayout`) lives in the clean-room `kotlin/media-core` since 2026-12-14, with its tests and the
+test file `src/test/resources/matroska/chained-seekheads.mkv` (made by
+`kotlin/playback-engine/tools/chain-seekheads.mjs`); checked 2026-12-01 on the API 36 phone emulator: the old build went
 back to the start on a seek, the new one seeks and resumes at a saved position.
 
 `PlaybackState.seekable` is false once the engine knows the media allows no seeking (a stream

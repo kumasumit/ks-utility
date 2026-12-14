@@ -15,8 +15,9 @@ import androidx.media3.extractor.SniffFailure
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
-import com.ks.utility.playbackengine.matroska.CuesSearch
-import com.ks.utility.playbackengine.matroska.SeekHeads
+import com.ks.utility.media.matroska.CuesSearch
+import com.ks.utility.media.matroska.SeekHeads
+import com.ks.utility.media.matroska.TracksLayout
 
 /**
  * Media3's extractors, with Matroska files that name their Cues only in a chained SeekHead made
@@ -102,7 +103,7 @@ private class ChainedCuesExtractor(private val matroska: CuesMatroskaExtractor) 
                     if (length == C.LENGTH_UNSET.toLong()) null else SeekHeads.head(bytes, read)
             }
             // Media3 would read every Cluster, drop its samples and never make a decoder (KU-042).
-            if (layout == SeekHeads.TracksLayout.AfterClusters) throw UnsupportedLayoutException()
+            if (layout == TracksLayout.AfterClusters) throw UnsupportedLayoutException()
             val started = CuesSearch(head, length)
             search = started
             val next = started.next

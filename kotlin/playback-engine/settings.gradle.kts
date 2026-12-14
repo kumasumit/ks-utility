@@ -24,5 +24,8 @@ rootProject.name = "playback-engine"
 
 include(":ffmpeg")
 
+// The clean-room media core (Matroska SeekHeads and Cues for ChainedCues on Android).
+includeBuild("../media-core")
+
 // Only when this build is run by itself: a host that includes it gets the engine alone.
 if (gradle.parent == null) include(":sample-host:desktop", ":sample-host:android")
