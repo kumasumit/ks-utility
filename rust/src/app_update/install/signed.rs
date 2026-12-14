@@ -17,6 +17,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use super::{Opened, open};
+use crate::app_update::confirm;
 use crate::app_update::signature::{self, Check, SUITE_PUBLIC_KEYS};
 use crate::app_update::{is_dev_build, is_newer};
 use crate::sha256::{sha256_file, sha256_matches};
@@ -80,6 +81,9 @@ pub enum Refusal {
     Checksum,
     WrongApp,
     NotNewer,
+    /// This very file was installed before and rolled back because the new app did not start
+    /// (KU-067); [`install_with_options`] with `retry_failed` tries it again.
+    PreviouslyFailed,
 }
 
 #[derive(Debug)]
@@ -241,39 +245,59 @@ pub fn staging_paths(app: &Path) -> (PathBuf, PathBuf) {
     (parent.join(format!(".{name}.update")), parent.join(format!(".{name}.previous")))
 }
 
+/// The swap script, one file for Kotlin and Rust (`shared/app-update/mac-swap.sh`): waits for the
+/// app to quit, puts the new app in place, opens it and keeps the old one until the new one has
+/// shown that it started, else puts the old one back and records the failure (KU-067). See the
+/// file for its arguments.
+pub const SWAP_SCRIPT: &str = include_str!("../../../../shared/app-update/mac-swap.sh");
+
 /// The command that starts the swap script `script`: process id, the app, the new app beside it,
-/// where the old one is kept, and the program that opens an app.
-pub fn swap_command(script: &Path, pid: u32, app: &Path, new: &Path, old: &Path) -> Vec<String> {
-    strings(&["/bin/sh", &script.to_string_lossy(), &pid.to_string(), &app.to_string_lossy(), &new.to_string_lossy(), &old.to_string_lossy(), "/usr/bin/open"])
+/// where the old one is kept, the program that opens an app, the state file and this update's
+/// nonce, version and sha256, where a failure is recorded, and the grace and ceiling seconds
+/// ([`confirm::GRACE_SECONDS`], [`confirm::CEILING_SECONDS`]).
+#[allow(clippy::too_many_arguments)]
+pub fn swap_command(
+    script: &Path,
+    pid: u32,
+    app: &Path,
+    new: &Path,
+    old: &Path,
+    state: &Path,
+    nonce: &str,
+    version: &str,
+    sha256: &str,
+    failed: &Path,
+    grace_seconds: u32,
+    ceiling_seconds: u32,
+) -> Vec<String> {
+    let p = |x: &Path| x.to_string_lossy().into_owned();
+    vec![
+        "/bin/sh".to_owned(),
+        p(script),
+        pid.to_string(),
+        p(app),
+        p(new),
+        p(old),
+        "/usr/bin/open".to_owned(),
+        p(state),
+        nonce.to_owned(),
+        version.to_owned(),
+        sha256.to_owned(),
+        p(failed),
+        grace_seconds.to_string(),
+        ceiling_seconds.to_string(),
+    ]
 }
 
-/// Waits for the process to end, puts the new app where the old one is and opens it. The old app
-/// is kept until then and comes back if the new one cannot be put in place or opened. Arguments:
-/// process id, the app, the new app beside it, where the old one is kept, the opener (`open -n`).
-pub const SWAP_SCRIPT: &str = r#"#!/bin/sh
-pid="$1"; app="$2"; new="$3"; old="$4"; opener="$5"
-tries=0
-while kill -0 "$pid" 2>/dev/null; do
-    tries=$((tries + 1))
-    # An app that never quits keeps itself: nothing is replaced under a running program.
-    if [ "$tries" -gt 600 ]; then rm -rf "$new"; rm -f "$0"; exit 1; fi
-    sleep 0.2
-done
-rm -rf "$old"
-if mv "$app" "$old"; then
-    if mv "$new" "$app" && "$opener" -n "$app"; then
-        rm -rf "$old"
-    else
-        [ ! -e "$app" ] || rm -rf "$app"
-        mv "$old" "$app"
-        "$opener" -n "$app"
-    fi
-else
-    rm -rf "$new"
-    "$opener" -n "$app"
-fi
-rm -f "$0"
-"#;
+/// Starts `c` in a process group of its own, with no input or output, so it outlives the app that
+/// started it and what is sent to the app's group. Kotlin's installer does the same through a shell.
+pub fn spawn_detached(c: &[String]) -> io::Result<()> {
+    let mut cmd = Command::new(&c[0]);
+    cmd.args(&c[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    cmd.spawn().map(|_| ())
+}
 
 // ---- Running them. ----
 
@@ -381,20 +405,53 @@ pub struct Context<'a> {
 ///
 /// Blocking (the image is hashed and copied): not for the interface's thread.
 pub fn install(file: &Path, app_name: &str, sums: &[u8], signature: Option<&str>, trust: &Trust) -> Result<Installation, InstallError> {
-    let start = |c: &[String]| -> io::Result<()> {
-        let mut cmd = Command::new(&c[0]);
-        cmd.args(&c[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        // Its own process group, so it outlives the app that started it.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        cmd.spawn().map(|_| ())
-    };
+    install_retrying(file, app_name, sums, signature, trust, false)
+}
+
+/// [`install`], with the choice of trying again a file that was installed before and rolled back
+/// because the new app did not start (KU-067): without `retry_failed` that file is refused with
+/// [`Refusal::PreviouslyFailed`] and nothing is changed; with it the record is cleared first. A
+/// different file (a fixed build has another checksum) is never refused for this.
+pub fn install_retrying(file: &Path, app_name: &str, sums: &[u8], signature: Option<&str>, trust: &Trust, retry_failed: bool) -> Result<Installation, InstallError> {
+    let start = |c: &[String]| spawn_detached(c);
     let ctx = Context { os: std::env::consts::OS, exe: std::env::current_exe().ok(), pid: std::process::id(), start: &start };
-    install_with(file, app_name, sums, signature, trust, &ctx)
+    install_with_options(file, app_name, sums, signature, trust, &ctx, &Options { retry_failed, ..Options::default() })
+}
+
+/// What [`install_with_options`] takes besides the running program.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// The person's home folder, where a failed update is recorded.
+    pub home: PathBuf,
+    /// Try again a file that was rolled back.
+    pub retry_failed: bool,
+    /// Seconds the swap script waits for a sign from an app that does not use [`confirm`].
+    pub grace_seconds: u32,
+    /// Seconds it waits for `confirmed` from an app that does.
+    pub ceiling_seconds: u32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { home: confirm::user_home(), retry_failed: false, grace_seconds: confirm::GRACE_SECONDS, ceiling_seconds: confirm::CEILING_SECONDS }
+    }
 }
 
 /// [`install`] with the running program given.
 pub fn install_with(file: &Path, app_name: &str, sums: &[u8], signature: Option<&str>, trust: &Trust, ctx: &Context<'_>) -> Result<Installation, InstallError> {
+    install_with_options(file, app_name, sums, signature, trust, ctx, &Options::default())
+}
+
+/// [`install_with`] with the [`Options`] given.
+pub fn install_with_options(
+    file: &Path,
+    app_name: &str,
+    sums: &[u8],
+    signature: Option<&str>,
+    trust: &Trust,
+    ctx: &Context<'_>,
+    options: &Options,
+) -> Result<Installation, InstallError> {
     let hand = |why: Why| -> Result<Installation, InstallError> { Ok(Installation::Handed { how: open(file, app_name)?, why }) };
     let app = match precheck(ctx.os, file, &|| sha256_file(file), sums, signature, trust, ctx.exe.as_deref(), &can_write)? {
         Precheck::Hand(why) => return hand(why),
@@ -405,7 +462,17 @@ pub fn install_with(file: &Path, app_name: &str, sums: &[u8], signature: Option<
         return Err(InstallError::Refused(Refusal::WrongApp));
     }
     let (new, old) = staging_paths(&app);
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let sha256 = signature::checksum(sums, name).unwrap_or_default().to_ascii_lowercase();
+    let failed = confirm::failed_path(&trust.bundle_id, &options.home);
+    if options.retry_failed {
+        let _ = std::fs::remove_file(&failed);
+    } else if confirm::failed_update_in(&failed).is_some_and(|f| f.sha256.eq_ignore_ascii_case(&sha256)) {
+        return Err(InstallError::Refused(Refusal::PreviouslyFailed));
+    }
+    let mut new_version = String::new();
     let copied = with_app_in(file, &trust.bundle_id, |source, info| {
+        new_version.clone_from(&info.version);
         // The version inside, so an older signed release cannot be played again.
         if !is_newer(&info.version, &installed.version) {
             return Err(InstallError::Refused(Refusal::NotNewer));
@@ -426,9 +493,13 @@ pub fn install_with(file: &Path, app_name: &str, sums: &[u8], signature: Option<
         let _ = output(&strings(&["/bin/rm", "-rf", &new.to_string_lossy()]));
         return hand(Why::QuarantineRemains);
     }
+    // Not deleted until the new app has shown that it started: the old one is kept beside it (KU-067).
+    let nonce = confirm::new_nonce();
+    let state = confirm::state_path(&app);
+    confirm::write_state(&app, &nonce, &new_version)?;
     let script = std::env::temp_dir().join(format!("ks-update-{}.sh", unique()));
     std::fs::write(&script, SWAP_SCRIPT)?;
-    (ctx.start)(&swap_command(&script, ctx.pid, &app, &new, &old))?;
+    (ctx.start)(&swap_command(&script, ctx.pid, &app, &new, &old, &state, &nonce, &new_version, &sha256, &failed, options.grace_seconds, options.ceiling_seconds))?;
     Ok(Installation::Installing)
 }
 

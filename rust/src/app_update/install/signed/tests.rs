@@ -132,22 +132,41 @@ fn the_commands_and_the_script_are_built_without_running_anything() {
     assert_eq!(plist_command(app, "CFBundleIdentifier"), ["/usr/libexec/PlistBuddy", "-c", "Print :CFBundleIdentifier", "/Applications/Player.app/Contents/Info.plist"]);
     assert_eq!(ditto_command(Path::new("/m/Player.app"), &new), ["/usr/bin/ditto", "/m/Player.app", "/Applications/.Player.app.update"]);
     assert_eq!(unquarantine_command(&new), ["/usr/bin/xattr", "-dr", "com.apple.quarantine", "/Applications/.Player.app.update"]);
+    let state = confirm::state_path(app);
+    assert_eq!(state, Path::new("/Applications/.Player.app.update-state"));
+    let failed = confirm::failed_path(ID, Path::new("/Users/p"));
+    assert_eq!(failed, Path::new("/Users/p/Library/Application Support/com.example.player/failed-update.json"));
     assert_eq!(
-        swap_command(Path::new("/tmp/s.sh"), 42, app, &new, &old),
-        ["/bin/sh", "/tmp/s.sh", "42", "/Applications/Player.app", "/Applications/.Player.app.update", "/Applications/.Player.app.previous", "/usr/bin/open"]
+        swap_command(Path::new("/tmp/s.sh"), 42, app, &new, &old, &state, "n0nce", "1.1.0", "abc", &failed, 15, 60),
+        [
+            "/bin/sh",
+            "/tmp/s.sh",
+            "42",
+            "/Applications/Player.app",
+            "/Applications/.Player.app.update",
+            "/Applications/.Player.app.previous",
+            "/usr/bin/open",
+            "/Applications/.Player.app.update-state",
+            "n0nce",
+            "1.1.0",
+            "abc",
+            "/Users/p/Library/Application Support/com.example.player/failed-update.json",
+            "15",
+            "60"
+        ]
     );
 }
 
 #[test]
-fn the_script_waits_swaps_restores_and_cleans_up_in_that_order() {
+fn the_script_waits_swaps_keeps_the_old_app_until_confirmed_and_cleans_up_in_that_order() {
     let at = |needle: &str| SWAP_SCRIPT.find(needle).unwrap_or_else(|| panic!("missing: {needle}"));
     assert!(at("kill -0") < at("mv \"$app\" \"$old\""));
     assert!(at("mv \"$app\" \"$old\"") < at("mv \"$new\" \"$app\""));
-    assert!(at("mv \"$new\" \"$app\"") < at("rm -rf \"$old\"\n    else"));
-    // The old app comes back when the new one cannot be moved in or opened, and is opened.
-    assert!(SWAP_SCRIPT.contains("mv \"$old\" \"$app\"\n        \"$opener\" -n \"$app\""));
+    // The old app is removed only after a verdict, never right after the new one is opened (KU-067).
+    assert!(at("\"$opener\" -n \"$app\"") < at("confirmed|grace) rm -rf \"$old\""));
+    assert!(SWAP_SCRIPT.contains("rollback"));
     // A program that never quits is never replaced, and the script removes itself.
-    assert!(SWAP_SCRIPT.contains("-gt 600"));
+    assert!(SWAP_SCRIPT.contains("600"));
     assert!(SWAP_SCRIPT.trim_end().ends_with("rm -f \"$0\""));
     assert!(SWAP_SCRIPT.starts_with("#!/bin/sh\n"));
 }
@@ -189,3 +208,5 @@ mod names;
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+mod matrix;

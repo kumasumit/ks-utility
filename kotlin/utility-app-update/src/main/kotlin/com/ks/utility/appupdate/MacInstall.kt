@@ -109,35 +109,40 @@ internal fun <T> withAppIn(dmg: File, bundleId: String, use: (File, BundleInfo) 
 }
 
 /**
- * Waits for the process to end, puts the new app where the old one is and opens it. The old app is
- * kept until then and comes back if the new one cannot be put in place or opened.
- * Arguments: process id, the app, the new app beside it, where the old one is kept.
+ * The swap script, one file for Kotlin and Rust (`shared/app-update/mac-swap.sh`, copied into this
+ * module's resources by the build): waits for the app to quit, puts the new app in place, opens it
+ * and keeps the old one until the new one has shown that it started, else puts the old one back
+ * (KU-067). See the file for its arguments.
  */
-internal val SWAP_SCRIPT = """
-    #!/bin/sh
-    pid="${'$'}1"; app="${'$'}2"; new="${'$'}3"; old="${'$'}4"
-    tries=0
-    while kill -0 "${'$'}pid" 2>/dev/null; do
-        tries=${'$'}((tries + 1))
-        # An app that never quits keeps itself: nothing is replaced under a running program.
-        if [ "${'$'}tries" -gt 600 ]; then rm -rf "${'$'}new"; rm -f "${'$'}0"; exit 1; fi
-        sleep 0.2
-    done
-    rm -rf "${'$'}old"
-    if mv "${'$'}app" "${'$'}old"; then
-        if mv "${'$'}new" "${'$'}app" && /usr/bin/open -n "${'$'}app"; then
-            rm -rf "${'$'}old"
-        else
-            [ ! -e "${'$'}app" ] || rm -rf "${'$'}app"
-            mv "${'$'}old" "${'$'}app"
-            /usr/bin/open -n "${'$'}app"
-        fi
-    else
-        rm -rf "${'$'}new"
-        /usr/bin/open -n "${'$'}app"
-    fi
-    rm -f "${'$'}0"
-""".trimIndent() + "\n"
+internal val SWAP_SCRIPT: String = checkNotNull(UpdateConfirm::class.java.getResourceAsStream("mac-swap.sh")) { "mac-swap.sh is missing from the jar" }
+    .use { it.readBytes().toString(Charsets.UTF_8) }
+
+/** The command that runs [script] (see the script for the arguments); [new] is staged beside [app], [old] is where the old app is kept. */
+internal fun swapCommand(
+    script: File,
+    pid: Long,
+    app: File,
+    new: File,
+    old: File,
+    state: File,
+    nonce: String,
+    version: String,
+    sha256: String,
+    failed: File,
+    graceSeconds: Int = UpdateConfirm.GRACE_SECONDS,
+    ceilingSeconds: Int = UpdateConfirm.CEILING_SECONDS,
+): List<String> = listOf(
+    "/bin/sh", script.path, pid.toString(), app.path, new.path, old.path, "/usr/bin/open", state.path, nonce, version, sha256, failed.path,
+    graceSeconds.toString(), ceilingSeconds.toString(),
+)
+
+/**
+ * [command] in a process group of its own, started by a shell that ends at once, ignoring hang-up:
+ * the script outlives the app and what is sent to the app's own group (a Force Quit of its process
+ * tree, a hang-up of its session). The Rust installer does the same with `process_group(0)`.
+ */
+internal fun detached(command: List<String>): List<String> =
+    listOf("/bin/sh", "-c", "trap '' HUP; set -m; \"\$@\" </dev/null >/dev/null 2>&1 &", "sh") + command
 
 /** True when [app], or anything inside it, still has a quarantine mark, or when that cannot be told (KU-038). */
 internal fun quarantineRemains(app: File): Boolean =

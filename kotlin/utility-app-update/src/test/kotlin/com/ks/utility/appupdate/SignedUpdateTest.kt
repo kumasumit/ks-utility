@@ -179,7 +179,10 @@ class SignedUpdateTest {
             <key>CFBundleIdentifier</key><string>$id</string><key>CFBundleShortVersionString</key><string>$version</string>
             </dict></plist>""",
         )
-        File(app, "Contents/MacOS/Player").writeText(text)
+        File(app, "Contents/MacOS/Player").apply {
+            writeText("#!/bin/sh\n/bin/sleep 4\n# $text\n")
+            setExecutable(true)
+        }
         return app
     }
 
@@ -191,6 +194,21 @@ class SignedUpdateTest {
         return dmg
     }
 
+    /** An `open -n APP` that starts the app's program, so the swap script sees the new app running. */
+    private fun openerThatStarts(): File = File(folder, "opener.sh").apply {
+        writeText("#!/bin/sh\n( \"\$2/Contents/MacOS/Player\" >/dev/null 2>&1 & )\n")
+        setExecutable(true)
+    }
+
+    /** The swap command the installer started, without its detached-group wrapper (which is checked here). */
+    private fun swapOf(ran: List<List<String>>): MutableList<String> {
+        val c = ran.single()
+        assertEquals(listOf("/bin/sh", "-c"), c.take(2))
+        assertTrue("set -m" in c[2] && "trap '' HUP" in c[2], "its own process group, ignoring hang-up")
+        assertEquals("sh", c[3])
+        return c.drop(4).toMutableList()
+    }
+
     @Test fun onAMacTheNewAppIsPutBesideTheRunningOneAndSwappedInAfterItQuits() {
         if (!mac) return
         val installed = app(File(folder, "Applications").apply { mkdirs() }, "1.0.0")
@@ -199,39 +217,30 @@ class SignedUpdateTest {
         // A process that has already ended stands for the app that quits.
         val gone = ProcessBuilder("true").start().apply { waitFor() }.pid()
         val ran = mutableListOf<List<String>>()
-        val result = installer(run = { c, _ -> ran += c }).install(dmg, list, sign(list), trust, installed, gone)
+        val home = File(folder, "home").apply { mkdirs() }
+        val result = installer(run = { c, _ -> ran += c }).install(dmg, list, sign(list), trust, installed, gone, home, false, 1, 3)
         assertEquals(Installation.Installing, result)
         assertEquals(1, quits)
-        val command = ran.single()
+        val command = swapOf(ran)
         assertEquals(listOf("/bin/sh", gone.toString(), installed.path), listOf(command[0], command[2], command[3]))
         val new = File(command[4])
         assertEquals(installed.parentFile, new.parentFile)
         assertEquals(BundleInfo(ID, "1.1.0"), bundleInfo(new))
-        // Untouched until the script runs.
+        // Untouched until the script runs; the state file holds the update's nonce and version.
         assertEquals(BundleInfo(ID, "1.0.0"), bundleInfo(installed))
-        // The script, with `open` replaced so no window opens in a test.
+        val state = UpdateConfirm.readState(installed)!!
+        assertEquals(listOf(state.nonce, state.version), listOf(command[8], command[9]))
+        assertEquals("1.1.0", state.version)
+        assertEquals(dmg.name.let { Sha256.hex(dmg) }, command[10])
+        // The script, with `open` replaced so no window opens in a test; the new app (a script) runs and the old one goes.
+        command[6] = openerThatStarts().path
+        command[12] = "1"
+        command[13] = "3"
         val script = File(command[1])
-        script.writeText(script.readText().replace("/usr/bin/open -n", "/usr/bin/true"))
         output(*command.toTypedArray())
         assertEquals(BundleInfo(ID, "1.1.0"), bundleInfo(installed))
         assertEquals(listOf("Player.app"), installed.parentFile.list()!!.toList())
         assertFalse(script.exists())
-    }
-
-    @Test fun onAMacTheOldAppComesBackWhenTheNewOneCannotBeOpened() {
-        if (!mac) return
-        val installed = app(File(folder, "Applications").apply { mkdirs() }, "1.0.0")
-        val new = File(installed.parentFile, ".Player.app.update")
-        app(File(folder, "staged").apply { mkdirs() }, "1.1.0").renameTo(new)
-        val old = File(installed.parentFile, ".Player.app.previous")
-        val gone = ProcessBuilder("true").start().apply { waitFor() }.pid()
-        val script = File(folder, "swap.sh")
-        // Opening fails for the new version only.
-        val open = "grep -q 1.0.0"
-        script.writeText(SWAP_SCRIPT.replace("/usr/bin/open -n \"\$app\"", "$open \"\$app/Contents/Info.plist\""))
-        output("/bin/sh", script.path, gone.toString(), installed.path, new.path, old.path)
-        assertEquals(BundleInfo(ID, "1.0.0"), bundleInfo(installed))
-        assertEquals(listOf("Player.app"), installed.parentFile.list()!!.toList())
     }
 
     @Test fun onAMacAnotherAppOrAnOlderVersionIsRefused() {
@@ -250,6 +259,33 @@ class SignedUpdateTest {
         assertEquals(0, quits)
     }
 
+    // issue: KU-067
+    @Test fun aFileThatWasRolledBackIsNotInstalledAgainUnlessAskedAndAnotherFileIs() {
+        if (!mac) return
+        val installed = app(File(folder, "Applications").apply { mkdirs() }, "1.0.0")
+        val home = File(folder, "home").apply { mkdirs() }
+        val dmg = image("1.1.0")
+        val list = sums(dmg)
+        val record = UpdateConfirm.failedFile(ID, home).apply { parentFile.mkdirs() }
+        fun failedWith(sha: String) = record.writeText("{\"version\":\"1.1.0\",\"sha256\":\"$sha\",\"at\":\"2026-12-14T20:00:00Z\"}\n")
+        fun install(retry: Boolean = false, ran: MutableList<List<String>> = mutableListOf()) =
+            installer(run = { c, _ -> ran += c }).install(dmg, list, sign(list), trust, installed, 1, home, retry, 1, 3)
+        // This very file: refused, and nothing in the folder changes.
+        failedWith(Sha256.hex(dmg).uppercase())
+        assertEquals(Refusal.PREVIOUSLY_FAILED, assertFailsWith<DesktopInstaller.RefusedException> { install() }.reason)
+        assertEquals(listOf("Player.app"), installed.parentFile.list()!!.toList())
+        assertEquals(0, quits)
+        // Another file of the same version (a rebuild) is not the one that failed.
+        failedWith("b".repeat(64))
+        val ran = mutableListOf<List<String>>()
+        assertEquals(Installation.Installing, install(ran = ran))
+        assertTrue(record.exists(), "the record of another file stays")
+        // Asked to try again: the record is cleared first.
+        failedWith(Sha256.hex(dmg))
+        assertEquals(Installation.Installing, install(retry = true))
+        assertFalse(record.exists())
+    }
+
     // issue: KU-038
     @Test fun onAMacAQuarantinedImageAndAppEndUpInstalledWithNoQuarantine() {
         if (!mac) return
@@ -264,13 +300,15 @@ class SignedUpdateTest {
         val list = sums(dmg)
         val gone = ProcessBuilder("true").start().apply { waitFor() }.pid()
         val ran = mutableListOf<List<String>>()
-        val result = installer(run = { c, _ -> ran += c }).install(dmg, list, sign(list), trust, installed, gone)
+        val result = installer(run = { c, _ -> ran += c }).install(dmg, list, sign(list), trust, installed, gone, File(folder, "home").apply { mkdirs() }, false, 1, 3)
         assertEquals(Installation.Installing, result)
-        val new = File(ran.single()[4])
+        val command = swapOf(ran)
+        val new = File(command[4])
         assertFalse(quarantineRemains(new), "the staged app has no quarantine mark, inside or out")
-        val script = File(ran.single()[1])
-        script.writeText(script.readText().replace("/usr/bin/open -n", "/usr/bin/true"))
-        output(*ran.single().toTypedArray())
+        command[6] = openerThatStarts().path
+        command[12] = "1"
+        command[13] = "3"
+        output(*command.toTypedArray())
         assertFalse(quarantineRemains(installed), "nor has the installed app")
     }
 

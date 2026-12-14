@@ -25,6 +25,14 @@ kotlin {
     abiValidation()
 }
 
+// The swap script is one file for Kotlin and Rust (shared/app-update/mac-swap.sh, KU-062).
+tasks.processResources {
+    from("../../shared/app-update") {
+        include("mac-swap.sh")
+        into("com/ks/utility/appupdate")
+    }
+}
+
 dependencies {
     implementation(project(":utility-json"))
     // Part of Kotlin itself; test-only.

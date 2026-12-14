@@ -1,0 +1,40 @@
+# Cases of the update swap (KU-067), read by the Kotlin SwapMatrixTest and the Rust swap_matrix test. "-" is empty.
+# exe: stay (no helper, keeps running), adopt (started, confirms after 1 s), late (started, confirms after 3 s), hang (started, never confirms), diestarted (started, exits after 1 s), exit0 / crash (exit at once, status 0 / 3), exit1s (no helper, exits after 1 s).
+# opener: shim (an `open -n` stand-in) or real (/usr/bin/open on the fake bundle; only with KS_TEST_REAL_OPEN=1). fault: shim fault list (shims/_lib.sh). Times are short: GRACE 2 s, CEILING 5 s.
+name	path	fault	pid	exe	opener	openFails	blocked	stale	expApp	expOld	expFailed	expState	expScript	expEntries
+a1_success_app_without_the_helper	full	-	gone	stay	shim	-	no	no	1.1.0	no	no	no	no	Player.app
+a2_success_app_confirms	full	-	gone	adopt	shim	-	no	no	1.1.0	no	no	no	no	Player.app
+a3_success_real_open	fast	-	gone	stay	real	-	no	no	1.1.0	no	no	no	no	Player.app
+b1_open_fails_for_the_new_app	fast	-	gone	stay	shim	1.1.0	no	no	1.0.0	yes	yes	no	no	Player.app
+b2_new_app_cannot_be_moved_in	fast	mv:2:fail	gone	stay	shim	-	no	no	1.0.0	yes	no	no	no	Player.app
+b3_old_app_cannot_be_moved_aside	fast	mv:1:fail	gone	stay	shim	-	no	no	1.0.0	yes	no	no	no	Player.app
+b4_move_in_and_restore_both_fail	fast	mv:2:fail,mv:3:fail	gone	stay	shim	-	no	no	ABSENT	yes	no	no	no	.Player.app.previous
+b5_open_fails_for_both	fast	open:1:fail,open:2:fail	gone	stay	shim	-	no	no	1.0.0	yes	yes	no	no	Player.app
+b6_staging_fails_before_any_swap	full	-	gone	stay	shim	-	yes	no	1.0.0	yes	no	no	no	.Player.app.update Player.app
+b7_final_removal_of_the_old_app_fails	fast	rm:2:fail	gone	stay	shim	-	no	no	1.1.0	yes	no	no	no	.Player.app.previous Player.app
+c1_new_app_exits_at_once_status0	full	-	gone	exit0	shim	-	no	no	1.0.0	yes	yes	no	no	Player.app
+c2_new_app_crashes_at_once_status3	fast	-	gone	crash	shim	-	no	no	1.0.0	yes	yes	no	no	Player.app
+c3_new_app_crashes_real_open	fast	-	gone	crash	real	-	no	no	1.0.0	yes	yes	no	no	Player.app
+e1_leftovers_of_an_earlier_run_are_removed	fast	-	gone	stay	shim	-	no	yes	1.1.0	no	no	no	no	Player.app
+f1_app_with_the_helper_never_confirms	fast	-	gone	hang	shim	-	no	no	1.0.0	yes	yes	no	no	Player.app
+f2_app_with_the_helper_dies_after_starting	fast	-	gone	diestarted	shim	-	no	no	1.0.0	yes	yes	no	no	Player.app
+f3_app_without_the_helper_dies_within_the_grace	fast	-	gone	exit1s	shim	-	no	no	1.0.0	yes	yes	no	no	Player.app
+f4_app_confirms_after_the_grace	fast	-	gone	late	shim	-	no	no	1.1.0	no	no	no	no	Player.app
+d_p0_while_waiting_for_the_app_to_quit_sigkill	fast	sleep:1:before:KILL	live	stay	shim	-	no	no	1.0.0	yes	no	yes	yes	.Player.app.update .Player.app.update-state Player.app
+d_p0_while_waiting_for_the_app_to_quit_sigterm	fast	sleep:1:before:TERM	live	stay	shim	-	no	no	1.0.0	yes	no	yes	yes	.Player.app.update .Player.app.update-state Player.app
+d_p1_after_the_first_removal_sigkill	fast	rm:1:after:KILL	gone	stay	shim	-	no	no	1.0.0	yes	no	yes	yes	.Player.app.update .Player.app.update-state Player.app
+d_p1_after_the_first_removal_sigterm	fast	rm:1:after:TERM	gone	stay	shim	-	no	no	1.0.0	yes	no	yes	yes	.Player.app.update .Player.app.update-state Player.app
+d_p2_after_the_app_was_moved_aside_sigkill	fast	mv:1:after:KILL	gone	stay	shim	-	no	no	ABSENT	yes	no	yes	yes	.Player.app.previous .Player.app.update .Player.app.update-state
+d_p2_after_the_app_was_moved_aside_sigterm	fast	mv:1:after:TERM	gone	stay	shim	-	no	no	ABSENT	yes	no	yes	yes	.Player.app.previous .Player.app.update .Player.app.update-state
+d_p3_after_the_new_app_is_in_place_sigkill	fast	mv:2:after:KILL	gone	stay	shim	-	no	no	1.1.0	yes	no	yes	yes	.Player.app.previous .Player.app.update-state Player.app
+d_p3_after_the_new_app_is_in_place_sigterm	fast	mv:2:after:TERM	gone	stay	shim	-	no	no	1.1.0	yes	no	yes	yes	.Player.app.previous .Player.app.update-state Player.app
+d_p4_after_the_new_app_was_opened_sigkill	fast	open:1:after:KILL	gone	stay	shim	-	no	no	1.1.0	yes	no	yes	yes	.Player.app.previous .Player.app.update-state Player.app
+d_p4_after_the_new_app_was_opened_sigterm	fast	open:1:after:TERM	gone	stay	shim	-	no	no	1.1.0	yes	no	yes	yes	.Player.app.previous .Player.app.update-state Player.app
+d_p5_while_waiting_for_the_new_app_sigkill	fast	sleep:2:before:KILL	gone	stay	shim	-	no	no	1.1.0	yes	no	yes	yes	.Player.app.previous .Player.app.update-state Player.app
+d_p5_while_waiting_for_the_new_app_sigterm	fast	sleep:2:before:TERM	gone	stay	shim	-	no	no	1.1.0	yes	no	yes	yes	.Player.app.previous .Player.app.update-state Player.app
+d_p6_in_the_middle_of_removing_the_old_app_sigkill	fast	rm:2:mid:KILL	gone	stay	shim	-	no	no	1.1.0	no	no	yes	yes	.Player.app.previous .Player.app.update-state Player.app
+d_p6_in_the_middle_of_removing_the_old_app_sigterm	fast	rm:2:mid:TERM	gone	stay	shim	-	no	no	1.1.0	no	no	yes	yes	.Player.app.previous .Player.app.update-state Player.app
+d_p7_after_the_old_app_was_removed_sigkill	fast	rm:2:after:KILL	gone	stay	shim	-	no	no	1.1.0	no	no	yes	yes	.Player.app.update-state Player.app
+d_p7_after_the_old_app_was_removed_sigterm	fast	rm:2:after:TERM	gone	stay	shim	-	no	no	1.1.0	no	no	yes	yes	.Player.app.update-state Player.app
+d_p8_after_the_state_file_was_removed_sigkill	fast	rm:3:after:KILL	gone	stay	shim	-	no	no	1.1.0	no	no	no	yes	Player.app
+d_p8_after_the_state_file_was_removed_sigterm	fast	rm:3:after:TERM	gone	stay	shim	-	no	no	1.1.0	no	no	no	yes	Player.app

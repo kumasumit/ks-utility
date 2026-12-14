@@ -71,7 +71,12 @@ class DesktopInstaller(
     }
 
     /** What an update failed to prove. Nothing was opened or changed (`common.appUpdate.refused`). */
-    enum class Refusal { SIGNATURE, CHECKSUM, WRONG_APP, NOT_NEWER }
+    enum class Refusal {
+        SIGNATURE, CHECKSUM, WRONG_APP, NOT_NEWER,
+
+        /** This very file was installed before and rolled back because the new app did not start (KU-067); [install] with `retryFailed` tries it again. */
+        PREVIOUSLY_FAILED,
+    }
 
     class RefusedException(val reason: Refusal) : SecurityException("The update was refused: $reason")
 
@@ -90,9 +95,29 @@ class DesktopInstaller(
      * Blocking (the image is copied): not for the interface's thread.
      */
     fun install(file: File, sums: ByteArray, signature: String?, trust: Trust): Installation =
-        install(file, sums, signature, trust, runningBundle(), ProcessHandle.current().pid())
+        install(file, sums, signature, trust, retryFailed = false)
 
-    internal fun install(file: File, sums: ByteArray, signature: String?, trust: Trust, running: File?, pid: Long): Installation {
+    /**
+     * [install], with the choice of trying again a file that was installed before and rolled back
+     * because the new app did not start (KU-067): without [retryFailed] that file is refused with
+     * [Refusal.PREVIOUSLY_FAILED] and nothing is changed; with it the record is cleared first.
+     * A different file (a fixed build has another checksum) is never refused for this.
+     */
+    fun install(file: File, sums: ByteArray, signature: String?, trust: Trust, retryFailed: Boolean): Installation =
+        install(file, sums, signature, trust, runningBundle(), ProcessHandle.current().pid(), UpdateConfirm.userHome(), retryFailed)
+
+    internal fun install(
+        file: File,
+        sums: ByteArray,
+        signature: String?,
+        trust: Trust,
+        running: File?,
+        pid: Long,
+        home: File = UpdateConfirm.userHome(),
+        retryFailed: Boolean = false,
+        graceSeconds: Int = UpdateConfirm.GRACE_SECONDS,
+        ceilingSeconds: Int = UpdateConfirm.CEILING_SECONDS,
+    ): Installation {
         fun hand(why: Why) = Installation.Handed(open(file), why)
         if (signature == null) return hand(Why.NOT_SIGNED)
         when (UpdateSignature.check(sums, signature, trust.publicKeys)) {
@@ -114,9 +139,15 @@ class DesktopInstaller(
         if (installed.id != trust.bundleId) throw RefusedException(Refusal.WRONG_APP)
 
         val app = running.absoluteFile
-        val new = File(app.parentFile, ".${app.name}.update")
-        val old = File(app.parentFile, ".${app.name}.previous")
+        val new = UpdateConfirm.stagedFile(app)
+        val old = UpdateConfirm.previousFile(app)
+        val sha256 = UpdateSignature.checksum(sums, file.name).orEmpty()
+        val failedFile = UpdateConfirm.failedFile(trust.bundleId, home)
+        if (retryFailed) failedFile.delete()
+        else if (UpdateConfirm.failedUpdate(failedFile)?.sha256.equals(sha256, ignoreCase = true)) throw RefusedException(Refusal.PREVIOUSLY_FAILED)
+        var newVersion = ""
         withAppIn(file, trust.bundleId) { source, info ->
+            newVersion = info.version
             // The version inside, so an older signed release cannot be played again.
             if (!AppUpdate.isNewer(info.version, installed.version)) throw RefusedException(Refusal.NOT_NEWER)
             new.deleteRecursivelyNoFollow()
@@ -135,8 +166,12 @@ class DesktopInstaller(
             new.deleteRecursivelyNoFollow()
             return hand(Why.QUARANTINE_REMAINS)
         }
+        // Not deleted until the new app has shown that it started: the old one is kept beside it (KU-067).
+        val nonce = UpdateConfirm.newNonce()
+        val state = UpdateConfirm.stateFile(app)
+        UpdateConfirm.writeState(app, nonce, newVersion)
         val script = File.createTempFile("ks-update-", ".sh").apply { writeText(SWAP_SCRIPT) }
-        run(listOf("/bin/sh", script.path, pid.toString(), app.path, new.path, old.path), false)
+        run(detached(swapCommand(script, pid, app, new, old, state, nonce, newVersion, sha256, failedFile, graceSeconds, ceilingSeconds)), false)
         later(INSTALL_QUIT_AFTER_MS) {
             beforeQuit()
             exit()

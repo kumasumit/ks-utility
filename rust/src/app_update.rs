@@ -8,6 +8,7 @@
 //! ([`parse_version`], [`is_newer`], [`DEV_VERSION`]). Verify the download with
 //! [`crate::sha256`].
 
+pub mod confirm;
 mod json;
 pub mod install;
 #[cfg(feature = "signed-update")]
