@@ -244,6 +244,7 @@ actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean)
         val top = (size.height - h * scale) / 2
         drawIntoCanvas { drawVideoFrame(it.nativeCanvas, frame, left, top, scale, paint) }
         FrameStats.frameDrawn(System.nanoTime() - start)
+        frames.presented()
     }
 }
 

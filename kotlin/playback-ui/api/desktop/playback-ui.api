@@ -545,7 +545,6 @@ public final class com/ks/utility/playbackui/PlayerSlots {
 
 public final class com/ks/utility/playbackui/PlayerStateHolder {
 	public static final field $stable I
-	public static final field TICK_MS J
 	public fun <init> (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lkotlinx/coroutines/CoroutineScope;Lcom/ks/utility/playbackui/EpisodeNavigator;Lcom/ks/utility/playbackui/PlaybackMarks;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/PlayerDebugLog;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/ProgressListener;Lkotlin/jvm/functions/Function1;Lcom/ks/utility/playbackui/SoundStore;)V
 	public synthetic fun <init> (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lkotlinx/coroutines/CoroutineScope;Lcom/ks/utility/playbackui/EpisodeNavigator;Lcom/ks/utility/playbackui/PlaybackMarks;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/PlayerDebugLog;Lkotlin/jvm/functions/Function0;Lcom/ks/utility/playbackui/ProgressListener;Lkotlin/jvm/functions/Function1;Lcom/ks/utility/playbackui/SoundStore;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;

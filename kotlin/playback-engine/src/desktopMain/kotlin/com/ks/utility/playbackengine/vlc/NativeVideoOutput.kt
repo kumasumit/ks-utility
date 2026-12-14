@@ -17,6 +17,15 @@ interface NativeVideoOutput {
     fun install(libDir: File, player: Pointer): Boolean
 
     /**
+     * Like [install], and the output also calls [beforeFormat], on libVLC's own thread, each time
+     * libVLC offers a video format and before the output reads the colours given to [prepare].
+     * The engine waits there for a stream's colours, so a stream starts playing without waiting
+     * for them and its first picture still has the right ones (AST-047). False (the default) when
+     * the output cannot wait there; the engine then calls [prepare] before playback starts.
+     */
+    fun installGated(libDir: File, player: Pointer, beforeFormat: () -> Unit): Boolean = false
+
+    /**
      * Before a file plays: its colours (ISO/IEC 23091-2 code points, 0 when not stated) and its
      * SMPTE ST 2086 mastering display (24 bytes) and content light level (4 bytes), if stated.
      */

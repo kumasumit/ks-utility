@@ -62,6 +62,23 @@ class MacVideoLayer private constructor(private val helper: NativeLibrary) : Nat
         true
     }.getOrDefault(false)
 
+    /** Kept referenced: libVLC calls it for as long as the player lives. */
+    private var gatedFormat: com.ks.utility.playbackengine.vlc.LibVlc.FormatCallback? = null
+
+    override fun installGated(libDir: File, player: Pointer, beforeFormat: () -> Unit): Boolean = runCatching {
+        val vlc = NativeLibrary.getInstance(File(libDir, "libvlc.dylib").path)
+        val format = fn("jvl_format")
+        // The helper's own format function, run after the wait: it reads the colours given to prepare().
+        val callback = com.ks.utility.playbackengine.vlc.LibVlc.FormatCallback { opaque, chroma, width, height, pitches, lines ->
+            runCatching { beforeFormat() }
+            format.invokeInt(arrayOf(opaque, chroma, width, height, pitches, lines))
+        }
+        gatedFormat = callback
+        vlc.getFunction("libvlc_video_set_format_callbacks").invokeVoid(arrayOf(player, callback, fn("jvl_cleanup")))
+        vlc.getFunction("libvlc_video_set_callbacks").invokeVoid(arrayOf(player, fn("jvl_lock"), fn("jvl_unlock"), fn("jvl_display"), handle))
+        true
+    }.getOrDefault(false)
+
     override fun prepare(primaries: Int, transfer: Int, matrix: Int, fullRange: Boolean, mastering: ByteArray?, lightLevel: ByteArray?) {
         fn("jvl_prepare").invokeVoid(arrayOf(handle, primaries, transfer, matrix, if (fullRange) 1 else 0,
             native(mastering), mastering?.size ?: 0, native(lightLevel), lightLevel?.size ?: 0))

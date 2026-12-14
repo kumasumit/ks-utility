@@ -10,6 +10,7 @@ import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.PlayerEngine
 import com.ks.utility.playbackengine.player.PlayerError
+import com.ks.utility.playbackengine.player.WakeGate
 import com.ks.utility.playbackengine.player.Track
 import com.sun.jna.Native
 import com.sun.jna.Pointer
@@ -55,6 +56,8 @@ class VlcPlayerEngine private constructor(
     private val videoOutput: NativeVideoOutput?,
     /** How long a stream may take to start playing before it is reported as an error. */
     private val openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS,
+    /** How long a stream's colours may be looked for, counted from when playback is asked for. */
+    private val colourBudgetMs: Long = StreamColour.BUDGET_MS,
 ) : PlayerEngine {
 
     private val _state = MutableStateFlow(
@@ -63,6 +66,17 @@ class VlcPlayerEngine private constructor(
     override val state: StateFlow<PlaybackState> = _state
 
     internal val frames = VideoFrames()
+
+    /** The stages of the newest open, from the call to the first picture drawn (AST-047). */
+    internal val timeline = OpenTimeline()
+    /** The open that is wanted now; an earlier one still waiting its turn on the libVLC thread does nothing. -1: none. */
+    @Volatile private var wantedOpen = -1L
+    /** The newest stream's colour read, cancelled when another open or a stop replaces it. */
+    @Volatile private var activeRead: StreamColour.Read? = null
+    /** A stream's colour read the platform output will wait for in its format callback; null when none is outstanding. */
+    @Volatile private var pendingNative: StreamColour.Read? = null
+    /** The output waits in the format callback ([NativeVideoOutput.installGated]). */
+    @Volatile private var nativeGated = false
 
     /**
      * The platform's video output in use (macOS's layer), or null when the app draws frames
@@ -109,6 +123,21 @@ class VlcPlayerEngine private constructor(
     /** How full libVLC's buffer is, in percent, from its buffering events. */
     @Volatile private var bufferedPercent = 100f
 
+    /**
+     * Lets the poll loop sleep with no timer while nothing is playing, opening or settling, and
+     * wakes it for what could change that: a call to the engine, or one of libVLC's own events
+     * (AST-042, specs/playback-contract.md "Wake-ups").
+     */
+    private val pollGate = WakeGate()
+    /** [System.nanoTime] until which the loop keeps polling whatever the state says, after a call or an event. */
+    @Volatile private var awakeUntil = 0L
+    private val onStateEvent = LibVlc.EventCallback { _, _ -> stayAwake() }
+
+    private fun stayAwake(forMs: Long = AWAKE_MS) {
+        awakeUntil = maxOf(awakeUntil, System.nanoTime() + forMs * 1_000_000)
+        pollGate.wake()
+    }
+
     // libvlc_event_t: int type, void *p_obj, then the event's data (here float new_cache) at byte 16.
     private val onBuffering = LibVlc.EventCallback { event, _ -> bufferedPercent = event.getFloat(16) }
 
@@ -127,14 +156,20 @@ class VlcPlayerEngine private constructor(
             }
             // The platform's own video output when it has one (macOS), else the app draws the frames.
             val location = vlc?.location
-            if (videoOutput != null && location != null && videoOutput.install(location.libDir, mp)) {
+            val gated = videoOutput != null && location != null && videoOutput.installGated(location.libDir, mp, ::awaitNativeColour)
+            nativeGated = gated
+            if (videoOutput != null && location != null && (gated || videoOutput.install(location.libDir, mp))) {
                 nativeOutputState.value = videoOutput
                 if (FrameStats.enabled) FrameStats.watch(videoOutput)
             } else {
                 lib.libvlc_video_set_format_callbacks(mp, frames.format, frames.cleanup)
                 lib.libvlc_video_set_callbacks(mp, frames.lockFrame, null, frames.display, null)
             }
-            lib.libvlc_media_player_event_manager(mp)?.let { lib.libvlc_event_attach(it, LibVlc.EVENT_BUFFERING, onBuffering, null) }
+            lib.libvlc_media_player_event_manager(mp)?.let { events ->
+                lib.libvlc_event_attach(events, LibVlc.EVENT_BUFFERING, onBuffering, null)
+                // What can change the state while nothing is polling it.
+                for (type in WAKE_EVENTS) lib.libvlc_event_attach(events, type, onStateEvent, null)
+            }
             TestSteps.start(this@VlcPlayerEngine)
             instance = inst
             player = mp
@@ -177,6 +212,7 @@ class VlcPlayerEngine private constructor(
 
     private inline fun call(crossinline block: LibVlc.(Pointer) -> Unit) {
         val l = lib ?: return
+        stayAwake()
         scope.launch { player?.let { l.block(it) } }
     }
 
@@ -210,19 +246,70 @@ class VlcPlayerEngine private constructor(
         encryptedSources.remove(uri)
     }
 
+    /** The colours for the platform output: given before the first picture is made (its format callback waits here). */
+    private fun awaitNativeColour() {
+        val read = pendingNative ?: return
+        val colour = read.await()
+        synchronized(this) {
+            if (pendingNative !== read) return
+            pendingNative = null
+        }
+        prepareNative(colour)
+        timeline.mark(OpenTimeline.Stage.ColourKnown)
+    }
+
+    private fun prepareNative(c: VideoColour) {
+        nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel)
+    }
+
+    /** Ends what an earlier open still runs: its colour read and the output's wait for it. */
+    private fun dropOpen() {
+        wantedOpen = -1
+        pendingNative = null
+        activeRead?.cancel()
+        activeRead = null
+    }
+
+    /** With JAIPLAYER_PERF=1 and a platform output: notes its first decoded and shown pictures of open [number]. */
+    private fun watchNativeFrames(output: NativeVideoOutput, number: Long) {
+        val before = output.frameCounts()
+        Thread({
+            val end = System.nanoTime() + 30_000_000_000L
+            var decoded = false
+            while (wantedOpen == number && System.nanoTime() < end) {
+                val now = output.frameCounts()
+                if (!decoded && now[0] > before[0]) { decoded = true; timeline.mark(OpenTimeline.Stage.FirstFrameDecoded, number) }
+                if (now[1] > before[1]) { timeline.mark(OpenTimeline.Stage.FirstFramePresented, number); return@Thread }
+                Thread.sleep(2)
+            }
+        }, "open-timing").apply { isDaemon = true }.start()
+    }
+
     override fun capabilities() = desktopCapabilities(platformHdr = nativeOutput != null)
 
     override fun open(media: MediaRef, startPositionMs: Long) {
         val l = lib ?: return
+        stayAwake()
+        // Everything the earlier open still runs ends at once, here, not when the libVLC thread gets to it.
+        dropOpen()
+        val number = timeline.begin()
+        wantedOpen = number
+        frames.onFirstDecoded = { timeline.mark(OpenTimeline.Stage.FirstFrameDecoded, number) }
+        frames.onFirstPresented = { timeline.mark(OpenTimeline.Stage.FirstFramePresented, number) }
+        frames.onColour = { timeline.mark(OpenTimeline.Stage.ColourKnown, number) }
         _state.update {
             it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
                 hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(), timedOut = false, chapters = emptyList(),
                 audioTrackId = null, subtitleTrackId = null, seekable = true, refusedSeeks = 0)
         }
         seekTarget = -1
+        stayAwake()
         scope.launch {
+            // Replaced, or stopped, before it began: there is nothing to start (and no second playback to stop again).
+            if (wantedOpen != number) return@launch
             val inst = instance ?: return@launch
             val mp = player ?: return@launch
+            timeline.mark(OpenTimeline.Stage.OnPlayerThread, number)
             FrameStats.mark("mediaOpen")
             everPlayed = false
             classifying = null
@@ -233,17 +320,22 @@ class VlcPlayerEngine private constructor(
             frames.clear()
             applyEffects(l, mp, audioOnly = false)
             bufferedPercent = 100f
+            if (wantedOpen != number) return@launch
+            nativeOutput?.let { if (FrameStats.enabled) watchNativeFrames(it, number) }
 
             val encrypted = encryptedSources[media.uri]
             if (encrypted != null) {
                 currentPath = null
                 val session = CallbackMediaSession(encrypted.factory).also { activeCallback = it }
-                frames.colour = session.readColour()
-                frames.colour.let { c -> nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel) }
+                val colour = session.readColour()
+                frames.expectColour(colour)
+                prepareNative(colour)
+                timeline.mark(OpenTimeline.Stage.ColourKnown, number)
                 if (!startCallback(l, inst, mp, session, startMs = startPositionMs.coerceAtLeast(0))) {
                     closeCallbackMedia()
                     _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.CannotOpen) }
                 }
+                timeline.mark(OpenTimeline.Stage.PlayCalled, number)
                 FrameStats.mark("mediaStarted")
                 return@launch
             }
@@ -257,9 +349,31 @@ class VlcPlayerEngine private constructor(
             }
             currentPath = path
             // HDR is tone-mapped by the surface, which needs the colours the media states. Where
-            // none are found the surface guesses them from the picture's size.
-            frames.colour = path?.let { if (media.isStream) StreamColour.read(it) else VideoColour.read(it) } ?: VideoColour.Unknown
-            frames.colour.let { c -> nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel) }
+            // none are found the surface guesses them from the picture's size. A file's are read
+            // here, at once; a stream's are looked for beside the start of playback, and the first
+            // picture waits for them (VideoFrames.format, or the output's format callback).
+            if (media.isStream && path != null) {
+                val read = StreamColour.start(path, colourBudgetMs)
+                activeRead = read
+                if (wantedOpen != number) { read.cancel(); return@launch }
+                when {
+                    nativeOutput == null -> frames.expectColour(VideoColour.Unknown, read)
+                    nativeGated -> { frames.expectColour(VideoColour.Unknown); pendingNative = read }
+                    else -> {
+                        // This output cannot wait for them: they are known before playback starts, as they were.
+                        val colour = read.await()
+                        frames.expectColour(colour)
+                        prepareNative(colour)
+                        timeline.mark(OpenTimeline.Stage.ColourKnown, number)
+                    }
+                }
+            } else {
+                val colour = path?.let { VideoColour.read(it) } ?: VideoColour.Unknown
+                frames.expectColour(colour)
+                prepareNative(colour)
+                timeline.mark(OpenTimeline.Stage.ColourKnown, number)
+            }
+            if (wantedOpen != number) return@launch
             // A stream's subtitle tracks are not known in advance, so it decodes in software,
             // which can always draw them.
             val hardware = hardwareOption != null && path != null && !media.isStream && !hasSubtitles(l, inst, path)
@@ -268,6 +382,7 @@ class VlcPlayerEngine private constructor(
             } else if (media.isStream) {
                 openDeadline = System.nanoTime() + openTimeoutMs * 1_000_000
             }
+            timeline.mark(OpenTimeline.Stage.PlayCalled, number)
             FrameStats.mark("mediaStarted")
         }
     }
@@ -379,6 +494,7 @@ class VlcPlayerEngine private constructor(
         _state.update { it.copy(positionMs = positionMs) }
         seekShownUntil = System.nanoTime() + SEEK_SETTLE_NS
         seekTarget = positionMs
+        stayAwake()
         // Seeks are coalesced: while one runs, newer requests replace each other, and only the
         // last one is sent. Dragging the bar or holding an arrow key never builds a queue.
         if (pendingSeek.getAndSet(positionMs) < 0) call { mp ->
@@ -470,6 +586,7 @@ class VlcPlayerEngine private constructor(
     }
 
     override fun stop() {
+        dropOpen()
         _state.update { PlaybackState(volume = it.volume, muted = it.muted, speed = it.speed, error = it.error.takeIf { e -> e == PlayerError.EngineMissing }) }
         // The picture goes at once; its buffers only after libVLC, which may be writing a frame
         // into them on its own threads, has stopped.
@@ -483,6 +600,7 @@ class VlcPlayerEngine private constructor(
     }
 
     override fun release() {
+        dropOpen()
         val l = lib
         scope.launch {
             player?.let { l?.libvlc_media_player_stop(it); l?.libvlc_media_player_release(it) }
@@ -640,9 +758,18 @@ class VlcPlayerEngine private constructor(
             if (vlcState == LibVlc.STATE_PLAYING && subtitleClearance != null) applySubtitleMargin(mp, always = lastVlcState != vlcState || ticks % 5 == 0)
             lastVlcState = vlcState
             ticks++
-            delay(POLL_MS)
+            if (mayPark(vlcState)) pollGate.sleep() else delay(POLL_MS)
         }
     }
+
+    /**
+     * Nothing is happening that polling would show: libVLC is paused, ended, stopped or empty,
+     * no seek is settling, no stream is opening, no failure is being classified, no switch is
+     * waiting to finish, and no call or event came lately. The loop then sleeps until one does.
+     */
+    private fun mayPark(vlcState: Int): Boolean =
+        vlcState !in BUSY_STATES && System.nanoTime() > awakeUntil && seekTarget < 0 && openDeadline == 0L &&
+            classifying?.isCompleted != false && slaveAfterSwitch == null && spuAfterSwitch == null
 
     /** The current title's chapters: `libvlc_chapter_description_t` is time offset, duration, name. */
     private fun chapters(l: LibVlc, mp: Pointer): List<Chapter> {
@@ -703,6 +830,11 @@ class VlcPlayerEngine private constructor(
         /** libVLC's equalizer preamp that leaves the level unchanged (0 would lower it by 12 dB). */
         internal const val VLC_UNITY_PREAMP_DB = 12f
         private const val POLL_MS = 200L
+        /** After a call or an event the loop polls at least this long, so a change that follows is seen. */
+        private const val AWAKE_MS = 3_000L
+        private val BUSY_STATES = setOf(LibVlc.STATE_OPENING, LibVlc.STATE_BUFFERING, LibVlc.STATE_PLAYING)
+        /** libVLC 3's event numbers: Playing, Paused, Stopped, EndReached, EncounteredError, ESAdded, ESDeleted, ESSelected. */
+        private val WAKE_EVENTS = intArrayOf(260, 261, 262, 265, 266, 276, 277, 278)
         /** A stream that has not started playing after this long is reported as timed out. */
         internal const val STREAM_OPEN_TIMEOUT_MS = 30_000L
         private const val SEEK_SETTLE_NS = 1_500_000_000L
@@ -735,7 +867,12 @@ class VlcPlayerEngine private constructor(
         }
 
         /** An engine over [vlc] as it is given (tests, with a stand-in for libVLC). */
-        internal fun of(vlc: LoadedVlc, openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS) = VlcPlayerEngine(vlc, emptyList(), null, null, openTimeoutMs)
+        internal fun of(
+            vlc: LoadedVlc,
+            openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS,
+            videoOutput: NativeVideoOutput? = null,
+            colourBudgetMs: Long = StreamColour.BUDGET_MS,
+        ) = VlcPlayerEngine(vlc, emptyList(), null, videoOutput, openTimeoutMs, colourBudgetMs)
 
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx", "smi", "txt")
         /**

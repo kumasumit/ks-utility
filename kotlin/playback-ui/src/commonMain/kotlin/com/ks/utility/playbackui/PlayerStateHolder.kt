@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.time.TimeSource
 
@@ -84,12 +83,44 @@ public class PlayerStateHolder internal constructor(
         applySound()
         scope.launch { engine.state.collect { refresh() } }
         navigator?.let { n -> scope.launch { n.episodes.collect { refresh() } } }
-        // The countdown moves while nothing else does.
-        scope.launch {
-            while (isActive) {
-                delay(TICK_MS)
-                refresh()
-            }
+        // No clock runs here by itself: the state is made again when the engine, the episodes, the
+        // marks or the viewer change something, and a wake-up is set only for a time that will
+        // matter: the next whole second of the countdown, or the next progress report (AST-042).
+    }
+
+    /** Wake-ups armed since the holder was made, and times the state was made: for the counting harness (specs/playback-contract.md). */
+    internal var wakeups = 0
+        private set
+    internal var refreshes = 0
+        private set
+    private var wakeJob: Job? = null
+    private var wakeAt = NO_WAKE
+
+    /**
+     * Sets, moves or drops the one pending wake-up to match the deadlines the state has now. Only
+     * the countdown and the periodic report have one; nothing else is time-based. The wake-up is
+     * left alone when its time has not changed, as it does not while the engine reports often.
+     */
+    private fun rearm() {
+        val t = now()
+        // While the resume question waits, the episode logic is not asked, so its old countdown is not a deadline.
+        val wait = listOfNotNull(logic.nextWakeMs().takeIf { saved == null }, reporter.nextDueMs(t)).minOrNull()
+        if (wait == null) {
+            wakeJob?.cancel()
+            wakeJob = null
+            wakeAt = NO_WAKE
+            return
+        }
+        val at = t + wait
+        if (wakeJob?.isActive == true && kotlin.math.abs(at - wakeAt) <= WAKE_SLACK_MS) return
+        wakeJob?.cancel()
+        wakeAt = at
+        wakeJob = owner.launch {
+            delay(wait)
+            wakeups++
+            wakeJob = null
+            wakeAt = NO_WAKE
+            refresh()
         }
     }
 
@@ -279,6 +310,7 @@ public class PlayerStateHolder internal constructor(
     }
 
     private fun refresh() {
+        refreshes++
         val playback = engine.state.value
         val episodes = navigator?.episodes?.value
         val item = episodes?.current?.id ?: playback.media?.uri
@@ -325,6 +357,7 @@ public class PlayerStateHolder internal constructor(
             outsideSubtitles = outside.filter { file -> file !in loaded.values }, loadedSubtitles = loaded.toMap(),
         )
         if (actions.isNotEmpty()) perform(actions)
+        rearm()
     }
 
     private fun log(vararg what: Any?) {
@@ -337,11 +370,14 @@ public class PlayerStateHolder internal constructor(
     }
 
     private companion object {
-        const val TICK_MS = 250L
-
         fun monotonic(): () -> Long {
             val start = TimeSource.Monotonic.markNow()
             return { start.elapsedNow().inWholeMilliseconds }
         }
     }
 }
+
+private const val NO_WAKE = Long.MIN_VALUE
+
+/** A wake-up within this much of the one pending is the same one. */
+private const val WAKE_SLACK_MS = 2L

@@ -157,6 +157,7 @@ public final class com/ks/utility/playbackengine/mac/MacVideoLayer : com/ks/util
 	public fun getSupported ()Z
 	public fun getVideoWidth ()I
 	public fun install (Ljava/io/File;Lcom/sun/jna/Pointer;)Z
+	public fun installGated (Ljava/io/File;Lcom/sun/jna/Pointer;Lkotlin/jvm/functions/Function0;)Z
 	public fun playback (JJZF)V
 	public fun prepare (IIIZ[B[B)V
 	public fun setOnCommand (Lkotlin/jvm/functions/Function1;)V
@@ -585,8 +586,13 @@ public abstract interface class com/ks/utility/playbackengine/vlc/NativeVideoOut
 	public abstract fun frameCounts ()[J
 	public abstract fun getVideoWidth ()I
 	public abstract fun install (Ljava/io/File;Lcom/sun/jna/Pointer;)Z
+	public fun installGated (Ljava/io/File;Lcom/sun/jna/Pointer;Lkotlin/jvm/functions/Function0;)Z
 	public abstract fun prepare (IIIZ[B[B)V
 	public abstract fun show (ZZ)V
+}
+
+public final class com/ks/utility/playbackengine/vlc/NativeVideoOutput$DefaultImpls {
+	public static fun installGated (Lcom/ks/utility/playbackengine/vlc/NativeVideoOutput;Ljava/io/File;Lcom/sun/jna/Pointer;Lkotlin/jvm/functions/Function0;)Z
 }
 
 public abstract interface class com/ks/utility/playbackengine/vlc/PictureInPicture {
@@ -651,7 +657,7 @@ public final class com/ks/utility/playbackengine/vlc/VlcLocation {
 public final class com/ks/utility/playbackengine/vlc/VlcPlayerEngine : com/ks/utility/playbackengine/player/PlayerEngine {
 	public static final field $stable I
 	public static final field Companion Lcom/ks/utility/playbackengine/vlc/VlcPlayerEngine$Companion;
-	public synthetic fun <init> (Lcom/ks/utility/playbackengine/vlc/LoadedVlc;Ljava/util/List;Ljava/lang/String;Lcom/ks/utility/playbackengine/vlc/NativeVideoOutput;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackengine/vlc/LoadedVlc;Ljava/util/List;Ljava/lang/String;Lcom/ks/utility/playbackengine/vlc/NativeVideoOutput;JJLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun addSubtitle (Ljava/lang/String;)V
 	public fun capabilities ()Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;
 	public fun compareOriginal (Z)V

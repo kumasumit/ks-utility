@@ -31,6 +31,12 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
 
     private var countedMs = 0L
     private var lastTickMs: Long? = null
+    /**
+     * The countdown was running at the last update (a card with seconds, playing or ended). Time
+     * is counted only between two updates that both ran it, so a pause, a seek away or a long
+     * gap with no update never adds to the count when the timer starts again (AST-042).
+     */
+    private var timerRunning = false
     private var creditsKept = false
     private var advanced = false
     private val skipped = mutableSetOf<MarkKind>()
@@ -49,7 +55,7 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
         this.state = state
         this.episodes = episodes
         this.marks = marks
-        val elapsed = lastTickMs?.let { nowMs - it } ?: 0
+        val elapsed = lastTickMs?.let { (nowMs - it).coerceAtLeast(0) } ?: 0
         lastTickMs = nowMs
 
         val playing = state.status == PlaybackStatus.Playing
@@ -58,6 +64,7 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
             skippable = null
             card = null
             asking = false
+            timerRunning = false
             pauseOnArrival = false
             if (playing) playedHere = true
             val next = episodes.next
@@ -76,6 +83,7 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
         if (asking) {
             skippable = null
             card = null
+            timerRunning = false
             return actions
         }
 
@@ -93,7 +101,20 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
         }
 
         card = nextCard(elapsed, actions)
+        timerRunning = card?.secondsLeft != null && (state.status == PlaybackStatus.Playing || state.status == PlaybackStatus.Ended)
         return actions
+    }
+
+    /**
+     * How long from the last [update] until the countdown next changes what it shows (its seconds,
+     * or its end, which plays the next episode); null when nothing is counting: no card, a paused
+     * video, a question, or automatic play off. Without a deadline nothing needs to wake up.
+     */
+    fun nextWakeMs(): Long? {
+        val seconds = card?.secondsLeft ?: return null
+        if (!timerRunning) return null
+        // The card shows whole seconds, rounded up: it next changes where the remainder drops to the next whole second.
+        return (COUNTDOWN_MS - countedMs - (seconds - 1) * 1000L).coerceAtLeast(1)
     }
 
     private fun nextCard(elapsed: Long, actions: MutableList<EpisodeAction>): NextEpisodeCard? {
@@ -111,7 +132,7 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
         if (creditsKept || advanced) return null
         if (!settings().playNextAutomatically) return NextEpisodeCard(next, null, pressedIntroHere)
         // The card's first tick counts nothing: the time before it was not shown.
-        if (card != null && (state.status == PlaybackStatus.Playing || ended)) countedMs += elapsed
+        if (card != null && timerRunning && (state.status == PlaybackStatus.Playing || ended)) countedMs += elapsed
         if (countedMs >= COUNTDOWN_MS) {
             advance(next, actions)
             return null
@@ -133,6 +154,7 @@ internal class EpisodeLogic(private val settings: () -> EpisodeSettings) {
         pressedIntroHere = false
         inputHere = false
         countedMs = 0
+        timerRunning = false
         creditsKept = false
         advanced = false
         playedHere = false

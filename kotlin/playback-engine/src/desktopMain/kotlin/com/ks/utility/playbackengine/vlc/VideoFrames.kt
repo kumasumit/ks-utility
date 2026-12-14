@@ -91,6 +91,41 @@ internal class VideoFrames {
     /** The colour description of the file being opened; set before playback starts (VlcPlayerEngine). */
     @Volatile var colour: VideoColour = VideoColour.Unknown
 
+    /**
+     * A stream's colour read still running, started beside playback. The first picture's layout is
+     * made in [format], which waits here for the answer, so the first frame has the right colours
+     * and playback did not wait for them before it began (AST-047).
+     */
+    @Volatile private var pendingColour: StreamColour.Read? = null
+
+    /** Called, when the first picture is made ready, by libVLC's thread; and when the surface draws a first picture. */
+    @Volatile var onFirstDecoded: (() -> Unit)? = null
+    @Volatile var onFirstPresented: (() -> Unit)? = null
+
+    /** The colours of what opens next: [now] known already, or [read] to be waited for in the first picture. */
+    fun expectColour(now: VideoColour, read: StreamColour.Read? = null) {
+        colour = now
+        pendingColour = read
+    }
+
+    /** The colours for a layout being made: the read's answer when one is outstanding. */
+    private fun colourForLayout(): VideoColour {
+        pendingColour?.let { read ->
+            colour = read.await()
+            pendingColour = null
+            onColour?.invoke(colour)
+        }
+        return colour
+    }
+
+    /** Told the colours the moment a read's answer is taken for a layout; the engine uses it to note the stage. */
+    @Volatile var onColour: ((VideoColour) -> Unit)? = null
+
+    /** The surface drew a picture. */
+    fun presented() {
+        onFirstPresented?.let { onFirstPresented = null; it() }
+    }
+
     /** Bumped for every frame; the surface reads it while drawing, so only drawing repeats. */
     val version = mutableLongStateOf(0L)
 
@@ -100,7 +135,7 @@ internal class VideoFrames {
         val codedWidth = w.getInt(0)
         val codedHeight = h.getInt(0)
         val l = Layout(
-            codedWidth, codedHeight, Chroma.forProposed(proposed), colour,
+            codedWidth, codedHeight, Chroma.forProposed(proposed), colourForLayout(),
             visibleWidth = visibleSize(codedWidth, offset = w.getInt(2 * INT), visible = w.getInt(4 * INT)),
             visibleHeight = visibleSize(codedHeight, offset = h.getInt(2 * INT), visible = h.getInt(4 * INT)),
         )
@@ -156,6 +191,7 @@ internal class VideoFrames {
             true
         }
         if (delivered) {
+            onFirstDecoded?.let { onFirstDecoded = null; it() }
             bump()
             FrameStats.frameDecoded()
         }

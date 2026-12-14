@@ -5,7 +5,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
-import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 /**
@@ -21,17 +20,59 @@ internal object StreamColour {
     private const val MAX_PLAYLIST = 1 shl 20
     private const val PLAYLIST_MARK = "#EXTM3U"
 
-    fun read(address: String, budgetMs: Long = BUDGET_MS): VideoColour {
-        val scheme = address.substringBefore("://").lowercase()
-        if (scheme != "http" && scheme != "https") return VideoColour.Unknown
-        // A thread of its own: a name that never resolves cannot hold playback beyond the budget.
-        val deadline = System.nanoTime() + budgetMs * 1_000_000
-        val task = FutureTask { runCatching { of(address, deadline, depth = 0) }.getOrDefault(VideoColour.Unknown) }
-        Thread(task, "stream-colour").apply { isDaemon = true }.start()
-        return runCatching { task.get(budgetMs, TimeUnit.MILLISECONDS) }.getOrDefault(VideoColour.Unknown)
+    fun read(address: String, budgetMs: Long = BUDGET_MS): VideoColour = start(address, budgetMs).await()
+
+    /**
+     * Starts reading and returns at once, so playback can start beside it. The result is the
+     * read's own and belongs to one source: [Read.cancel] ends the work and frees its connection,
+     * and nothing of it outlives the read (no cache, nothing written down).
+     */
+    fun start(address: String, budgetMs: Long = BUDGET_MS): Read = Read(address, budgetMs)
+
+    /** One colour read of one address, on a thread of its own: a name that never resolves cannot hold playback beyond the budget. */
+    class Read internal constructor(address: String, private val budgetMs: Long) {
+        private val deadline = System.nanoTime() + budgetMs * 1_000_000
+        private val result = java.util.concurrent.CompletableFuture<VideoColour>()
+        private val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        @Volatile private var connection: HttpURLConnection? = null
+
+        init {
+            val scheme = address.substringBefore("://").lowercase()
+            if (scheme != "http" && scheme != "https") {
+                result.complete(VideoColour.Unknown)
+            } else {
+                Thread({
+                    result.complete(runCatching { of(address, this, depth = 0) }.getOrDefault(VideoColour.Unknown))
+                }, "stream-colour").apply { isDaemon = true }.start()
+            }
+        }
+
+        val isDone: Boolean get() = result.isDone
+
+        /** The colours, once found; [VideoColour.Unknown] when none are found within the budget counted from the start, or after [cancel]. */
+        fun await(): VideoColour {
+            val left = ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(0)
+            return runCatching { result.get(left, TimeUnit.MILLISECONDS) }.getOrDefault(VideoColour.Unknown)
+        }
+
+        fun cancel() {
+            cancelled.set(true)
+            runCatching { connection?.disconnect() }
+            result.complete(VideoColour.Unknown)
+        }
+
+        internal fun deadlineNanos() = deadline
+        internal fun check() {
+            if (cancelled.get()) throw IOException("cancelled")
+            if (System.nanoTime() > deadline) throw IOException("out of time")
+        }
+        internal fun track(c: HttpURLConnection?) {
+            connection = c
+            if (cancelled.get()) runCatching { c?.disconnect() }
+        }
     }
 
-    private fun of(address: String, deadline: Long, depth: Int): VideoColour = HttpSource(address, deadline).use { source ->
+    private fun of(address: String, read: Read, depth: Int): VideoColour = HttpSource(address, read).use { source ->
         val start = ByteArray(PLAYLIST_MARK.length)
         source.readFully(start)
         if (start.decodeToString() != PLAYLIST_MARK) return@use VideoColour.read(source)
@@ -45,10 +86,10 @@ internal object StreamColour {
             if (n < 0) break
             text.write(buffer, 0, n)
         }
-        playlist(text.toByteArray().decodeToString(), source.address, deadline, depth)
+        playlist(text.toByteArray().decodeToString(), source.address, read, depth)
     }
 
-    private fun playlist(text: String, base: String, deadline: Long, depth: Int): VideoColour {
+    private fun playlist(text: String, base: String, read: Read, depth: Int): VideoColour {
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         fun resolve(link: String) = URI(base).resolve(link).toString()
         val variants = lines.filter { it.startsWith("#EXT-X-STREAM-INF:") }
@@ -64,18 +105,18 @@ internal object StreamColour {
             if (transfer != null) return VideoColour(primaries = VideoColour.BT2020, transfer = transfer, matrix = VideoColour.BT2020)
             if (ranges.size > 1) return VideoColour.Unknown
             val first = lines.drop(lines.indexOf(variants.first()) + 1).firstOrNull { !it.startsWith("#") } ?: return VideoColour.Unknown
-            return of(resolve(first), deadline, depth + 1)
+            return of(resolve(first), read, depth + 1)
         }
         val map = lines.firstOrNull { it.startsWith("#EXT-X-MAP:") } ?: return VideoColour.Unknown
         val link = Regex("""\bURI="([^"]*)"""").find(map)?.groupValues?.get(1) ?: return VideoColour.Unknown
-        return of(resolve(link), deadline, depth + 1)
+        return of(resolve(link), read, depth + 1)
     }
 
     /**
      * An address read in parts by byte ranges. From a server that ignores ranges only the start is
-     * read, kept as it arrives. Bounded in requests and bytes, and by [deadline].
+     * read, kept as it arrives. Bounded in requests and bytes, and by the read's deadline.
      */
-    private class HttpSource(private val first: String, private val deadline: Long) : ColourSource, AutoCloseable {
+    private class HttpSource(private val first: String, private val read: Read) : ColourSource, AutoCloseable {
         /** Where the bytes really came from, after redirects. */
         var address = first
             private set
@@ -134,15 +175,14 @@ internal object StreamColour {
             return n
         }
 
-        private fun checkTime() {
-            if (System.nanoTime() > deadline) throw IOException("out of time")
-        }
+        private fun checkTime() = read.check()
 
         private fun fetch(position: Long) {
             checkTime()
             if (++requests > MAX_REQUESTS) throw IOException("too many requests")
-            val left = ((deadline - System.nanoTime()) / 1_000_000).toInt().coerceAtLeast(1)
+            val left = ((read.deadlineNanos() - System.nanoTime()) / 1_000_000).toInt().coerceAtLeast(1)
             val c = URI(address).toURL().openConnection() as HttpURLConnection
+            read.track(c)
             c.connectTimeout = left
             c.readTimeout = left
             c.setRequestProperty("Range", "bytes=$position-${position + BLOCK - 1}")

@@ -49,6 +49,7 @@ import com.ks.utility.playbackengine.player.EncryptedMediaSource
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.SEEK_STEP_MS
 import com.ks.utility.playbackengine.player.ServerPin
+import com.ks.utility.playbackengine.player.WakeGate
 import com.ks.utility.playbackengine.player.clampSpeed
 import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.redrawsOnNewSurface
@@ -162,6 +163,8 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
     private val _state = MutableStateFlow(PlaybackState())
     override val state: StateFlow<PlaybackState> = _state
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    /** Wakes the position and call loop when playback may be wanted again; it has no timer while it is not (AST-042). */
+    private val loopGate = WakeGate()
     private var volume = 100
     private var muted = false
     private var subtitles = emptyList<MediaItem.SubtitleConfiguration>()
@@ -215,6 +218,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         })
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
+                loopGate.wake()
                 pauseForCall()
                 if (events.contains(Player.EVENT_TRACKS_CHANGED)) applyEffects()
                 refresh()
@@ -274,6 +278,11 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
         audioManager?.registerAudioDeviceCallback(outputsChanged, null)
         scope.launch {
             while (isActive) {
+                // Nothing to watch (no media, paused, ended): no timer runs until a player event says otherwise.
+                if (!player.playWhenReady || (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING)) {
+                    loopGate.sleep()
+                    continue
+                }
                 // A call can begin without the player hearing of it.
                 pauseForCall()
                 if (player.isPlaying) refresh()

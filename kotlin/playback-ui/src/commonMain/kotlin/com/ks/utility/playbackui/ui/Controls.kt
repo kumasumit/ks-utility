@@ -41,6 +41,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -593,12 +594,29 @@ private fun ControlsScope.DesktopChoices() {
     }
 }
 
+/**
+ * The wall clock for a text that shows minutes. It is read when the screen is drawn, and drawn
+ * again only when the minute of [shownAt] (the moment the text tells, from this clock) turns, not
+ * every second (AST-042). A text that follows the player's position gets its redraws from the
+ * position instead.
+ */
 @Composable
-internal fun rememberNow(): Long {
-    var now by remember { mutableStateOf(currentTimeMs()) }
-    LaunchedEffect(Unit) { while (true) { delay(1_000); now = currentTimeMs() } }
+internal fun rememberNow(shownAt: (now: Long) -> Long = { it }): Long {
+    var turned by remember { mutableIntStateOf(0) }
+    val read = turned
+    val now = currentTimeMs()
+    val shown = shownAt(now)
+    LaunchedEffect(shown.floorDiv(MINUTE_MS), read) {
+        delay(msToNextMinute(shown))
+        turned++
+    }
     return now
 }
+
+internal const val MINUTE_MS = 60_000L
+
+/** How long until a minute-resolution text of the moment [shownMs] next differs: to the next whole minute. */
+internal fun msToNextMinute(shownMs: Long): Long = MINUTE_MS - shownMs.mod(MINUTE_MS)
 
 /** When playback would end if it went on from [now] at this speed; null without a length. */
 internal fun endTimeMs(now: Long, state: PlaybackState): Long? =
@@ -608,7 +626,8 @@ internal fun endTimeMs(now: Long, state: PlaybackState): Long? =
 /** "−22:06 · Ends at 10:03 PM"; the length alone where there is no end to tell. */
 @Composable
 private fun ControlsScope.remainingText(): String {
-    val now = rememberNow()
+    // Paused, "ends at" moves with the clock; playing, it stays where it is, and the position redraws the rest.
+    val now = rememberNow { endTimeMs(it, playback) ?: it }
     val end = endTimeMs(now, playback) ?: return formatPlaybackTime(playback.durationMs)
     return stringResource(Res.string.player_remaining, formatPlaybackTime(playback.durationMs - playback.positionMs), clockText(end))
 }

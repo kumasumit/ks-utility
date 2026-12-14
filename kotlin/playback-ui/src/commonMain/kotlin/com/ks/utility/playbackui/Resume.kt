@@ -23,6 +23,18 @@ internal class ProgressReporter(private val listener: ProgressListener?) {
     private var duration = 0L
     private var playing = false
     private var reportedAt: Long? = null
+    private var active = false
+
+    /**
+     * How long from [nowMs] until the next periodic report is due, or null when none is: nothing
+     * to report to, nothing playing, or no length known (a live stream has nothing to keep). The
+     * screen wakes for this deadline and for nothing else on this account.
+     */
+    fun nextDueMs(nowMs: Long): Long? {
+        if (listener == null || !active || !playing || duration <= 0) return null
+        val since = reportedAt ?: return null
+        return (since + EVERY_MS - nowMs).coerceAtLeast(1)
+    }
 
     /** [position] is where [item] is now; [active] false while there is no position to keep. */
     fun update(item: String?, positionMs: Long, durationMs: Long, isPlaying: Boolean, active: Boolean, nowMs: Long) {
@@ -34,6 +46,7 @@ internal class ProgressReporter(private val listener: ProgressListener?) {
             playing = false
             reportedAt = null
         }
+        this.active = active && item != null
         if (!active || item == null) return
         position = positionMs
         duration = durationMs

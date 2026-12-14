@@ -144,6 +144,94 @@ goes on by itself. Why playback stopped is written to the system log under `play
 Android reads the device's decoders and audio output when called, so passthrough follows what is
 connected. Desktop reports the bundled libVLC's software decoders.
 
+## Wake-ups (AST-042)
+
+Nothing in the player wakes up by itself while it has nothing to watch (owner-approved review
+REV-20261214-05, 2026-12-14). A clock runs only for a time that matters:
+
+- **Screen state (`PlayerStateHolder`).** The state is made again when the engine, the episode list,
+  the marks, the outside subtitles or the viewer change something. It sets one wake-up, for the
+  next whole second of the "next episode" countdown (while a video plays or has ended and the card
+  counts) or for the next progress report (every 10 s while playing with a known length). Paused,
+  ended without a countdown, failed, waiting for the resume answer, a live stream, no media: no
+  timer at all. The countdown counts only the time between two updates that both ran it, so a
+  pause, a seek away from the credits or a long gap never adds to it when it starts again. Progress
+  is kept whatever the screen does (background, Picture-in-Picture, a TV focus move): the holder
+  does not depend on the screen being seen. The old fixed 250 ms refresh is gone.
+- **Clock text (`rememberNow`).** The TV clock and "Ends at" are drawn again when their minute
+  turns, not every second.
+- **Media3 engine.** The 250 ms loop that watches for a phone call and reads the position runs only
+  while playback is wanted (`playWhenReady` with the player buffering or ready); otherwise it
+  sleeps until a player event. A call still pauses playback within 250 ms while it is wanted.
+- **libVLC engine.** The 200 ms poll sleeps while libVLC is paused, ended, stopped or empty, no seek
+  is settling, no stream is opening and nothing was called or reported for 3 s; the player's
+  own events (playing, paused, stopped, ended, error, tracks added, removed, selected) and every
+  call to the engine wake it. The track lists, chapters and languages are still read about once a
+  second while it plays: a measurement on the real libVLC put one such read at about 0.03 ms
+  (0.025 to 0.07 ms of work per second of playing), too little to be worth a change of behaviour.
+
+Checked by `WakeupTest` (a fake clock: idle states, live streams, pause and resume, the ended
+countdown, seeking back, resume questions, subtitles, track changes, background, TV input),
+`WakeupHarnessTest` (the counting harness, below) and, on the real libVLC, `RealVlcHarnessTest`.
+
+## Desktop stream open (AST-047)
+
+The desktop engine starts a stream at once and looks for its colours (HDR or SDR) beside it. The
+first picture's layout is made in libVLC's format callback, which waits there for the read's answer
+(the same 2 s budget as before, counted from the start of playback), so the first picture has the
+right colours and playback no longer waits for them first. The macOS video layer waits in its own
+format callback too (`NativeVideoOutput.installGated`, an addition; an output that does not
+implement it keeps the old order: colours first, then playback).
+
+- One open at a time: a new `open`, a `stop` or `release` cancels the earlier colour read (its
+  connection is closed) at once, and an open that the libVLC thread had not yet begun is dropped, so
+  nothing the old item found can reach the new one and nothing plays twice.
+- The read belongs to its open: nothing is cached across items and nothing is written down, so a
+  temporary link is never kept. The initial bytes the read fetched are not reused by libVLC (it reads
+  through its own access module, and through the pinned proxy for pinned media); the read costs a
+  few small requests beside playback.
+- `JAIPLAYER_PERF=1` prints one `jaiplayer-open` line per open with the milliseconds from the
+  `open()` call to each stage: `OnPlayerThread`, `ColourKnown`, `PlayCalled`, `FirstFrameDecoded`,
+  `FirstFramePresented` (the surface drew a picture, or, with the macOS layer, it showed one).
+  `mediaStarted` is no proof of a picture and is not used.
+
+Measured 2026-12-14 on the Mac with the real libVLC 3.0.24, a local server that delays every answer
+and `tools/playback-open-harness.sh open` (time from `open()` to the first picture; 5 runs in each of
+3 alternating rounds of the build and its baseline, 15 each, median shown; raw lines in the private
+review). No first picture had wrong colours, before or after:
+
+| scenario | per-request delay | before median ms | after median ms | change | paired runs | wrong-colour first frames before/after |
+|---|---:|---:|---:|---:|---:|---:|
+| hls-fmp4-hdr10 | 0 ms | 32 | 18 | -14 ms (-44%) | 15 | 0 / 0 |
+| hls-fmp4-hdr10 | 150 ms | 960 | 636 | -324 ms (-34%) | 15 | 0 / 0 |
+| hls-ts-sdr | 0 ms | 58 | 64 | +6 ms (+10%) | 15 | 0 / 0 |
+| hls-ts-sdr | 150 ms | 668 | 498 | -170 ms (-25%) | 15 | 0 / 0 |
+| mkv-hdr10 | 0 ms | 23 | 29 | +6 ms (+26%) | 15 | 0 / 0 |
+| mkv-hdr10 | 150 ms | 635 | 629 | -6 ms (-1%) | 15 | 0 / 0 |
+| mp4-faststart-sdr | 0 ms | 20 | 26 | +6 ms (+30%) | 15 | 0 / 0 |
+| mp4-faststart-sdr | 150 ms | 1208 | 320 | -888 ms (-74%) | 15 | 0 / 0 |
+| mp4-hdr10 | 0 ms | 17 | 20 | +3 ms (+18%) | 15 | 0 / 0 |
+| mp4-hdr10 | 150 ms | 1061 | 900 | -161 ms (-15%) | 15 | 0 / 0 |
+| mp4-moovend-sdr | 0 ms | 31 | 29 | -2 ms (-6%) | 15 | 0 / 0 |
+| mp4-moovend-sdr | 150 ms | 792 | 498 | -294 ms (-37%) | 15 | 0 / 0 |
+
+With no delay the open is libVLC's own start (about 20 to 60 ms) and the change is within noise.
+With a slow server the first picture comes sooner by the part of the colour read that libVLC's own
+start overlaps. Where the read is the longer of the two (an MKV or an MP4 whose colours take two
+requests) the picture still waits for it in the format callback, because it must not show a first
+picture with the wrong colours, so those gain little or nothing. The old order also showed a second
+mode (about 1.2 s against 0.5 s for the same file) that the new order does not.
+
+## Measuring (no device)
+
+`tools/playback-fixtures.sh <folder>` makes the test media (SDR and HDR10, index at the start or the
+end, HLS in MPEG-TS and fMP4). `tools/playback-open-harness.sh open|poll <fixtures> <libVLC folder> <out>`
+runs `RealVlcHarnessTest` on this computer against a local server that delays every answer:
+`open` times `open()` to the first picture and checks that picture's colours; `poll` counts libVLC
+calls per second in each state. Run on a build and on its baseline, alternating, and keep the raw
+lines. The results of 2026-12-14 are in the 2026-12-14 REV-20261214-05 block of the private review.
+Device runs (Pixel, Google TV, Mac, Windows) use the same media with `JAIPLAYER_PERF=1`.
+
 ## Checked
 
 2026-11-29, a minimal host app with R8 on the API 36 phone emulator, against local https servers
