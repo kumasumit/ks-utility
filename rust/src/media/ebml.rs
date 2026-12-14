@@ -172,6 +172,7 @@ pub(crate) fn size_bytes(size: u64, length: usize) -> Vec<u8> {
 }
 
 /// §6.2: the one-octet data size that means "unknown".
+#[cfg_attr(not(test), allow(dead_code))] // read by the tests
 pub(crate) const UNKNOWN_SIZE_8: [u8; 8] = [0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
 
 #[cfg(test)]

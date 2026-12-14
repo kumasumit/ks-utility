@@ -92,9 +92,7 @@ pub(crate) mod ids {
     pub const CUE_TRACK: u64 = 0xF7;
     pub const CUE_CLUSTER_POSITION: u64 = 0xF1;
     pub const CUE_RELATIVE_POSITION: u64 = 0xF0;
-    pub const CHAPTERS: u64 = 0x1043_A770;
     pub const TAGS: u64 = 0x1254_C367;
-    pub const ATTACHMENTS: u64 = 0x1941_A469;
 }
 
 use ids::*;
@@ -105,9 +103,6 @@ const DEFAULT_TIMESTAMP_SCALE: u64 = 1_000_000;
 const MAX_EBML_HEADER: u64 = 4096;
 /// §10.3: at most 256 frames in one lace (the count is stored minus one in an octet).
 const MAX_LACED_FRAMES: usize = 256;
-
-/// The top-level elements of a Segment (§6.1); any other ID ends an unknown-sized Cluster.
-const TOP_LEVEL: [u64; 8] = [SEEK_HEAD, INFO, CLUSTER, TRACKS, CUES, ATTACHMENTS, CHAPTERS, TAGS];
 
 /// The children of a Cluster that can appear (§5.1.3), global elements included.
 const CLUSTER_CHILDREN: [u64; 9] =
@@ -145,6 +140,7 @@ pub(crate) struct MatroskaDemuxer {
     /// Ticks are multiplied by this to reach the tracks' timescale (1, or TimestampScale in ns).
     tick_factor: i64,
     /// Info's Duration in the tracks' timescale, when stated.
+    #[cfg_attr(not(test), allow(dead_code))] // read by the tests
     duration: Option<f64>,
     /// The end of the Segment's data (the file size for an unknown size).
     segment_end: u64,
@@ -269,11 +265,13 @@ impl MatroskaDemuxer {
     }
 
     /// Matroska or WebM, from the DocType.
+    #[cfg_attr(not(test), allow(dead_code))] // read by the tests
     pub(crate) fn container(&self) -> ContainerFormat {
         self.container
     }
 
     /// Info's Duration in seconds, when the file states it.
+    #[cfg_attr(not(test), allow(dead_code))] // read by the tests
     pub(crate) fn duration_seconds(&self) -> Option<f64> {
         let ts = self.tracks.first().map_or(1000, |t| t.timescale) as f64;
         self.duration.map(|d| d / ts)

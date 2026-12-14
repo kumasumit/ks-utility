@@ -260,8 +260,6 @@ impl Packets {
 
 /// One elementary stream of the PMT.
 struct Es {
-    pid: u16,
-    stream_type: u8,
     kind: Kind,
     language: Option<String>,
     buf: Vec<u8>,
@@ -592,7 +590,7 @@ impl Transport {
                 (code.iter().all(u8::is_ascii_alphabetic) && text != "und").then(|| text.to_ascii_lowercase())
             });
             self.by_pid.insert(pid, self.es.len());
-            self.es.push(Es { pid, stream_type, kind, language, buf: Vec::new(), active: false, start: 0, last_cc: None });
+            self.es.push(Es { kind, language, buf: Vec::new(), active: false, start: 0, last_cc: None });
         }
     }
 }
@@ -1556,6 +1554,7 @@ impl TsDemuxer {
         })
     }
 
+    #[cfg_attr(not(test), allow(dead_code))] // read by the tests
     pub(crate) fn container(&self) -> ContainerFormat {
         self.container
     }

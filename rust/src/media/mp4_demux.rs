@@ -187,7 +187,6 @@ pub(crate) struct Mp4Demuxer {
     tracks: Vec<DemuxTrack>,
     states: Vec<TrackState>,
     container: ContainerFormat,
-    fragmented: bool,
     /// The next top-level box to look at for `moof`.
     scan_pos: u64,
     scan_done: bool,
@@ -240,7 +239,7 @@ impl Mp4Demuxer {
             return Err(MediaError::new(reason, "no moov box", None).in_container(container));
         };
         let (tracks, states, fragmented) = parse_moov(&moov, &reader.limits).map_err(|e| e.in_container(container))?;
-        Ok(Mp4Demuxer { reader, tracks, states, container, fragmented, scan_pos: 0, scan_done: !fragmented })
+        Ok(Mp4Demuxer { reader, tracks, states, container, scan_pos: 0, scan_done: !fragmented })
     }
 
     /// Fills every track's next sample; true when one is waiting.
@@ -383,6 +382,7 @@ impl Mp4Demuxer {
     }
 
     /// The container the `ftyp` brand names.
+    #[cfg_attr(not(test), allow(dead_code))] // read by the tests
     pub(crate) fn container(&self) -> ContainerFormat {
         self.container
     }

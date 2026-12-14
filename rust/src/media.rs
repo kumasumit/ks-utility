@@ -12,20 +12,27 @@
 //! panics on a bad file.
 
 // Parts are used only by later parts of the feature while it grows.
-#![allow(dead_code)]
 
 mod boxes;
 mod demux;
 mod ebml;
+mod codecs;
 mod error;
+mod matroska;
+mod merge;
 mod mkv_demux;
 mod mkv_mux;
 mod model;
+mod mp4;
 mod mp4_demux;
 mod mp4_mux;
+mod parameter_sets;
+mod probe;
 mod source;
 mod ts_demux;
 
+pub use merge::{MergeFormat, MergeReport, MergedTrack, merge, merge_with_limits, remux_ts_to_mp4};
+pub use probe::{detect, probe, probe_bytes, probe_file};
 pub use error::{MediaError, MediaLimits, Reason};
 pub use model::{
     AudioInfo, CodecId, ColourInfo, ContainerFormat, DolbyVisionConfig, HdrFormat, LayoutIssue, MediaInfo, TrackInfo,
