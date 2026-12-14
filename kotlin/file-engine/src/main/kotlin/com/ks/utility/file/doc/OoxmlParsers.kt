@@ -1,7 +1,7 @@
 package com.ks.utility.file.doc
 
 import com.ks.utility.archive.AbsolutePathPolicy
-import com.ks.utility.archive.ArchiveEngine
+import com.ks.utility.archive.ArchiveDetector
 import com.ks.utility.archive.ArchiveError
 import com.ks.utility.archive.ArchiveFormat
 import com.ks.utility.archive.ArchiveResult
@@ -52,7 +52,7 @@ internal object OoxmlZipHelper {
         cancellationToken: CancellationToken? = null,
         observer: OoxmlPartObserver? = null,
     ): Result<SafeOoxmlPackage> {
-        val detected = ArchiveEngine.detect(source)
+        val detected = ArchiveDetector.detect(source)
         if (detected == null || detected.format != ArchiveFormat.ZIP) {
             return Result.failure(FileEngineException(FileEngineError.MalformedDocument("Not a valid OOXML ZIP container", format)))
         }

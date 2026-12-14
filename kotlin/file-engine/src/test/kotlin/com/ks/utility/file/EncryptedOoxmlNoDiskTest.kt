@@ -246,6 +246,26 @@ class EncryptedOoxmlNoDiskTest {
         assertTrue(forbiddenRefs("ExtractionSession", session, false).isNotEmpty())
     }
 
+    // AST-039: the document path (detection, DOCX/XLSX) reads ZIPs only through the bounded
+    // in-memory reader: no archive-engine dispatch (list, extract, test, create), no RAR/7z/TAR
+    // backend, no runBlocking hop.
+    @Test
+    fun theDocumentPathUsesOnlyTheBoundedZipReader() {
+        val root = Path.of(OoxmlZipHelper::class.java.protectionDomain.codeSource.location.toURI())
+        val classes = classEntries(root).filterKeys { it.startsWith("com/ks/utility/file/doc/") || it.startsWith("com/ks/utility/file/FileTypeDetector") }
+        assertTrue(classes.keys.any { it.startsWith("com/ks/utility/file/FileTypeDetector") } && classes.size > 10)
+        val problems = mutableListOf<String>()
+        for ((name, bytes) in classes) {
+            val pool = pool(name, bytes)
+            pool.owners.filter {
+                it == "com/ks/utility/archive/ArchiveEngine" || it.startsWith("com/ks/utility/archive/unrar/") ||
+                    it.startsWith("com/ks/utility/archive/compress/") || it == "com/ks/utility/archive/zip/ZipReader"
+            }.forEach { problems += "$name -> $it" }
+            pool.methods.filter { (o, m) -> o.startsWith("kotlinx/coroutines/BuildersKt") && m.startsWith("runBlocking") }.forEach { problems += "$name -> runBlocking" }
+        }
+        assertEquals(emptyList(), problems)
+    }
+
     // ---- bytecode check ------------------------------------------------------------------------
 
     private fun classEntries(location: Path): Map<String, ByteArray> =
@@ -267,8 +287,10 @@ class EncryptedOoxmlNoDiskTest {
         "createTempDirectory", "createFile", "createDirectory", "createDirectories", "copy", "move", "createLink", "createSymbolicLink",
     )
 
-    /** Lists the file-writing methods and classes a compiled class refers to (its constant pool). */
-    private fun forbiddenRefs(name: String, classBytes: ByteArray, allowReadOnlyFileChannel: Boolean): List<String> {
+    private class Pool(val owners: List<String>, val methods: List<Pair<String, String>>)
+
+    /** The classes and methods a compiled class refers to (its constant pool). */
+    private fun pool(name: String, classBytes: ByteArray): Pool {
         val input = DataInputStream(classBytes.inputStream())
         require(input.readInt() == 0xCAFEBABE.toInt())
         input.readUnsignedShort(); input.readUnsignedShort()
@@ -293,16 +315,18 @@ class EncryptedOoxmlNoDiskTest {
             }
             i++
         }
+        return Pool(
+            owners = (1 until count).filter { classIdx[it] != 0 }.map { utf8[classIdx[it]].orEmpty() },
+            methods = refs.map { (c, nat) -> utf8[classIdx[c]].orEmpty() to utf8[natName[nat]].orEmpty() },
+        )
+    }
+
+    /** Lists the file-writing methods and classes a compiled class refers to. */
+    private fun forbiddenRefs(name: String, classBytes: ByteArray, allowReadOnlyFileChannel: Boolean): List<String> {
+        val pool = pool(name, classBytes)
         val out = mutableListOf<String>()
-        for (idx in 1 until count) {
-            if (classIdx[idx] != 0) {
-                val owner = utf8[classIdx[idx]].orEmpty()
-                if (owner in forbiddenOwners) out += "$name -> $owner"
-            }
-        }
-        for ((c, nat) in refs) {
-            val owner = utf8[classIdx[c]].orEmpty()
-            val method = utf8[natName[nat]].orEmpty()
+        for (owner in pool.owners) if (owner in forbiddenOwners) out += "$name -> $owner"
+        for ((owner, method) in pool.methods) {
             val bad = when {
                 owner == "java/nio/file/Files" -> method in forbiddenFilesMethods
                 owner == "java/nio/channels/FileChannel" -> !allowReadOnlyFileChannel || method in setOf("write", "truncate", "transferFrom")

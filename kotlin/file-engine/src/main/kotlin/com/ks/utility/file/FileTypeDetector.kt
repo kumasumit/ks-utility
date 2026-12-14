@@ -1,11 +1,10 @@
 package com.ks.utility.file
 
 import com.ks.utility.archive.ArchiveDetector
-import com.ks.utility.archive.ArchiveEngine
 import com.ks.utility.archive.ArchiveFormat
 import com.ks.utility.archive.ArchiveResult
 import com.ks.utility.archive.ArchiveSource
-import kotlinx.coroutines.runBlocking
+import com.ks.utility.archive.BoundedZipReader
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -145,25 +144,27 @@ object FileTypeDetector {
         }
     }
 
+    /**
+     * Tells DOCX and XLSX from other ZIPs by their part names, through the bounded in-memory ZIP
+     * reader alone (AST-039): one central-directory parse, nothing extracted, no archive dispatch.
+     */
     private fun inspectOoxmlEntries(source: ArchiveSource, fileName: String?): FileDetection? {
-        val listingResult = runBlocking { ArchiveEngine.list(source) }
         val ext = extensionOf(fileName)
-        return when (listingResult) {
-            is ArchiveResult.Success -> {
-                val paths = listingResult.value.entries.asSequence().map { it.path.lowercase() }.toSet()
-                when {
-                    "word/document.xml" in paths || paths.any { it.startsWith("word/") } ->
-                        FileDetection(FileType.DOCX, detectedByMagic = true, mimeType = MIME_DOCX)
-                    "xl/workbook.xml" in paths || paths.any { it.startsWith("xl/") } ->
-                        FileDetection(FileType.XLSX, detectedByMagic = true, mimeType = MIME_XLSX)
-                    else -> FileDetection(FileType.ARCHIVE, detectedByMagic = true, archiveFormat = ArchiveFormat.ZIP, mimeType = "application/zip")
-                }
-            }
-            is ArchiveResult.Failure -> when (ext) {
+        val paths = when (val opened = BoundedZipReader.open(source, maxEntries = Int.MAX_VALUE)) {
+            is ArchiveResult.Success -> opened.value.use { r -> r.entries.asSequence().map { it.path.lowercase() }.toSet() }
+            is ArchiveResult.Failure -> null
+        }
+        return when {
+            paths == null -> when (ext) {
                 "docx" -> FileDetection(FileType.DOCX, detectedByMagic = true, mimeType = MIME_DOCX)
                 "xlsx" -> FileDetection(FileType.XLSX, detectedByMagic = true, mimeType = MIME_XLSX)
                 else -> null
             }
+            "word/document.xml" in paths || paths.any { it.startsWith("word/") } ->
+                FileDetection(FileType.DOCX, detectedByMagic = true, mimeType = MIME_DOCX)
+            "xl/workbook.xml" in paths || paths.any { it.startsWith("xl/") } ->
+                FileDetection(FileType.XLSX, detectedByMagic = true, mimeType = MIME_XLSX)
+            else -> FileDetection(FileType.ARCHIVE, detectedByMagic = true, archiveFormat = ArchiveFormat.ZIP, mimeType = "application/zip")
         }
     }
 
