@@ -14,7 +14,10 @@ import java.nio.file.Path
 /** Safe read-only entry point for document parsing (`TXT`, `MD`, `CSV`, `DOCX`, `XLSX`) and text search extraction. */
 object DocumentReader {
     /** Reads and parses [path] safely according to magic-byte + extension detection. */
-    fun read(path: Path, options: DocumentReadOptions = DocumentReadOptions()): DocumentResult<ParsedDocument> {
+    fun read(path: Path, options: DocumentReadOptions = DocumentReadOptions()): DocumentResult<ParsedDocument> =
+        cancellableRead(options) { readPath(path, options) }
+
+    private fun readPath(path: Path, options: DocumentReadOptions): DocumentResult<ParsedDocument> {
         if (!Files.exists(path)) {
             return DocumentResult.Failure(FileEngineError.IoError("Document not found", path))
         }
@@ -70,7 +73,9 @@ object DocumentReader {
         bytes: ByteArray,
         fileName: String? = null,
         options: DocumentReadOptions = DocumentReadOptions(),
-    ): DocumentResult<ParsedDocument> {
+    ): DocumentResult<ParsedDocument> = cancellableRead(options) { readBytes(bytes, fileName, options) }
+
+    private fun readBytes(bytes: ByteArray, fileName: String?, options: DocumentReadOptions): DocumentResult<ParsedDocument> {
         val detection = FileTypeDetector.detect(bytes, fileName)
         val ext = fileName?.substringAfterLast('.', "")?.takeIf { it.isNotEmpty() && '.' in fileName }?.lowercase()
         return when (detection.type) {
@@ -95,6 +100,13 @@ object DocumentReader {
         type: FileType,
         title: String? = null,
         options: DocumentReadOptions = DocumentReadOptions(),
+    ): DocumentResult<ParsedDocument> = cancellableRead(options) { readStreamOf(input, type, title, options) }
+
+    private fun readStreamOf(
+        input: InputStream,
+        type: FileType,
+        title: String?,
+        options: DocumentReadOptions,
     ): DocumentResult<ParsedDocument> = when (type) {
         FileType.DOC, FileType.XLS -> DocumentResult.UnsupportedLegacyFormat(type, type.name.lowercase())
         FileType.TXT -> PlainTextParser.parse(input, title = title, options = options)
@@ -102,7 +114,7 @@ object DocumentReader {
         FileType.CSV -> CsvParser.parse(input, sheetName = title ?: "CSV", options = options)
         FileType.DOCX, FileType.XLSX -> {
             val bounded = try {
-                readBoundedBytes(input, options.maxBytes)
+                readBoundedBytes(input.cancellable(options), options.maxBytes)
             } catch (e: SizeLimitException) {
                 return DocumentResult.Failure(FileEngineError.SizeLimitExceeded(e.actualBytes, e.limitBytes))
             } catch (e: IOException) {

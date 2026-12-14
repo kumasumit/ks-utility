@@ -98,6 +98,9 @@ sealed interface FileEngineError {
         val reason: com.ks.utility.file.pdf.PdfFailureReason,
         val detail: String,
     ) : FileEngineError
+
+    /** The read was cancelled through `DocumentReadOptions.isCancelled` (AST-049); nothing was returned. */
+    data object Cancelled : FileEngineError
 }
 
 /** Result wrapper returned by `file-engine` operations. */

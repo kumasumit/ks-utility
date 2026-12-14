@@ -63,6 +63,8 @@ internal object OoxmlZipHelper {
         }
         return try {
             reader.use { readPackage(it, format, options, neededPredicate, imagePrefix, cancellationToken, observer) }
+        } catch (_: DocumentCancelledException) {
+            Result.failure(FileEngineException(FileEngineError.Cancelled))
         } catch (e: Exception) {
             Result.failure(FileEngineException(FileEngineError.IoError(e.message ?: "Failed reading OOXML package")))
         }
@@ -160,7 +162,8 @@ internal object OoxmlZipHelper {
             options = ZipReadOptions(security = security, cancellationToken = cancellationToken),
             select = { entry -> !entry.isDirectory && neededPredicate(entry.path.lowercase()) },
         ) { entry, input ->
-            val bytes = input.readBytes()
+            options.throwIfCancelled()
+            val bytes = input.cancellable(options).readBytes()
             val key = normalizeEntryPath(entry.path)
             if (key != null) {
                 if (parts.put(key, bytes) != null && duplicate == null) duplicate = key
@@ -218,6 +221,7 @@ internal object OoxmlZipHelper {
         is ArchiveError.UnsupportedFormat -> FileEngineError.MalformedDocument(error.hint ?: "Invalid OOXML ZIP", format)
         is ArchiveError.UnsupportedFeature -> FileEngineError.MalformedDocument(error.feature, format)
         is ArchiveError.IoError -> FileEngineError.IoError(error.message, error.path)
+        ArchiveError.Cancelled -> FileEngineError.Cancelled
         else -> FileEngineError.ArchiveFailure(error)
     }
 }
@@ -271,7 +275,8 @@ internal object DocxParser {
             val docRels = pkg.xml(docRelsPath)?.let(::parseRelationships).orEmpty()
             val docParentDir = documentPath.substringBeforeLast('/', "")
 
-            val blocks = parseDocumentXml(docXml, styles, orderedNumIds, docRels, docParentDir)
+            options.throwIfCancelled()
+            val blocks = parseDocumentXml(docXml, styles, orderedNumIds, docRels, docParentDir, options)
             DocumentResult.Success(
                 RichDocument(
                     type = FileType.DOCX,
@@ -281,6 +286,8 @@ internal object DocxParser {
                     hasIgnoredMacros = pkg.hasIgnoredMacros,
                 ),
             )
+        } catch (_: DocumentCancelledException) {
+            DocumentResult.Failure(FileEngineError.Cancelled)
         } catch (e: XxeSecurityException) {
             DocumentResult.Failure(FileEngineError.XxeAttempt(e.message ?: "XXE attempt blocked in DOCX"))
         } catch (e: MalformedXmlException) {
@@ -304,6 +311,7 @@ internal object DocxParser {
         orderedNumIds: Set<String>,
         rels: Map<String, OoxmlRel>,
         docDir: String,
+        options: DocumentReadOptions,
     ): List<DocumentBlock> {
         val rawBlocks = mutableListOf<Any>() // RawParagraph or DocumentBlock.Table
 
@@ -346,7 +354,7 @@ internal object DocxParser {
                 }
             }
 
-            SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+            SafeXml.parse(xmlBytes, options.isCancelled, object : OoxmlSaxHandler() {
                 override fun onStart(name: String, attrs: Attributes) {
                     run {
                         if (name == "body") {
@@ -683,6 +691,7 @@ internal object XlsxParser {
                 ?: return DocumentResult.Failure(FileEngineError.MalformedDocument("Missing $workbookPath in XLSX package", FileType.XLSX))
 
             val title = pkg.xml("docprops/core.xml")?.let(::parseCoreTitle)
+            options.throwIfCancelled()
             val sharedStrings = pkg.xml("xl/sharedstrings.xml")?.let { parseSharedStrings(it, options) }.orEmpty()
             val wbRels = pkg.xml(relsPathFor(workbookPath))?.let(::parseRelationships).orEmpty()
             val wbDir = workbookPath.substringBeforeLast('/', "")
@@ -696,6 +705,7 @@ internal object XlsxParser {
                 val rel = wbRels[ref.relId]
                 val sheetPath = rel?.let { resolvePackageTarget(wbDir, it.target) } ?: continue
                 val sheetBytes = pkg.xml(sheetPath) ?: continue
+                options.throwIfCancelled()
                 sheets += parseWorksheet(ref.name, sheetBytes, sharedStrings, options)
             }
             if (sheets.isEmpty()) {
@@ -703,6 +713,8 @@ internal object XlsxParser {
             }
 
             DocumentResult.Success(TableDocument(type = FileType.XLSX, title = title, sheets = sheets))
+        } catch (_: DocumentCancelledException) {
+            DocumentResult.Failure(FileEngineError.Cancelled)
         } catch (e: XxeSecurityException) {
             DocumentResult.Failure(FileEngineError.XxeAttempt(e.message ?: "XXE attempt blocked in XLSX"))
         } catch (e: MalformedXmlException) {
@@ -716,7 +728,7 @@ internal object XlsxParser {
         val strings = mutableListOf<String>()
         var inSi = false
         val buf = StringBuilder()
-        SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+        SafeXml.parse(xmlBytes, options.isCancelled, object : OoxmlSaxHandler() {
             override fun onStart(name: String, attrs: Attributes) {
                 when (name) {
                     "si" -> {
@@ -777,7 +789,7 @@ internal object XlsxParser {
         var cellValue = StringBuilder()
         var inInlineStr = false
 
-        SafeXml.parse(xmlBytes, object : OoxmlSaxHandler() {
+        SafeXml.parse(xmlBytes, options.isCancelled, object : OoxmlSaxHandler() {
             override fun onStart(name: String, attrs: Attributes) {
                 when (name) {
                     "row" -> {

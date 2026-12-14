@@ -21,6 +21,9 @@ import com.ks.utility.file.doc.DocumentReadOptions
 import com.ks.utility.file.doc.DocumentReader
 import com.ks.utility.file.doc.DocumentResult
 import com.ks.utility.file.doc.ParsedDocument
+import com.ks.utility.file.doc.cancellable
+import com.ks.utility.file.doc.cancellableRead
+import com.ks.utility.file.doc.throwIfCancelled
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -88,6 +91,16 @@ object FileEngine {
         maxInMemoryBytes: Long,
     ): DocumentResult<ParsedDocument> {
         require(maxInMemoryBytes > 0L) { "maxInMemoryBytes must be positive" }
+        return cancellableRead(options) { readEncrypted(encryptedPath, key, fileNameHint, options, maxInMemoryBytes) }
+    }
+
+    private fun readEncrypted(
+        encryptedPath: Path,
+        key: SecretKey,
+        fileNameHint: String?,
+        options: DocumentReadOptions,
+        maxInMemoryBytes: Long,
+    ): DocumentResult<ParsedDocument> {
         val channel = when (val opened = ChunkedAesGcm.openDecryptedChannel(encryptedPath, key)) {
             is FileResult.Success -> opened.value
             is FileResult.Failure -> return DocumentResult.Failure(opened.error)
@@ -104,7 +117,7 @@ object FileEngine {
             }
             if (type == FileType.TXT || type == FileType.MD || type == FileType.CSV) {
                 ch.position(0L)
-                Channels.newInputStream(ch).use { stream ->
+                Channels.newInputStream(ch).cancellable(options).use { stream ->
                     DocumentReader.readStream(stream, type, title = fileNameHint, options = options)
                 }
             } else {
@@ -116,9 +129,13 @@ object FileEngine {
                 }
                 ch.position(0L)
                 val bytes = ByteArray(total.toInt())
-                val buf = java.nio.ByteBuffer.wrap(bytes)
-                while (buf.hasRemaining()) {
-                    if (ch.read(buf) < 0) break
+                // Decrypt in 1 MiB slices so a cancellation is seen between them (AST-049).
+                var filled = 0
+                while (filled < bytes.size) {
+                    options.throwIfCancelled()
+                    val n = ch.read(java.nio.ByteBuffer.wrap(bytes, filled, minOf(DECRYPT_SLICE_BYTES, bytes.size - filled)))
+                    if (n < 0) break
+                    filled += n
                 }
                 DocumentReader.read(bytes, fileNameHint, if (limit < options.maxBytes) options.copy(maxBytes = limit) else options)
             }
@@ -322,4 +339,6 @@ object FileEngine {
             FileResult.Failure(FileEngineError.IoError(e.message ?: "Directory traversal failed", root))
         }
     }
+
+    private const val DECRYPT_SLICE_BYTES = 1 shl 20
 }

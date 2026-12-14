@@ -93,7 +93,10 @@ internal object SafeXml {
      * for any DOCTYPE/ENTITY/DTD/entity event and [MalformedXmlException] for malformed XML.
      * A handler may throw [StopXmlParsing] to end early.
      */
-    fun parse(xmlBytes: ByteArray, handler: OoxmlSaxHandler) {
+    fun parse(xmlBytes: ByteArray, handler: OoxmlSaxHandler) = parse(xmlBytes, null, handler)
+
+    /** As [parse], checking [isCancelled] as the parser reads [xmlBytes] (AST-049). */
+    fun parse(xmlBytes: ByteArray, isCancelled: (() -> Boolean)?, handler: OoxmlSaxHandler) {
         rejectDeclarations(xmlBytes)
         val parser = try {
             newSaxParserFactory().newSAXParser()
@@ -104,15 +107,19 @@ internal object SafeXml {
         runCatching { parser.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "") }
         runCatching { parser.setProperty(PROPERTY_LEXICAL_HANDLER, handler) }
         try {
-            parser.parse(InputSource(ByteArrayInputStream(xmlBytes)), handler)
+            val input: java.io.InputStream = ByteArrayInputStream(xmlBytes).let { bytes ->
+                if (isCancelled == null) bytes else CancellableInputStream(bytes, isCancelled)
+            }
+            parser.parse(InputSource(input), handler)
         } catch (_: StopXmlParsing) {
             // The handler has what it needs.
         } catch (e: XxeSecurityException) {
             throw e
         } catch (e: SAXException) {
             val xxe = generateSequence<Throwable>(e) { it.cause ?: (it as? SAXException)?.exception }
-                .take(8).firstOrNull { it is XxeSecurityException || it is StopXmlParsing }
+                .take(8).firstOrNull { it is XxeSecurityException || it is StopXmlParsing || it is DocumentCancelledException }
             when (xxe) {
+                is DocumentCancelledException -> throw xxe
                 is StopXmlParsing -> return
                 is XxeSecurityException -> throw xxe
             }

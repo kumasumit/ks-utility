@@ -12,7 +12,7 @@ internal object PlainTextParser {
         options: DocumentReadOptions = DocumentReadOptions(),
     ): DocumentResult<PlainTextDocument> {
         val bytes = try {
-            readBoundedBytes(input, options.maxBytes)
+            readBoundedBytes(input.cancellable(options), options.maxBytes)
         } catch (e: SizeLimitException) {
             return DocumentResult.Failure(FileEngineError.SizeLimitExceeded(e.actualBytes, e.limitBytes))
         }
@@ -56,6 +56,7 @@ internal object MarkdownParser {
     private val BULLET_ITEM = Regex("""^[ \t]{0,3}[-*+][ \t]+(.*)$""")
     private val ORDERED_ITEM = Regex("""^[ \t]{0,3}(\d{1,9})[.)][ \t]+(.*)$""")
     private val BLOCKQUOTE_LINE = Regex("""^[ \t]{0,3}> ?(.*)$""")
+    private const val LINES_PER_CANCEL_CHECK = 256
 
     fun parse(
         input: InputStream,
@@ -63,7 +64,7 @@ internal object MarkdownParser {
         options: DocumentReadOptions = DocumentReadOptions(),
     ): DocumentResult<MarkdownDocument> {
         val bytes = try {
-            readBoundedBytes(input, options.maxBytes)
+            readBoundedBytes(input.cancellable(options), options.maxBytes)
         } catch (e: SizeLimitException) {
             return DocumentResult.Failure(FileEngineError.SizeLimitExceeded(e.actualBytes, e.limitBytes))
         }
@@ -97,7 +98,12 @@ internal object MarkdownParser {
     private fun parseBlocks(lines: List<String>, options: DocumentReadOptions): List<MarkdownBlock> {
         val blocks = mutableListOf<MarkdownBlock>()
         var i = 0
+        var checkedAt = 0
         while (i < lines.size) {
+            if (i - checkedAt >= LINES_PER_CANCEL_CHECK || i == 0) {
+                checkedAt = i
+                options.throwIfCancelled()
+            }
             val line = lines[i]
             if (line.isBlank()) {
                 i++

@@ -24,7 +24,7 @@ internal object CsvParser {
         delimiter: Char = ',',
         options: DocumentReadOptions = DocumentReadOptions(),
     ): DocumentResult<TableDocument> {
-        val counted = CountingInputStream(BufferedInputStream(input), options.maxBytes)
+        val counted = CountingInputStream(BufferedInputStream(input.cancellable(options)), options.maxBytes)
         return try {
             val allRows = mutableListOf<List<String>>()
             var truncated = false
@@ -190,6 +190,8 @@ internal object CsvParser {
                 truncated = truncated,
             )
             DocumentResult.Success(TableDocument(type = FileType.CSV, title = sheetName, sheets = listOf(sheet)))
+        } catch (e: DocumentCancelledException) {
+            DocumentResult.Failure(FileEngineError.Cancelled)
         } catch (e: SizeLimitException) {
             DocumentResult.Failure(FileEngineError.SizeLimitExceeded(e.actualBytes, e.limitBytes))
         } catch (e: CellLimitException) {

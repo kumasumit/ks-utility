@@ -4,7 +4,15 @@ import com.ks.utility.file.FileEngineError
 import com.ks.utility.file.FileType
 import java.nio.charset.Charset
 
-/** Safety limits and decoding options for document parsers. */
+/**
+ * Safety limits and decoding options for document parsers.
+ *
+ * @property isCancelled asked while a document is read: before it starts, on every bulk read of its
+ *   bytes, between OOXML parts and worksheets, and every few hundred Markdown lines. Once it returns
+ *   true the read stops and returns [FileEngineError.Cancelled]. It must be cheap and thread-safe
+ *   (for example an `AtomicBoolean` or `Thread.currentThread().isInterrupted`). `null`: the read
+ *   cannot be cancelled (AST-049).
+ */
 data class DocumentReadOptions(
     val maxBytes: Long = DEFAULT_MAX_BYTES,
     val maxEntries: Int = DEFAULT_MAX_ENTRIES,
@@ -13,7 +21,20 @@ data class DocumentReadOptions(
     val maxColumns: Int = DEFAULT_MAX_COLUMNS,
     val maxCellChars: Int = DEFAULT_MAX_CELL_CHARS,
     val charset: Charset = Charsets.UTF_8,
+    val isCancelled: (() -> Boolean)? = null,
 ) {
+    /** The constructors of v0.30.0 and earlier (with its default-arguments bridge), kept for code compiled against them. */
+    @Deprecated("Kept for binary compatibility", level = DeprecationLevel.HIDDEN)
+    constructor(
+        maxBytes: Long = DEFAULT_MAX_BYTES,
+        maxEntries: Int = DEFAULT_MAX_ENTRIES,
+        maxCompressionRatio: Double = DEFAULT_MAX_COMPRESSION_RATIO,
+        maxRows: Int = DEFAULT_MAX_ROWS,
+        maxColumns: Int = DEFAULT_MAX_COLUMNS,
+        maxCellChars: Int = DEFAULT_MAX_CELL_CHARS,
+        charset: Charset = Charsets.UTF_8,
+    ) : this(maxBytes, maxEntries, maxCompressionRatio, maxRows, maxColumns, maxCellChars, charset, null)
+
     init {
         require(maxBytes > 0L) { "maxBytes must be positive" }
         require(maxEntries > 0) { "maxEntries must be positive" }

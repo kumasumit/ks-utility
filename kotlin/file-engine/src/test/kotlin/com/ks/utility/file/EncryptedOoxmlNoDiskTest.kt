@@ -1,6 +1,5 @@
 package com.ks.utility.file
 
-import com.ks.utility.archive.ArchiveError
 import com.ks.utility.archive.ArchiveSource
 import com.ks.utility.archive.BoundedZipReader
 import com.ks.utility.archive.CancellationToken
@@ -194,7 +193,7 @@ class EncryptedOoxmlNoDiskTest {
         val pre = CancellationToken().apply { cancel() }
         val (r1, w1) = watched(m) { DocxParser.parse(source, DocumentReadOptions(), pre) }
         w1.assertNoDisk()
-        assertEquals(FileEngineError.ArchiveFailure(ArchiveError.Cancelled), (r1 as DocumentResult.Failure).error)
+        assertEquals(FileEngineError.Cancelled, (r1 as DocumentResult.Failure).error)
 
         val mid = CancellationToken()
         val seen = mutableListOf<String>()
@@ -203,7 +202,7 @@ class EncryptedOoxmlNoDiskTest {
         }
         w2.assertNoDisk()
         assertEquals(1, seen.size, "the read stops after the part during which it was cancelled")
-        assertEquals(FileEngineError.ArchiveFailure(ArchiveError.Cancelled), (r2 as DocumentResult.Failure).error)
+        assertEquals(FileEngineError.Cancelled, (r2 as DocumentResult.Failure).error)
 
         val (r3, w3) = watched(m) {
             XlsxParser.parse(ArchiveSource.Bytes(xlsx(m), "e.xlsx"), DocumentReadOptions(), null, OoxmlPartObserver { throw IllegalStateException("boom") })

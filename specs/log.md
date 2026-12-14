@@ -1,3 +1,6 @@
+# 2026-12-15
+* **Update**: [File engine](file-engine.md) and [Issues](issues.md) (on `dev`, untagged): fixed `KU-073` (AST-049): `DocumentReadOptions.isCancelled` stops a document read and returns `FileEngineError.Cancelled`; "Cancelling a read" says where it is asked.
+
 # 2026-12-14
 * **Update**: [Playback contract](playback-contract.md) and [Issues](issues.md) (on `dev`, untagged): the macOS video layer's colours are locked and never carry over from the previous item (Neon review of AST-047, `KU-071`, `KU-072`).
 * **Update**: [Release workflow](release-workflow.md) and [Issues](issues.md) (on `dev`, untagged), from the Neon review of REV-05: fixed `KU-068` (every Kotlin build asks Maven Central, then Google's mirror, and never the Plugin Portal for JetBrains' plugins), `KU-069` (the engines' Mac jobs run only for Mac-relevant changes, with per-job concurrency that never cancels a queued Mac job), `KU-070` (no Gradle home saved from a failed job); the D45 transition switch `KS_REQUIRE_VERIFICATION_METADATA` (a missing file warns until it is true); the submodule check moved from the version job to the build jobs; `ci.yml`'s Kotlin build takes the bounded retry; `verification-metadata.mjs markers` covers every plugin file (`--all`: every artifact).
