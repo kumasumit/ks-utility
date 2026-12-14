@@ -758,7 +758,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::media::demux::{Packet, VideoColour};
+    use crate::media::demux::Packet;
     use crate::media::ebml::header_in;
     use crate::media::mkv_demux::MatroskaDemuxer;
     use crate::media::mkv_demux::tests::open_path;
@@ -1011,45 +1011,6 @@ mod tests {
         fn next_packet(&mut self) -> MResult<Option<Packet>> {
             Ok(self.packets.next())
         }
-    }
-
-    #[test]
-    fn vp9_vpcc_colour_and_pixel_aspect_survive_mp4_to_matroska_and_back() {
-        // issue: KU-066
-        let mut source = open_any("webm-vp9-opus.webm");
-        let video = source.tracks().iter().position(|t| t.kind == TrackType::Video).unwrap();
-        // vpcC version 1: profile 0, level 3.1, 8 bits, 4:2:0 colocated (1), full range; BT.709.
-        let vpcc = vec![1, 0, 0, 0, 0, 31, 0x80 | 1 << 1 | 1, 1, 1, 1, 0, 0];
-        let track = DemuxTrack {
-            config: CodecConfig::Vp9(Some(vpcc.clone())),
-            colour: None,
-            pixel_aspect: Some((4, 1)),
-            ..source.tracks()[video].clone()
-        };
-        let packets: Vec<Packet> =
-            all_packets(source.as_mut()).unwrap().into_iter().filter(|p| p.track == video).map(|p| Packet { track: 0, ..p }).collect();
-        let mut inputs: Vec<Box<dyn Demuxer>> = vec![Box::new(Fake { tracks: vec![track], packets: packets.clone().into_iter() })];
-        let out = scratch("vp9-vpcc.webm");
-        write(&mut inputs, &out, &MediaLimits::DEFAULT).unwrap();
-        let back = open_path(&out).unwrap();
-        let t = &back.tracks()[0];
-        assert_eq!(t.config, CodecConfig::Vp9(Some(vpcc.clone())), "the vpcC comes back from CodecPrivate and Colour");
-        assert_eq!(t.colour, Some(VideoColour { primaries: Some(1), transfer: Some(1), matrix: Some(1), full_range: Some(true) }));
-        assert_eq!(t.pixel_aspect, Some((4, 1)));
-        if let Some(json) = crate::media::mp4_mux::tests::ffprobe_first_stream(&out) {
-            for field in ["\"color_primaries\": \"bt709\"", "\"color_range\": \"pc\"", "\"sample_aspect_ratio\": \"4:1\""] {
-                assert!(json.contains(field), "{field} not in {json}");
-            }
-        }
-        // And on to MP4: the same vpcC.
-        let mut again: Vec<Box<dyn Demuxer>> = vec![Box::new(back)];
-        let mp4 = scratch("vp9-vpcc.mp4");
-        crate::media::mp4_mux::write(&mut again, &mp4, &MediaLimits::DEFAULT).unwrap();
-        let m = crate::media::mp4_demux::tests::open_path(&mp4).unwrap();
-        assert_eq!(m.tracks()[0].config, CodecConfig::Vp9(Some(vpcc)));
-        assert_eq!(m.tracks()[0].pixel_aspect, Some((4, 1)));
-        fs::remove_file(out).unwrap();
-        fs::remove_file(mp4).unwrap();
     }
 
     fn vorbis_track() -> DemuxTrack {

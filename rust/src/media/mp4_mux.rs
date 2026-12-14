@@ -1042,12 +1042,12 @@ fn vpcc_from_frame(frame: &[u8], width: u32, height: u32) -> Vec<u8> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use std::process::Command;
 
     use super::*;
     use crate::media::model::CodecId;
-    use crate::media::demux::{Packet, VideoColour};
+    use crate::media::demux::Packet;
     use crate::media::mp4_demux::tests::{Json, all_packets, open_fixture, open_path};
 
     fn scratch(name: &str) -> PathBuf {
@@ -1254,50 +1254,6 @@ pub(crate) mod tests {
     fn video_track(timescale: u32) -> DemuxTrack {
         let d = open_fixture("mp4-h264-aac-faststart.mp4");
         DemuxTrack { timescale, ..d.tracks()[0].clone() }
-    }
-
-    /// ffprobe's first stream as JSON text, or `None` when ffprobe is not installed.
-    pub(crate) fn ffprobe_first_stream(out: &Path) -> Option<String> {
-        let probe = Command::new("ffprobe").args(["-v", "error", "-show_streams", "-of", "json"]).arg(out).output().ok()?;
-        assert!(probe.status.success(), "ffprobe: {}", String::from_utf8_lossy(&probe.stderr));
-        Some(String::from_utf8_lossy(&probe.stdout).into_owned())
-    }
-
-    #[test]
-    fn colour_and_pixel_aspect_are_written() {
-        // issue: KU-065
-        let mut source = open_fixture("mp4-h264-aac-faststart.mp4");
-        let video = source.tracks().iter().position(|t| t.kind == TrackType::Video).unwrap();
-        let colour = VideoColour { primaries: Some(9), transfer: Some(16), matrix: Some(9), full_range: Some(false) };
-        let track = DemuxTrack { colour: Some(colour), pixel_aspect: Some((3, 2)), ..source.tracks()[video].clone() };
-        let packets: Vec<Packet> = all_packets(&mut source)
-            .unwrap()
-            .into_iter()
-            .filter(|p| p.track == video)
-            .map(|p| Packet { track: 0, ..p })
-            .collect();
-        let mut inputs: Vec<Box<dyn Demuxer>> = vec![Box::new(Fake { tracks: vec![track], packets: packets.into_iter() })];
-        let out = scratch("colour-pasp.mp4");
-        write(&mut inputs, &out, &MediaLimits::DEFAULT).unwrap();
-        let back = open_path(&out).unwrap();
-        assert_eq!(back.tracks()[0].colour, Some(colour));
-        assert_eq!(back.tracks()[0].pixel_aspect, Some((3, 2)));
-        // The probe reads them too, and so does the oracle.
-        let info = crate::media::probe::probe_file(&out).unwrap();
-        let c = info.tracks[0].video.as_ref().unwrap().colour.clone().unwrap();
-        assert_eq!((c.primaries, c.transfer, c.matrix, c.full_range), (Some(9), Some(16), Some(9), Some(false)));
-        if let Some(json) = ffprobe_first_stream(&out) {
-            for field in [
-                "\"color_primaries\": \"bt2020\"",
-                "\"color_transfer\": \"smpte2084\"",
-                "\"color_space\": \"bt2020nc\"",
-                "\"color_range\": \"tv\"",
-                "\"sample_aspect_ratio\": \"3:2\"",
-            ] {
-                assert!(json.contains(field), "{field} not in {json}");
-            }
-        }
-        fs::remove_file(out).unwrap();
     }
 
     #[test]

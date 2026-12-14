@@ -30,6 +30,8 @@ mod parameter_sets;
 mod probe;
 mod source;
 mod ts_demux;
+#[cfg(test)]
+mod tests;
 
 pub use merge::{MergeFormat, MergeReport, MergedTrack, merge, merge_with_limits, remux_ts_to_mp4};
 pub use probe::{detect, probe, probe_bytes, probe_file};
