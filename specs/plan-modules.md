@@ -95,6 +95,14 @@ After the playback-engine switch and Streamflix phase 1's release, in a later ks
 
 The decisions M1 to M7, the rules, and the timing.
 
+## Base and optional exports (AST-038, 2026-12-14)
+
+The rule of this plan, checked on Gradle's resolved graphs (REV-20261214-05, AST-038):
+- **Base:** `com.ks:utility` is the standard-library helpers only (`utility-app-update`, `utility-lang`, `utility-theme`, and `utility-json` through them) and stays compatible. An engine (archive, file, PDF, media, playback, UI) is never added to it; each stays a separate build an app includes only when it uses it (M4).
+- **Direct coordinates:** an app may depend on one helper alone (`com.ks:utility-lang`, ...) and gets only what that helper needs.
+- **Checked:** `kotlin/utility`'s `checkResolvedGraphs` (part of `check`, so of `./gradlew -p kotlin build` in CI and pre-push) resolves the JVM runtime graph of the base and of a consumer of each helper and fails on anything outside its allow-list; the graphs are written to `kotlin/utility/build/reports/resolved-graphs/`. Today: base 6 components (the four helper modules, `kotlin-stdlib`, `annotations`), lang-only 4, app-update-only 4, theme-only 3. The source set `baseOnlyFixture` is Java code calling each base helper, compiled against exactly the API an app sees through `com.ks:utility`. ks-suite-check's capability rule (AST-045, `KU-052`) reads the build files; this check reads what Gradle actually resolves.
+- **Rust and TypeScript:** unchanged and already guarded: `rust/Cargo.toml` keeps `default = []` (`rust/tests/dependencies.rs` fails if the default build gains any dependency or `signed-update` gains a crate), and every TypeScript helper has its own subpath in `package.json` (`typescript/test/exports.test.ts`).
+
 ## As built
 
 - The root project is named `ks-utility-kotlin`, so it does not clash with the `:utility` module's coordinates.
@@ -107,3 +115,4 @@ The decisions M1 to M7, the rules, and the timing.
 - 2026-11-29, Claude Opus 5.5 · medium: corrected from ks-utility's check: Rust's real modules, the `lang` → updater JSON dependency (now `utility-json`), `com.ks` coordinates with a `utility-` prefix, and the engine keeping `com.ks:playback-engine`.
 - 2026-11-29: approved by the owner ("Approve all three", relayed by the KS-Suite orchestrator session); status recorded in the ks-utility session.
 - 2026-11-30: implemented in the ks-utility session; timing changed by the owner.
+- 2026-12-14, Claude Opus 5.5 · high: "Base and optional exports" (AST-038): resolved-graph check and base-only fixture in `kotlin/utility`.

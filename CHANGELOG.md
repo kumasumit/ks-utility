@@ -6,6 +6,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ### Added
 
+- **The base stays small, checked on the resolved graph (AST-038, `kotlin/utility/`):** `checkResolvedGraphs` (run by `check`) resolves the JVM runtime graph of `com.ks:utility` and of a consumer of each helper by its direct coordinates and fails on anything outside its allow-list (base: the four helper modules and Kotlin's standard library, no engine); a Java `baseOnlyFixture` source set compiles against the base API alone. No change for apps.
 - **`BoundedZipReader` (`kotlin/archive-engine/`, KU-053):** read-only, bounded, in-memory access to a ZIP: `open` parses the central directory once (with an entry cap), `entries` can be checked first, and `read`/`readBytes` stream selected entries to a consumer or into memory with the checks of extraction (entry count, actual bytes per entry and in total, compression ratio, paths, symlinks, cancellation, CRC-32 and WinZip AES authentication), never writing a file and never returning part of a failed read. The shared ZIP contract for document readers and the coming file and archive module split (AST-039/040). The read-only ZIP primitives moved from `ZipReader` to the internal `zip/ZipEntries`; extraction is unchanged.
 
 ### Fixed
