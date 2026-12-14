@@ -980,25 +980,21 @@
   {
     "en": "Archive",
     "hi": "आर्काइव",
-    "avoid": [],
-    "review": true
+    "avoid": []
   },
   {
     "en": "Extract",
     "hi": "एक्सट्रैक्ट करें",
-    "avoid": [],
-    "review": true
+    "avoid": []
   },
   {
     "en": "Compress",
     "hi": "कम्प्रेस करें",
-    "avoid": [],
-    "review": true
+    "avoid": []
   },
   {
     "en": "Overwrite",
     "hi": "ओवरराइट करें",
-    "avoid": [],
-    "review": true
+    "avoid": []
   }
 ]
