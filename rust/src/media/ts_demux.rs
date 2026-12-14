@@ -354,9 +354,16 @@ impl Transport {
         let Some(&i) = self.by_pid.get(&pid) else { return };
         let max = self.limits.max_element_bytes;
         let es = &mut self.es[i];
+        if bad {
+            // A transport error: the header itself may be wrong, so the counter restarts too.
+            es.active = false;
+            es.buf.clear();
+            es.last_cc = None;
+            return;
+        }
         if afc & 1 != 0 {
             if let Some(last) = es.last_cc {
-                if cc == last && !discontinuity && !bad {
+                if cc == last && !discontinuity {
                     return; // §2.4.3.3: a duplicate packet
                 }
                 if cc != (last + 1) & 0x0F && !discontinuity {
@@ -366,7 +373,7 @@ impl Transport {
             }
             es.last_cc = Some(cc);
         }
-        if bad || scrambled {
+        if scrambled {
             es.active = false;
             es.buf.clear();
             return;
@@ -1380,10 +1387,8 @@ impl Found {
             Kind::Ac3 | Kind::Eac3 => {
                 let frames = first_unit(data);
                 let Some(first) = frames.first() else { return Ok(()) };
-                if first.eac3 != (kind == Kind::Eac3) {
-                    return malformed("AC-3 and E-AC-3 frames do not match the stream type", at);
-                }
-                let mut t = if kind == Kind::Ac3 {
+                // The frames decide: some multiplexes label E-AC-3 as AC-3 or the reverse.
+                let mut t = if !first.eac3 {
                     let mut t = base_track(TrackType::Audio, CodecId::Ac3, CodecConfig::Ac3(None), first.rate);
                     t.channels = first.channels();
                     t
@@ -2401,7 +2406,8 @@ mod tests {
             frames.push(ind);
             frames.push(dep);
         }
-        for (st, desc) in [(0x87, Vec::new()), (0x06, vec![0x7A, 1, 0])] {
+        // Stream type 0x81 (AC-3) on E-AC-3 frames: the frames decide.
+        for (st, desc) in [(0x87, Vec::new()), (0x06, vec![0x7A, 1, 0]), (0x81, Vec::new())] {
             let mut w = TsWriter::default();
             w.pat(0x1000);
             w.pmt(0x1000, &[(st, 0x101, desc)]);
@@ -2508,6 +2514,10 @@ mod tests {
         let bytes: Vec<u8> = packets.iter().enumerate().filter(|(i, _)| *i != victim).flat_map(|(_, p)| p.iter().copied()).collect();
         let (_, got) = read_all(bytes);
         assert_eq!(counts(&got), (counts(&want).0 - 1, counts(&want).1));
+        // A transport_error_indicator drops its PES the same way.
+        let mut flagged = original.clone();
+        flagged[victim * PACKET + 1] |= 0x80;
+        assert_eq!(counts(&read_all(flagged).1), (counts(&want).0 - 1, counts(&want).1));
         // A repeated packet (same continuity_counter) is a duplicate and is ignored.
         let mut dup = Vec::new();
         for (i, p) in packets.iter().enumerate() {
