@@ -19,6 +19,7 @@ mod demux;
 mod ebml;
 mod error;
 mod mkv_demux;
+mod mkv_mux;
 mod model;
 mod mp4_demux;
 mod mp4_mux;
