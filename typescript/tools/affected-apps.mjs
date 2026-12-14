@@ -8,6 +8,7 @@
 //
 // Empty input (e.g. first tag or unknown diff) falls back to ALL_APPS so no app is ever missed.
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,22 +73,13 @@ export const MODULE_APPS = {
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/**
- * The dependencies between the standalone Kotlin builds under `root`/kotlin, read from their build
- * files: `includeBuild("../name")` in a settings.gradle.kts and `"com.ks:name"` in a build.gradle.kts.
- * Returns a Map from each module to the set of modules it depends on.
- */
-export function moduleGraph(root = REPO_ROOT) {
-  const base = join(root, "kotlin");
+/** The graph of the modules `names`, from `read(module, file)` (the text of a build file, or "" when it has none). */
+function buildGraph(names, read) {
   const graph = new Map();
-  if (!existsSync(base)) return graph;
-  const names = readdirSync(base, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && existsSync(join(base, d.name, "settings.gradle.kts")))
-    .map((d) => d.name);
   for (const m of names) {
     const deps = new Set();
     const text = ["settings.gradle.kts", "build.gradle.kts"]
-      .map((f) => (existsSync(join(base, m, f)) ? readFileSync(join(base, m, f), "utf8") : ""))
+      .map((f) => read(m, f))
       .join("\n")
       .replace(/^\s*\/\/.*$/gm, ""); // comments name modules too
     for (const x of text.matchAll(/includeBuild\(\s*"\.\.\/([\w.-]+)"\s*\)/g)) if (names.includes(x[1])) deps.add(x[1]);
@@ -96,6 +88,28 @@ export function moduleGraph(root = REPO_ROOT) {
     graph.set(m, deps);
   }
   return graph;
+}
+
+/**
+ * The dependencies between the standalone Kotlin builds under `root`/kotlin, read from their build
+ * files: `includeBuild("../name")` in a settings.gradle.kts and `"com.ks:name"` in a build.gradle.kts.
+ * Returns a Map from each module to the set of modules it depends on.
+ */
+export function moduleGraph(root = REPO_ROOT) {
+  const base = join(root, "kotlin");
+  if (!existsSync(base)) return new Map();
+  const names = readdirSync(base, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(base, d.name, "settings.gradle.kts")))
+    .map((d) => d.name);
+  return buildGraph(names, (m, f) => (existsSync(join(base, m, f)) ? readFileSync(join(base, m, f), "utf8") : ""));
+}
+
+/** The same graph as it stands at a git revision (a tag), read with git, so a historical tag is judged by its own build files. */
+export function moduleGraphAtRev(cwd, rev) {
+  const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 1 << 26 });
+  const files = git("ls-tree", "-r", "--name-only", rev, "--", "kotlin").stdout.split("\n").filter(Boolean);
+  const names = files.map((f) => /^kotlin\/([\w.-]+)\/settings\.gradle\.kts$/.exec(f)?.[1]).filter(Boolean);
+  return buildGraph(names, (m, f) => (files.includes(`kotlin/${m}/${f}`) ? git("show", `${rev}:kotlin/${m}/${f}`).stdout : ""));
 }
 
 /** Every module that depends on `module`, directly or through others. */

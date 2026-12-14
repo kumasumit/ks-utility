@@ -104,8 +104,7 @@ test("CLI outputs valid JSON and notify-apps.yml uses it", () => {
   assert.equal(reposJson["ks-tv-launcher"], "kumarsumit17/ks-tv-launcher");
   assert.equal(reposJson["ks-jaiplayer"], "kumasumit/ks-jaiplayer");
   const wf = readFileSync(new URL("../../.github/workflows/notify-apps.yml", import.meta.url), "utf8");
-  assert.match(wf, /node typescript\/tools\/affected-apps\.mjs --json/);
-  assert.match(wf, /node typescript\/tools\/affected-apps\.mjs --repos-json/);
+  assert.match(wf, /node typescript\/tools\/notify-plan\.mjs/, "the plan (tag, previous release, apps) is notify-plan.mjs, which uses affected-apps.mjs");
   assert.match(wf, /if: needs\.plan\.outputs\.apps != '\[\]'/);
   assert.doesNotMatch(wf, /repos\/kumasumit\/\$KS_APP\/dispatches/);
   assert.match(wf, /repos\/\$repo\/dispatches/);
