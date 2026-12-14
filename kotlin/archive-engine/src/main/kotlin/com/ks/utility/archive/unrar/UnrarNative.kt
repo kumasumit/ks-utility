@@ -108,6 +108,13 @@ internal object UnrarNative {
         val libraryFileName: String,
     )
 
+    /**
+     * The library is packaged as `libks_unrar.dylib.bin` (and `.so.bin`, `.dll.bin`), never under its real name:
+     * Compose Desktop's macOS packaging ad-hoc re-signs every `*.dylib` and `*.jnilib` inside app jars, which changes
+     * the bytes and would fail the checksum (KU-046). The verified bytes are staged into the cache under the real name.
+     */
+    internal const val BUNDLED_SUFFIX = ".bin"
+
     private val loadState: LoadState by lazy { loadBundledLibrary() }
 
     fun state(): LoadState = loadState
@@ -133,33 +140,53 @@ internal object UnrarNative {
         }
     }
 
-    private fun loadBundledLibrary(): LoadState {
-        val platform = detectPlatform()
-        val resourcePath = "/natives/${platform.id}/${platform.libraryFileName}"
-        val shaResourcePath = "$resourcePath.sha256"
+    /** The packaged resource name: the library name plus `.bin` (see [BUNDLED_SUFFIX]). */
+    internal fun bundledResourceName(platform: PlatformSpec): String =
+        "natives/${platform.id}/${platform.libraryFileName}$BUNDLED_SUFFIX"
 
-        val classLoader = UnrarNative::class.java.classLoader
+    /** Result of reading and checking the packaged library bytes. */
+    internal sealed interface Bundled {
+        class Verified(val bytes: ByteArray, val sha256: String) : Bundled
+        class Rejected(val reason: String) : Bundled
+    }
+
+    /**
+     * Reads `natives/<id>/<lib>.bin` and its `.sha256` sidecar through [open] and checks them against each other.
+     * Only the `.bin` name is ever read (KU-046), and a missing or different sidecar rejects the library.
+     */
+    internal fun readBundled(platform: PlatformSpec, open: (String) -> java.io.InputStream?): Bundled {
+        val resource = bundledResourceName(platform)
         val bytes = try {
-            UnrarNative::class.java.getResourceAsStream(resourcePath)?.use { it.readBytes() }
-                ?: classLoader?.getResourceAsStream(resourcePath.removePrefix("/"))?.use { it.readBytes() }
+            open(resource)?.use { it.readBytes() }
         } catch (t: Throwable) {
-            return LoadState.Unavailable(platform.id, "Failed reading bundled native resource: ${t.message}")
-        } ?: return LoadState.Unavailable(platform.id, "No bundled UnRAR library for ${platform.id}")
+            return Bundled.Rejected("Failed reading bundled native resource: ${t.message}")
+        } ?: return Bundled.Rejected("No bundled UnRAR library for ${platform.id}")
 
         val actualSha = sha256Hex(bytes)
         val expectedSha = runCatching {
-            (
-                UnrarNative::class.java.getResourceAsStream(shaResourcePath)
-                    ?: classLoader?.getResourceAsStream(shaResourcePath.removePrefix("/"))
-                )?.bufferedReader(Charsets.UTF_8)?.use { it.readText().trim().lowercase() }
+            open("$resource.sha256")?.bufferedReader(Charsets.UTF_8)?.use { it.readText().trim().lowercase() }
         }.getOrNull()
-
-        if (!expectedSha.isNullOrBlank() && expectedSha != actualSha) {
-            return LoadState.Unavailable(
-                platform.id,
-                "Bundled UnRAR library checksum mismatch for ${platform.id}",
-            )
+        if (expectedSha.isNullOrBlank()) {
+            return Bundled.Rejected("Bundled UnRAR library has no checksum for ${platform.id}")
         }
+        if (expectedSha != actualSha) {
+            return Bundled.Rejected("Bundled UnRAR library checksum mismatch for ${platform.id}")
+        }
+        return Bundled.Verified(bytes, actualSha)
+    }
+
+    private fun loadBundledLibrary(): LoadState {
+        val platform = detectPlatform()
+        val classLoader = UnrarNative::class.java.classLoader
+        val bundled = readBundled(platform) { name ->
+            UnrarNative::class.java.getResourceAsStream("/$name") ?: classLoader?.getResourceAsStream(name)
+        }
+        val verified = when (bundled) {
+            is Bundled.Rejected -> return LoadState.Unavailable(platform.id, bundled.reason)
+            is Bundled.Verified -> bundled
+        }
+        val bytes = verified.bytes
+        val actualSha = verified.sha256
 
         val cachedLib = try {
             extractVerifiedToCache(platform, bytes, actualSha)

@@ -44,7 +44,8 @@ tags: [archive, api, module, security, zip, 7z, tar]
 
 ## Native build & CI caching
 
-- `compileUnrarNative` compiles the vendored UnRAR library + JNI bridge for the host OS (`macos-arm64` via `clang++`, `windows-x64` via MSVC `cl.exe /MT` auto-discovered through `vswhere.exe` with `clang++`/`g++` fallback, `linux-x64` via `g++`/`clang++`) and places `<lib>` + `<lib>.sha256` under `natives/<os>-<arch>/` inside the module JAR.
+- `compileUnrarNative` compiles the vendored UnRAR library + JNI bridge for the host OS (`macos-arm64` via `clang++`, `windows-x64` via MSVC `cl.exe /MT` auto-discovered through `vswhere.exe` with `clang++`/`g++` fallback, `linux-x64` via `g++`/`clang++`) and places `<lib>.bin` + `<lib>.bin.sha256` (for example `libks_unrar.dylib.bin`) under `natives/<os>-<arch>/` inside the module JAR.
+- **The packaged name ends in `.bin`, on every platform (`KU-046`).** Compose Desktop's macOS packaging ad-hoc re-signs every `*.dylib` and `*.jnilib` inside app jars, even with signing off, which changes the bytes and would fail the checksum. `UnrarNative` reads only `<lib>.bin` and its `.sha256` sidecar (a missing or different sidecar refuses the library), then stages the verified bytes into the per-user cache as `<sha16>-<lib>` (temp file with owner-only permissions, re-checked, atomic move) and `System.load`s that. No packaged resource may end in `.dylib`, `.jnilib`, `.so` or `.dll`; `NativePackagingTest` scans the built jar.
 - Zero prebuilt binaries are committed to git.
 - Setting `ARCHIVE_ENGINE_NATIVE_CACHE` caches compiled binaries keyed by host OS/arch and a SHA-256 fingerprint of all native sources, avoiding recompiles on warm CI runners (`.github/workflows/archive-engine.yml`).
 

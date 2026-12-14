@@ -55,6 +55,9 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // The resource-name test (KU-046) looks inside the built jar, the file an app really packages.
+    dependsOn(tasks.jar)
+    systemProperty("ks.archiveEngine.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
 }
 
 @CacheableTask
@@ -174,10 +177,17 @@ abstract class CompileUnrarNativeTask : DefaultTask() {
         val jniSrc = File(jniDir, "ks_unrar_jni.cpp")
         check(jniSrc.isFile) { "Missing JNI source: ${jniSrc.absolutePath}" }
 
+        // The library is shipped as "<libName>.bin" (KU-046): Compose Desktop's macOS packaging re-signs every
+        // *.dylib/*.jnilib inside app jars, which changes the bytes and breaks the checksum. The compilers write
+        // under the real name in a scratch folder; only the ".bin" copy and its sidecar reach the jar.
         val targetDir = File(outputDir.get().asFile, "natives/$platform")
+        targetDir.deleteRecursively()
         targetDir.mkdirs()
-        val targetLib = File(targetDir, libName)
-        val targetSha = File(targetDir, "$libName.sha256")
+        val shippedName = "$libName.bin"
+        val targetLib = File(targetDir, shippedName)
+        val targetSha = File(targetDir, "$shippedName.sha256")
+        val stageDir = File(temporaryDir, "stage").apply { deleteRecursively(); mkdirs() }
+        val builtLib = File(stageDir, libName)
 
         val sourcesFingerprint = computeSourcesFingerprint(platform, unrarDir, jniDir)
         val cacheRoot = nativeCacheDir.orNull?.takeIf { it.isNotBlank() }?.let { File(it) }
@@ -207,19 +217,20 @@ abstract class CompileUnrarNativeTask : DefaultTask() {
         val allSources = unrarFiles + jniSrc
 
         when {
-            platform == "macos-arm64" -> compileMacOsArm64(unrarDir, includeDir, allSources, targetLib)
-            platform.startsWith("linux-") -> compileLinux(unrarDir, includeDir, allSources, targetLib)
-            platform.startsWith("windows-") -> compileWindows(unrarDir, includeDir, allSources, targetLib)
+            platform == "macos-arm64" -> compileMacOsArm64(unrarDir, includeDir, allSources, builtLib)
+            platform.startsWith("linux-") -> compileLinux(unrarDir, includeDir, allSources, builtLib)
+            platform.startsWith("windows-") -> compileWindows(unrarDir, includeDir, allSources, builtLib)
             else -> error("Unsupported native build target: $platform")
         }
 
+        Files.copy(builtLib.toPath(), targetLib.toPath(), StandardCopyOption.REPLACE_EXISTING)
         val libSha = sha256Hex(targetLib.readBytes())
         targetSha.writeText("$libSha\n")
         logger.lifecycle("Built UnRAR native library for $platform: ${targetLib.length()} bytes (sha256=${libSha.take(16)})")
 
         if (cacheEntryDir != null && cachedLib != null && cachedSha != null) {
             cacheEntryDir.mkdirs()
-            Files.copy(targetLib.toPath(), cachedLib.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            Files.copy(builtLib.toPath(), cachedLib.toPath(), StandardCopyOption.REPLACE_EXISTING)
             cachedSha.writeText("$libSha\n")
         }
     }
