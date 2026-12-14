@@ -1635,14 +1635,14 @@ impl TsDemuxer {
             (Some(d), Some(p)) => (d, p),
             (None, Some(p)) => (p, p),
             _ => {
-                let d = s.last_dts.map_or(base, |l| l + s.last_delta);
+                let d = s.last_dts.map_or(base, |l| l.saturating_add(s.last_delta));
                 (d, d)
             }
         };
         if let Some(last) = s.last_dts
             && dts > last
         {
-            s.last_delta = dts - last;
+            s.last_delta = dts.saturating_sub(last);
         }
         s.last_dts = Some(dts);
         if let Some(prev) = s.pending.replace(Unit { dts, pts, data, key }) {
@@ -1667,12 +1667,12 @@ impl TsDemuxer {
     /// running time), the running time otherwise.
     fn frame_time(s: &mut StreamState, pes_time: &mut Option<i64>, offset: usize, fresh: usize, samples: i64) -> i64 {
         let t = match (offset >= fresh, pes_time.take_if(|_| offset >= fresh), s.next) {
-            (true, Some(p), Some(n)) if (p - n).abs() <= samples / 4 => n,
+            (true, Some(p), Some(n)) if p.abs_diff(n) <= (samples / 4) as u64 => n,
             (true, Some(p), _) => p,
             (_, _, Some(n)) => n,
             (_, _, None) => 0,
         };
-        s.next = Some(t + samples);
+        s.next = Some(t.saturating_add(samples));
         t
     }
 
