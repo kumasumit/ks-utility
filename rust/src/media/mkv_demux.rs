@@ -1213,6 +1213,18 @@ pub(crate) mod tests {
         assert_eq!(packets[0].duration, Some(100 * 1_234_567));
     }
 
+    #[test]
+    fn missing_codec_private_refuses_the_track() {
+        let mut entry = el(TRACK_NUMBER, &[1]);
+        entry.extend(el(TRACK_TYPE, &[2]));
+        entry.extend(el(CODEC_ID, b"A_AAC"));
+        let cluster = [el(TIMESTAMP, &[0]), el(SIMPLE_BLOCK, &[0x81, 0, 0, 0x80, 1, 2])].concat();
+        let file = tiny_file(&entry, &cluster, false);
+        let d = MatroskaDemuxer::open(Box::new(VecSource(file.clone())), MediaLimits::DEFAULT).unwrap();
+        assert_eq!((d.tracks()[0].codec, &d.tracks()[0].config), (CodecId::Aac, &CodecConfig::Other(None)));
+        assert_eq!(read_bytes(file).err().unwrap().reason, Reason::Malformed);
+    }
+
     fn read_everything(bytes: &[u8]) {
         let source: Box<dyn ByteSource> = Box::new(VecSource(bytes.to_vec()));
         if let Ok(mut d) = MatroskaDemuxer::open(source, MediaLimits::DEFAULT) {
@@ -1226,22 +1238,24 @@ pub(crate) mod tests {
 
     #[test]
     fn truncations_and_bit_flips_never_panic() {
-        let original = std::fs::read(fixtures().join("mkv-h264-aac-multitrack.mkv")).unwrap();
-        let mut rng = Rng(0x2545_F491_4F6C_DD1D ^ original.len() as u64);
-        // KS_MKV_FUZZ_ROUNDS raises the count for a longer run.
+        // KS_MKV_FUZZ_ROUNDS raises the count for a longer run (30 000 per file takes seconds).
         let rounds = std::env::var("KS_MKV_FUZZ_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(400);
-        for i in 0..rounds {
-            let mut bytes = original.clone();
-            if i % 3 == 0 {
-                bytes.truncate((rng.next() % original.len() as u64) as usize);
-            } else {
-                let span = if i % 3 == 1 { 4096.min(bytes.len()) } else { bytes.len() };
-                for _ in 0..1 + rng.next() % 4 {
-                    let at = (rng.next() % span as u64) as usize;
-                    bytes[at] ^= 1 << (rng.next() % 8);
+        for name in ["mkv-h264-aac-multitrack.mkv", "mkv-tracks-after-cluster.mkv", "webm-vp9-opus.webm"] {
+            let original = std::fs::read(fixtures().join(name)).unwrap();
+            let mut rng = Rng(0x2545_F491_4F6C_DD1D ^ original.len() as u64);
+            for i in 0..rounds {
+                let mut bytes = original.clone();
+                if i % 3 == 0 {
+                    bytes.truncate((rng.next() % original.len() as u64) as usize);
+                } else {
+                    let span = if i % 3 == 1 { 4096.min(bytes.len()) } else { bytes.len() };
+                    for _ in 0..1 + rng.next() % 4 {
+                        let at = (rng.next() % span as u64) as usize;
+                        bytes[at] ^= 1 << (rng.next() % 8);
+                    }
                 }
+                read_everything(&bytes);
             }
-            read_everything(&bytes);
         }
     }
 }
