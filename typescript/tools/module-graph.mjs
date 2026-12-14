@@ -40,14 +40,12 @@ export function edgesInBuildFile(text, names) {
   const out = [];
   const stack = [];
   for (const line of stripComments(text).split("\n")) {
-    const dep = /\b([A-Za-z]\w*)\s*\(\s*(?:project\(\s*":([\w.-]+)"\s*\)|"com\.ks:([\w.-]+)(?::[^"]*)?")/.exec(line);
-    if (dep) {
+    for (const dep of line.matchAll(/\b([A-Za-z]\w*)\s*\(\s*(?:project\(\s*":([\w.-]+)"\s*\)|"com\.ks:([\w.-]+)(?::[^"]*)?")/g)) {
       const to = dep[2] ?? dep[3];
-      if (names.includes(to)) {
-        const config = dep[1];
-        const inTest = /^(test|androidTest|androidUnitTest|androidInstrumentedTest|desktopTest|integrationTest|testFixtures)/i.test(config) || openAt(stack, line, dep.index).some((h) => /\b\w*(Test|testFixtures)\b/.test(h));
-        out.push({ to, kind: config === "classpath" ? "build-tool" : inTest ? "test" : "production" });
-      }
+      if (!names.includes(to)) continue;
+      const config = dep[1];
+      const inTest = /^(test|androidTest|androidUnitTest|androidInstrumentedTest|desktopTest|integrationTest|testFixtures)/i.test(config) || openAt(stack, line, dep.index).some((h) => /\b\w*(Test|testFixtures)\b/.test(h));
+      out.push({ to, kind: config === "classpath" ? "build-tool" : inTest ? "test" : "production", config, blocks: openAt(stack, line, dep.index).map((h) => h.trim()).filter(Boolean) });
     }
     for (const ch of line) {
       if (ch === "{") stack.push(line.slice(0, line.indexOf("{")));

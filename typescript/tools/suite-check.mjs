@@ -19,6 +19,7 @@ import { inflateRawSync } from "node:zlib";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pinProblems } from "./pin-check.mjs";
+import { appCapabilityProblems, utilityCapabilityProblems } from "./capability-check.mjs";
 
 export const PLATFORM_FOLDERS = ["tv/google-tv", "desktop/mac", "desktop/windows", "mobile/android", "mobile/ios"];
 
@@ -250,7 +251,10 @@ const isUtility = (root) => { try { return JSON.parse(read(join(root, "package.j
 
 /** The problems of the app at `root`. `newest`: ks-utility's newest tag and commit, or null. */
 export function suiteCheck(root, { newest = null, langTool = null, allowDev = false, devCommit = null, requireSubmodule = false } = {}) {
-  if (isUtility(root)) return [...utilityProblems(root), ...issueLedgerProblems(root)];
+  if (isUtility(root)) {
+    const kotlin = files(root).map((f) => relative(root, f).replaceAll("\\", "/")).filter((f) => f.startsWith("kotlin/"));
+    return [...utilityProblems(root), ...utilityCapabilityProblems(kotlin, (f) => read(join(root, f))), ...issueLedgerProblems(root)];
+  }
   const problems = [];
   const all = files(root);
   const rel = (f) => relative(root, f);
@@ -369,7 +373,9 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   // reason, in ks-suite-check.json: {"no-updater": "..."} (an app with no in-app updater at all).
   let exceptions = {};
   try { exceptions = JSON.parse(read(join(root, "ks-suite-check.json")) || "{}"); } catch { problems.push("ks-suite-check.json is not valid JSON"); }
-  for (const k of Object.keys(exceptions)) if (k !== "no-updater" && k !== "issue-prefix" && k !== "no-ffmpeg") problems.push(`ks-suite-check.json: "${k}" is not an exception the check knows (only "no-updater"; "issue-prefix" and "no-ffmpeg" are settings)`);
+  for (const k of Object.keys(exceptions)) if (k !== "no-updater" && k !== "issue-prefix" && k !== "no-ffmpeg" && k !== "ks-utility-modules") problems.push(`ks-suite-check.json: "${k}" is not an exception the check knows (only "no-updater"; "issue-prefix", "no-ffmpeg" and "ks-utility-modules" are settings)`);
+  const modulesSetting = exceptions["ks-utility-modules"];
+  if ("ks-utility-modules" in exceptions && !(Array.isArray(modulesSetting) && modulesSetting.every((x) => typeof x === "string"))) problems.push('ks-suite-check.json: "ks-utility-modules" is a list of module names, e.g. ["utility", "archive-engine"]');
   if ("no-ffmpeg" in exceptions && typeof exceptions["no-ffmpeg"] !== "boolean") problems.push('ks-suite-check.json: "no-ffmpeg" is true or false');
   const noUpdater = typeof exceptions["no-updater"] === "string" && exceptions["no-updater"].trim().length > 0;
   if ("no-updater" in exceptions && !noUpdater) problems.push('ks-suite-check.json: "no-updater" needs its reason as text');
@@ -380,6 +386,15 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
 
   // 6b. The issue ledger and its regression-test markers.
   problems.push(...issueLedgerProblems(root, typeof exceptions["issue-prefix"] === "string" ? exceptions["issue-prefix"] : null));
+
+  // 6c. The capabilities the app takes: every com.ks: coordinate is a ks-utility module, a test kit
+  // stays in tests, an Android-only module in Android targets, and, when the app lists the modules it
+  // takes, nothing outside them and what they bring (typescript/tools/capability-check.mjs, AST-045).
+  problems.push(...appCapabilityProblems(
+    named(/\.gradle\.kts$/).map((f) => ({ path: rel(f).replaceAll("\\", "/"), text: read(f) })),
+    read(join(root, "gradle/libs.versions.toml")),
+    Array.isArray(modulesSetting) ? modulesSetting.filter((x) => typeof x === "string") : null,
+  ));
 
   // Only ks-utility's published modules, and no other app's repository as a dependency
   // (specs/plan-modules.md).
