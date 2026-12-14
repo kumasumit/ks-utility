@@ -1,4 +1,5 @@
 # 2026-12-14
+- `CLAUDE.md`, [Usage](usage.md): the once-a-day tag limit is removed (owner, 2026-12-14); tag when needed, avoiding a running app release.
 
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`, untagged): phone rotation, owner-approved 2026-12-14 (upright 16:9 picture with details below, Rotate, Full screen, Lock rotation, Exit full screen, Back from full screen returns to upright, `ScreenRotation` setting model, `PlayerRotation` policy and Android helper; opt-in, JaiPlayer, TV and desktop unchanged).
 * **Creation**: [FFmpeg-free media engine](plan-media-engine.md) (draft, awaiting owner approval; on `dev`, untagged): the owner's decision to drop FFmpeg; inventory of every FFmpeg and libVLC use in ks-utility, ks-streamflix, ks-jaiplayer and ks-download-manager; the clean-room rule; recommended modules `media-core` (pure Kotlin) and `media-os` (OS codec bridge) under file-engine's `MediaEngine` facade, plus a Rust `media` feature for Download Manager; containers, OS codecs, gap table, tests (FFmpeg as test oracle only), six phases with exit criteria, suggestions, twelve owner questions and a proposed decision entry.
