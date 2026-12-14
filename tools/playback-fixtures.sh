@@ -10,6 +10,8 @@ q=(-hide_banner -loglevel error -y)
 ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=854x480:rate=24 -f lavfi -i anullsrc=r=48000:cl=stereo -f lavfi -i anullsrc=r=44100:cl=mono -t 60 \
   -map 0:v -map 1:a -map 2:a -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 48 -c:a aac -b:a 64k \
   -metadata:s:a:0 language=eng -metadata:s:a:1 language=hin -movflags +faststart sdr-faststart.mp4
+ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=640x360:rate=24 -f lavfi -i anullsrc=r=48000:cl=stereo -t 5 \
+  -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 24 -c:a aac -b:a 48k -movflags +faststart short.mp4   # the device gate's countdown
 ffmpeg "${q[@]}" -i sdr-faststart.mp4 -c copy sdr-moovend.mp4   # the index at the end
 ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=854x480:rate=24 -f lavfi -i anullsrc=r=48000:cl=stereo -t 30 \
   -c:v libx265 -preset veryfast -pix_fmt yuv420p10le \

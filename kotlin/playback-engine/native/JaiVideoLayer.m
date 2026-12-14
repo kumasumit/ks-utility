@@ -48,6 +48,9 @@ typedef struct {
     os_unfair_lock colourLock;
     int primaries, transfer, matrix, fullRange;
     CFDataRef mastering, lightLevel;
+    // The colours the first picture tagged since [jvl_tag_reset] or the latest format callback had, for the device gate's harness (guarded by colourLock too).
+    int firstTagged, firstTransfer, firstPrimaries, firstMastering, firstLightLevel;
+    long taggedSinceReset;
     _Atomic long decoded, shown, skipped;
     uint64_t lastShown, minInterval; // mach ticks; frames closer together than the screen shows are skipped
     _Atomic int visible, fill, attached;
@@ -414,6 +417,10 @@ unsigned jvl_format(void **opaque, char *chroma, unsigned *width, unsigned *heig
     int visibleH = visibleSize(hgt, (int)height[2], (int)height[4]);
     int alignedLines = (hgt + 15) / 16 * 16;
     int fullRange = fullRangeOf(v);
+    // A new video (a new item): the pictures of the one before no longer count as its first (the device gate's harness).
+    os_unfair_lock_lock(&v->colourLock);
+    v->firstTagged = 0; v->taggedSinceReset = 0;
+    os_unfair_lock_unlock(&v->colourLock);
     OSType format = tenBit
         ? (fullRange ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
         : (fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
@@ -514,7 +521,35 @@ static void tag(JVL *v, CVPixelBufferRef b) {
     if (ms) CVBufferSetAttachment(b, kCVImageBufferYCbCrMatrixKey, ms, kCVAttachmentMode_ShouldPropagate);
     if (c.mastering) CVBufferSetAttachment(b, kCVImageBufferMasteringDisplayColorVolumeKey, c.mastering, kCVAttachmentMode_ShouldPropagate);
     if (c.lightLevel) CVBufferSetAttachment(b, kCVImageBufferContentLightLevelInfoKey, c.lightLevel, kCVAttachmentMode_ShouldPropagate);
+    os_unfair_lock_lock(&v->colourLock);
+    if (!v->firstTagged) {
+        v->firstTagged = 1; v->firstTransfer = trc; v->firstPrimaries = prim;
+        v->firstMastering = c.mastering != NULL; v->firstLightLevel = c.lightLevel != NULL;
+    }
+    v->taggedSinceReset++;
+    os_unfair_lock_unlock(&v->colourLock);
     releaseColour(c); // the attachments hold their own references
+}
+
+/** For the device gate's harness: forgets the pictures tagged so far, so [jvl_first_tag] reports the next one (a new video's format callback does it too). */
+void jvl_tag_reset(void *h) {
+    JVL *v = h;
+    os_unfair_lock_lock(&v->colourLock);
+    v->firstTagged = 0; v->taggedSinceReset = 0;
+    os_unfair_lock_unlock(&v->colourLock);
+}
+
+/**
+ * The first picture tagged since [jvl_tag_reset], as it was tagged: [out] gets whether there was one,
+ * its transfer and primaries code points, whether it carried mastering display and light level
+ * data, and how many pictures were tagged since.
+ */
+void jvl_first_tag(void *h, long *out) {
+    JVL *v = h;
+    os_unfair_lock_lock(&v->colourLock);
+    out[0] = v->firstTagged; out[1] = v->firstTransfer; out[2] = v->firstPrimaries;
+    out[3] = v->firstMastering; out[4] = v->firstLightLevel; out[5] = v->taggedSinceReset;
+    os_unfair_lock_unlock(&v->colourLock);
 }
 
 void jvl_display(void *opaque, void *picture) {

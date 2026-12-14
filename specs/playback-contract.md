@@ -170,6 +170,18 @@ REV-20261214-05, 2026-12-14). A clock runs only for a time that matters:
   second while it plays: a measurement on the real libVLC put one such read at about 0.03 ms
   (0.025 to 0.07 ms of work per second of playing), too little to be worth a change of behaviour.
 
+Measured on a Pixel 11 (API 37, debuggable sample host, 20 s windows, medians of 3 alternating runs
+of the build before and after, context switches of the whole process and of its main thread): the main
+thread, which ran the state holder's 250 ms refresh and the engine's loop, went from 102, 104 and 156
+switches (idle with no media, paused, ended) to 81, 80 and 106, against 78 to 83 with no engine at all;
+the process total is dominated by the debug build's own threads (about 280 with no engine) and by
+Media3's playback thread (about 90 in every state, before and after: not a timer of the engine). The
+countdown, on the real clock, was 12.7 s from the first card to the next item with steps of up to 1.8 s
+before (the gate's limits are 8.5 to 11.5 s and 0.65 to 1.4 s: it failed) and passed in all three runs
+after. Setting the audio mode as a call does paused playback within 22 to 48 ms in 7 of 8 runs (Media3's
+audio focus; the same before and after) and once after 1.4 s; the engine's own check is the fallback for
+a call it is not told of.
+
 Checked by `WakeupTest` (a fake clock: idle states, live streams, pause and resume, the ended
 countdown, seeking back, resume questions, subtitles, track changes, background, TV input),
 `WakeupHarnessTest` (the counting harness, below) and, on the real libVLC, `RealVlcHarnessTest`.
@@ -225,44 +237,49 @@ mode (about 1.2 s against 0.5 s for the same file) that the new order does not.
 
 ## Device gate before a tag
 
-Not run yet; the orchestrator assigns the slots. Each run compares the DEV build on the new ks-utility
-commit with the same app on its previous pin, same media (`tools/playback-fixtures.sh`), five runs
-each, median, `JAIPLAYER_PERF=1`, raw lines kept.
+Scripted, no hand clicks: `tools/playback-device-gate.sh mac|android|windows <fixtures> <libVLC folder or adb serial> <out>`
+(fixtures from `tools/playback-fixtures.sh`); the exit code is the verdict, every step prints a `GATE PASS`,
+`GATE FAIL` or `GATE BLOCKED` line and the logs are kept in `<out>`. Each run compares the DEV build on the
+new ks-utility commit with the same host on its previous pin where a number is compared.
 
 **Mandatory before ks-utility is tagged**
 
-- **macOS, real window (`MacVideoLayer.installGated`).** A DEV harness app, not hand clicks: a
-  Compose Desktop `main` in `playback-engine/sample-host/desktop` (run with `JAIPLAYER_SCRIPT=<file>`),
-  with the engine over the real `MacVideoLayer`, a `VideoSurface` in a real window, a local server
-  that delays every answer, and a script of steps. Two additions make the verdict machine-readable:
-  `jvl_last_tag` in `JaiVideoLayer.m` (the code points and whether HDR data were on the last tagged
-  picture) and the first picture's `jaiplayer-open` line. Steps: delayed HDR10 stream, then SDR
-  stream, then three rapid switches including stream to local file, file to stream and `stop()` in
-  the middle of the colour read (the probe still running). Pass: the first tagged picture of every
-  item has that item's colours (PQ and mastering data only on the HDR10 items, none on any SDR
-  item), exactly one `play` per item, no second window or crash, `jaiplayer-open` lines in order,
-  and the layer's frame counts keep rising after each switch. Exit code is the verdict.
-- **Android, real Pixel (`ExoPlayerEngine`).** An instrumented test in `sample-host/android` plus
-  `adb`: (1) idle wake-ups: Perfetto `sched_waking` for the app's pid over 60 s with no media, paused,
-  and ended (auto-next off), before and after (expect none from the engine loop after); (2) a phone
-  call cannot be placed, so the test sets the audio mode as a call does (`AudioManager.setMode`
-  `MODE_RINGTONE`, `MODE_IN_COMMUNICATION`, then `MODE_NORMAL`) with the engine playing, asserts a
-  pause within 1 s, no resume when the mode returns to normal, and that the loop is awake while
-  playing; on an emulator `adb emu gsm call` / `gsm cancel` repeats it with the real telephony stack;
-  (3) the "next episode" countdown: a 3 s clip followed by an item, `uiautomator dump` once a second
-  reads the number (10 down to 1, then the next item, no shortened count after a pause), the screen
-  off (`input keyevent KEYCODE_SLEEP`) with background audio keeps saving progress every 10 s (the
-  saved position is read from the app's store or the `playback-engine` log), and Picture-in-Picture
-  (`input keyevent KEYCODE_HOME` on a playing PiP-enabled host) keeps both.
-- **Google TV (same engine and screen).** The same idle profile and countdown with the remote
-  (`input keyevent DPAD_*`): focus moves leave the count alone.
+- **macOS, real window (`MacVideoLayer.installGated`).** `sample-host/desktop` `GateKt` (`./gradlew
+  :sample-host:desktop:runGate`, script `gate/macos.script`): the real `libjaivideolayer.dylib` (built from
+  `native/JaiVideoLayer.m` with clang) in a Compose window, a local server that delays every answer, and the
+  layer's own record of the colours its first tagged picture of each item carried (`jvl_first_tag`, reset by
+  every format callback). Steps: delayed HDR10, SDR, rapid switches (stream to file, file to stream, HDR file
+  to a slow SDR stream), `stop()` in the middle of the colour read, then a next open. Pass: each item's first
+  picture has its own colours (PQ only on the HDR10 items, no HDR data on an SDR picture), the item last opened
+  is the one playing, no picture after `stop()`, no crash.
+- **Android, real phone (`ExoPlayerEngine` and the state holder).** `sample-host` of playback-ui (`GateService`,
+  `GateActivity`), started by the script with `am`, media served by this computer through `adb reverse` (no
+  test file on the phone), the package uninstalled at the end, the adb server never restarted, the PIN never
+  typed (a locked phone is `BLOCKED`; only Picture-in-Picture needs the screen unlocked). Phases: `idle`
+  (context switches of every thread of the process from `/proc/self/task` in a window with no engine, no
+  media, playing, paused, ended), `call` (a call cannot be placed: the audio mode is set as a call does,
+  `MODE_RINGTONE`, `MODE_IN_COMMUNICATION`, `MODE_IN_CALL`; pause time, no start during the call, no resume
+  after it; `MODE_IN_CALL` needs a privileged app and is reported `BLOCKED`; on an emulator `adb emu gsm
+  call` repeats it with the real telephony stack), `countdown` (the "next episode" countdown on the real
+  clock: 10 down to 1 a second apart, the next item after 10 s, and a pause that stops the count and is not
+  counted), `pip` (Picture-in-Picture, progress every 10 s and playback going on), `background` (screen off
+  from the host with `KEYCODE_SLEEP`, progress every 10 s and playback going on). A run leaves the phone
+  locked after `background`.
+- **Google TV (same engine and screen).** The same `idle` and `countdown` phases with `adb` on the TV (the TV is
+  held by other rounds: not run), focus moves with `input keyevent DPAD_*`.
 
 **Before a Windows app ships on the tag**
 
-- **Windows laptop, Canvas path** via `node scripts/win-test.mjs run-ui-task`: the same harness as
-  the Mac step without the native layer: delayed HDR10 stream, SDR stream, three rapid switches
-  including `stop()` mid-read; pass when the first drawn picture of each item has its own colours
-  (`VideoFrames` layout) and `jaiplayer-open` lines are in order.
+- **Windows laptop, Canvas path.** Nothing is installed on the laptop and no development tool (no Java): the
+  harness (`sample-host/desktop`, `GateKt`, script `gate/windows.script`, the same steps without the native
+  layer, judged by the colours of the layout of the first drawn picture) is packaged by CI on a Windows runner as a `jpackage`
+  app-image that carries its own Java runtime (DEV identity, `KSPlaybackGate`, never an installer of a PROD
+  identity), and run with `node scripts/win-test.mjs run-ui-task
+  kotlin/playback-engine/sample-host/desktop/gate/windows-gate.ps1 'C:\ks-windows-test\playback\status.txt' 600 --
+  -App ... -Fixtures ... -Vlc ... -Script ...` (status contract; files only under
+  `C:\ks-windows-test\playback`; the libVLC folder is the bundled one). The script and the harness are written
+  and the script runs on the Mac with `JAIPLAYER_VIDEO_LAYER=0` (the same Canvas path); the app-image
+  build in CI and the run on the laptop are not done.
 
 ## Measuring (no device)
 
