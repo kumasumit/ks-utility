@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore: a plain .mjs tool
-import { remaining, summary, timings } from "../tools/approval-summary.mjs";
+import { platforms, remaining, summary, timings } from "../tools/approval-summary.mjs";
 
 const t0 = Date.parse("2026-12-14T15:00:00Z");
 const at = (s: number) => new Date(t0 + s * 1000).toISOString();
@@ -57,4 +57,17 @@ test("the page: candidate, pin, results, SHA256SUMS, retries with their cause", 
   const noApi = summary({ mode: "dev", app: "ks-app", version: "1.2.0", sha: "c", pin: "", needs: {}, jobs: null });
   assert.match(noApi.md, /jobs API did not answer/);
   assert.match(noApi.md, /Retries: none \(0 build steps recorded\)/);
+});
+
+test("a Tauri app's own build jobs and the Tauri verify jobs are found too", () => {
+  const t0 = "2026-12-14T14:55:13Z";
+  const jobs = { jobs: [
+    { name: "windows", created_at: t0, started_at: "2026-12-14T14:55:54Z", completed_at: "2026-12-14T15:07:56Z", conclusion: "success", steps: [{ name: "Run actions/upload-artifact@cf43", conclusion: "success", started_at: "2026-12-14T15:07:00Z", completed_at: "2026-12-14T15:07:03Z" }] },
+    { name: "publish / Verify Windows", created_at: "2026-12-14T15:08:18Z", started_at: "2026-12-14T15:08:21Z", completed_at: "2026-12-14T15:09:21Z", conclusion: "success", steps: [{ name: "Install and start", started_at: "2026-12-14T15:08:40Z", completed_at: "2026-12-14T15:09:10Z" }] },
+  ] };
+  const t = timings(jobs, t0)!;
+  assert.equal(t.builds.windows, 722);
+  assert.equal(t.firstArtifact.windows, 710);
+  assert.equal(t.verify["publish / Verify Windows"], 30);
+  assert.deepEqual(platforms({ "verify-windows": { result: "success" }, "mac-runner": { result: "skipped" } }), { "Windows install and start": "success", "macOS runner": "skipped" });
 });

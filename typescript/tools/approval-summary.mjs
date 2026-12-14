@@ -18,7 +18,8 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFil
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const BUILD_JOBS = { android: "Android and Google TV", mac: "macOS arm64", windows: "Windows" };
+// The build jobs: the Kotlin workflow's names, and a Tauri app's own jobs (windows, mac, mac (arm64)).
+const BUILD_JOBS = { android: /^(.* \/ )?Android and Google TV$/, mac: /^(.* \/ )?(macOS arm64|mac( \(arm64\))?)$/i, windows: /^(.* \/ )?windows$/i };
 const secs = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 1000) : null);
 const fmt = (s) => (s == null ? "unknown" : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`);
 
@@ -48,8 +49,8 @@ export function timings(jobsAnswer, createdAt) {
   const byName = (re) => jobs.filter((j) => re.test(j.name));
   const job = (j) => ({ name: j.name, conclusion: j.conclusion ?? j.status, queued: secs(j.created_at, j.started_at), took: secs(j.started_at, j.completed_at), startedAfter: secs(created, j.started_at), endedAfter: secs(created, j.completed_at) });
   const firstArtifact = {};
-  for (const [platform, name] of Object.entries(BUILD_JOBS)) {
-    const j = jobs.find((x) => x.name === name || x.name.endsWith(`/ ${name}`));
+  for (const [platform, re] of Object.entries(BUILD_JOBS)) {
+    const j = jobs.find((x) => re.test(x.name));
     const up = j?.steps?.find((s) => /upload-artifact/.test(s.name) && s.conclusion === "success");
     if (up) firstArtifact[platform] = secs(created, up.completed_at);
   }
@@ -69,14 +70,14 @@ export function timings(jobsAnswer, createdAt) {
     firstArtifact,
     verify: verifySteps,
     allChecks,
-    builds: Object.fromEntries(Object.entries(BUILD_JOBS).map(([p, n]) => [p, byName(new RegExp(`(^|/ )${n}$`))[0]]).filter(([, j]) => j).map(([p, j]) => [p, secs(j.started_at, j.completed_at)])),
+    builds: Object.fromEntries(Object.entries(BUILD_JOBS).map(([p, re]) => [p, byName(re)[0]]).filter(([, j]) => j).map(([p, j]) => [p, secs(j.started_at, j.completed_at)])),
   };
 }
 
 /** Each platform's result from toJSON(needs). */
 export function platforms(needs) {
   const out = {};
-  for (const [job, label] of [["android", "Android and Google TV"], ["mac", "macOS"], ["windows", "Windows"], ["verify-android", "Android emulator"], ["verify-release", "Release files"], ["sizes", "Size budgets"], ["draft", "Draft"]]) {
+  for (const [job, label] of [["android", "Android and Google TV"], ["mac", "macOS"], ["windows", "Windows"], ["verify-android", "Android emulator"], ["verify-release", "Release files"], ["verify-mac", "macOS install and start"], ["verify-windows", "Windows install and start"], ["mac-runner", "macOS runner"], ["sizes", "Size budgets"], ["draft", "Draft"]]) {
     if (needs?.[job]) out[label] = needs[job].result;
   }
   return out;

@@ -485,9 +485,58 @@ jobs:
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           verify start --only windows-x64
 
+  # The ready-for-approval summary (AST-030): candidate, ks-utility version, each check's result,
+  # every file's SHA-256, runner waits, the build and verification times and the one remaining
+  # action, in the run summary and the artifact ready-for-approval. It decides nothing; Publish
+  # waits for it (whatever its result) so the owner sees it before approving.
+  ready:
+    name: Ready for approval
+    needs: [draft, verify-release, verify-mac, verify-windows, mac-runner]
+    if: ${{ !cancelled() && needs.draft.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      at: ${{ steps.summary.outputs.at }}
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
+          path: ${{ runner.temp }}/ks-utility-tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.draft.result == 'success'
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-meta' || 'dev-release-meta') || 'release-meta' }}
+          path: ${{ runner.temp }}/meta
+      - name: Ready for approval
+        id: summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          MODE: ${{ inputs.rehearsal != 'true' && 'release' || (inputs.production-commit != '' && 'production' || 'dev') }}
+          VERSION: ${{ inputs.tag }}
+          PIN: ${{ inputs.ks-utility }}
+          COMMIT: ${{ inputs.production-commit != '' && inputs.production-commit || github.sha }}
+        run: |
+          echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/approval-summary.mjs"
+          if [ ! -f "$tool" ]; then echo "::notice::no approval-summary.mjs in this ks-utility"; exit 0; fi
+          printf '%s' "$NEEDS" > "$RUNNER_TEMP/needs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/jobs.json"
+          node "$tool" --mode "$MODE" --app "${GITHUB_REPOSITORY#*/}" --version "$VERSION" --sha "$COMMIT" --pin "$PIN" \
+            --needs "$RUNNER_TEMP/needs.json" --jobs "$RUNNER_TEMP/jobs.json" --sums "$RUNNER_TEMP/meta/SHA256SUMS" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --out "$RUNNER_TEMP/ready-for-approval.json" || echo "::warning::the summary could not be made"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.rehearsal == 'true' && 'dev-' || '' }}ready-for-approval
+          path: ${{ runner.temp }}/ready-for-approval.json
+          if-no-files-found: ignore
+
   publish:
     name: Publish
-    needs: [draft, verify-release, verify-mac, verify-windows]
+    needs: [draft, verify-release, verify-mac, verify-windows, ready]
     if: >-
       !cancelled() &&
       github.event_name == 'push' && github.ref_type == 'tag' && inputs.rehearsal != 'true' &&
