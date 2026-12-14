@@ -13,9 +13,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: archive-engine-${{ github.ref }}
-  cancel-in-progress: true
+# Concurrency per job, not per run (KU-066): a newer push cancels the Linux, Windows and Android
+# jobs it replaces, but never a macOS job already queued or running (hosted Macs are scarce: a
+# cancelled Mac job loses its place in the queue). A newer Mac job waits for the one before.
 
 defaults:
   run:
@@ -25,6 +25,9 @@ defaults:
 jobs:
   linux:
     name: Linux (x64), API and unit tests
+    concurrency:
+      group: archive-engine-${{ github.ref }}-linux
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -37,7 +40,9 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-067).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-archive-engine-native
@@ -47,14 +52,46 @@ jobs:
           ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
         run: ./gradlew apiCheck test assemble
 
+  # Whether this change needs the Mac (KU-066): native code, build files, this workflow, or a
+  # changed line that names a system or native code (.github/mac-needed.sh). Portable Kotlin is
+  # tested on Linux and Windows; a run by hand always takes the Mac.
+  mac-needed:
+    name: Does this change need the Mac
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      needed: ${{ steps.paths.outputs.needed }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Changed paths
+        id: paths
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          PATHS: '^kotlin/archive-engine/(native/|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/)|^\.github/workflows/archive-engine\.yml'
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then needed=true; else needed="$(bash .github/mac-needed.sh "$BASE" "$GITHUB_SHA" "$PATHS")"; fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          echo "The macOS job: $([ "$needed" = true ] && echo runs || echo "not needed for this change (Linux and Windows test it)")." >> "$GITHUB_STEP_SUMMARY"
+
   macos:
     name: macOS (Apple silicon)
+    needs: mac-needed
+    concurrency:
+      group: archive-engine-${{ github.ref }}-macos
+      cancel-in-progress: false
     # Pushes to dev, other pull requests and a run by hand. The release pull request (dev into
     # main) holds commits that dev's own pushes have already tested, and a second Mac job then
     # would take a runner from the releases.
     if: >-
-      github.event_name != 'pull_request' || github.head_ref != 'dev' ||
-      github.event.pull_request.head.repo.full_name != github.repository
+      needs.mac-needed.outputs.needed == 'true' &&
+      (github.event_name != 'pull_request' || github.head_ref != 'dev' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
     outputs:
       started: ${{ steps.started.outputs.started }}
     runs-on: macos-15
@@ -75,7 +112,9 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-067).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-archive-engine-native
@@ -116,6 +155,9 @@ jobs:
 
   windows:
     name: Windows (x64)
+    concurrency:
+      group: archive-engine-${{ github.ref }}-windows
+      cancel-in-progress: true
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -128,7 +170,9 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' }}
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-067).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-archive-engine-native

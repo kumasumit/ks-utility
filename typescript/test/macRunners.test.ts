@@ -2,7 +2,10 @@
 // "macOS runners").
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const read = (name: string) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
 /** The jobs of a workflow: name and text. */
@@ -25,8 +28,48 @@ test("this repository's checks run for dev and pull requests only, and a newer p
     const on = text.slice(text.indexOf("\non:\n") + 1, text.indexOf("\npermissions:"));
     assert.match(on, /  push:\n    branches: \[dev\]\n/, name);
     assert.doesNotMatch(on, /tags|\bmain\b(?! \*\*)/, `${name}: no run for a tag or for main`);
-    assert.ok(text.includes(`concurrency:\n  group: ${group}-\${{ github.ref }}\n  cancel-in-progress: true\n`), name);
+    if (name === "archive-engine.yml" || name === "file-engine.yml") {
+      // Per job (KU-066): a newer push cancels the Linux, Windows and Android jobs, never a Mac job.
+      assert.doesNotMatch(text, /^concurrency:/m, name);
+      for (const [job, body] of jobs(name)) {
+        if (job === "mac-needed" || job === "macos-runner") continue;
+        const cancel = job === "macos" ? "false" : "true";
+        assert.ok(body.includes(`concurrency:\n      group: ${group}-\${{ github.ref }}-${job}\n      cancel-in-progress: ${cancel}\n`), `${name} ${job}`);
+      }
+    } else assert.ok(text.includes(`concurrency:\n  group: ${group}-\${{ github.ref }}\n  cancel-in-progress: true\n`), name);
   }
+});
+
+// issue: KU-066
+test("the engines' Mac job runs only for a change that can differ on a Mac", { skip: process.platform === "win32" }, () => {
+  for (const name of ["archive-engine.yml", "file-engine.yml"]) {
+    const mac = jobs(name).get("macos")!;
+    assert.match(mac, /needs: mac-needed/, name);
+    assert.match(mac, /needs\.mac-needed\.outputs\.needed == 'true'/, name);
+    assert.match(jobs(name).get("mac-needed")!, /bash \.github\/mac-needed\.sh "\$BASE" "\$GITHUB_SHA" "\$PATHS"/, name);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "ks-mac-needed-"));
+  const git = (...a: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q");
+  mkdirSync(join(dir, "kotlin/archive-engine/src/main/kotlin"), { recursive: true });
+  mkdirSync(join(dir, "kotlin/archive-engine/native"), { recursive: true });
+  writeFileSync(join(dir, "kotlin/archive-engine/src/main/kotlin/A.kt"), "fun a() = 1\n");
+  git("add", "-A"); git("commit", "-qm", "a");
+  const base = git("rev-parse", "HEAD");
+  const script = new URL("../../.github/mac-needed.sh", import.meta.url).pathname;
+  const paths = "^kotlin/archive-engine/(native/|build\\.gradle\\.kts)";
+  const needed = (from = base) => execFileSync("bash", [script, from, "HEAD", paths], { cwd: dir, encoding: "utf8" }).trim();
+  const change = (file: string, body: string) => { writeFileSync(join(dir, file), body); git("add", "-A"); git("commit", "-qm", file); };
+  change("kotlin/archive-engine/src/main/kotlin/A.kt", "fun a() = 2\n");
+  assert.equal(needed(), "false", "portable Kotlin: Linux and Windows test it");
+  change("kotlin/archive-engine/src/main/kotlin/A.kt", "fun a() = System.getProperty(\"os.name\")\n");
+  assert.equal(needed(), "true", "a line that names the system");
+  const mid = git("rev-parse", "HEAD");
+  change("kotlin/archive-engine/native/x.c", "int x;\n");
+  assert.equal(needed(mid), "true", "native code");
+  assert.equal(needed(""), "true", "no base: run it");
+  assert.equal(needed("0000000000000000000000000000000000000000"), "true", "a new branch: run it");
+  assert.equal(needed("deadbeef"), "true", "a base not in the clone: run it");
 });
 
 test("the engine's Mac job does not run again for the release pull request", () => {
