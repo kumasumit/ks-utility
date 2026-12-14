@@ -1,22 +1,24 @@
-// spec: ITU-T H.222.0 | ISO/IEC 13818-1 (edition in force on 2026-12-14): §2.4.3.2-§2.4.3.5
-// (transport packet, adaptation field, continuity_counter, discontinuity_indicator), §2.4.3.6-
-// §2.4.3.7 (PES packet, PES_packet_length, PTS and DTS), §2.4.4.1-§2.4.4.2 (pointer_field),
-// §2.4.4.3-§2.4.4.4 (program association section), §2.4.4.8-§2.4.4.9 (TS program map section),
-// Table 2-34 (stream_type), §2.6.8 (registration descriptor), §2.6.18 (ISO 639 language
-// descriptor), Annex A (CRC_32). ITU-T H.264 (edition in force on 2026-12-14): §7.3.1 and Table
-// 7-1 (NAL unit header and types), §7.4.1 (emulation prevention; the last byte of a NAL unit is
-// not 0x00), §9.1 (Exp-Golomb), §7.3.2.1.1 and §7.4.2.1.1 (sequence parameter set, frame
-// cropping), Table 6-1 (SubWidthC, SubHeightC), Annex B (byte stream). ITU-T H.265 (edition in
-// force on 2026-12-14): §7.3.1.2 and Table 7-1 (NAL unit header and types), §7.3.2.2.1 (sequence
-// parameter set up to bit_depth_chroma_minus8), §7.3.3 (profile_tier_level), Table 6-1, Annex B.
-// ETSI TS 102 366 V1.4.1 (2017-09): §4.3.1-§4.3.2 (AC-3 syncinfo, bsi), Table 4.1 (fscod),
-// Table 4.3 (acmod), Table 4.13 (frame size code table), Annex A.2 (stream_type 0x81,
+// spec: ITU-T H.222.0 (06/2021) | ISO/IEC 13818-1: §2.4.3.2-§2.4.3.3 (transport packet,
+// continuity_counter, duplicate packets), §2.4.3.4-§2.4.3.5 (adaptation field,
+// discontinuity_indicator), §2.4.3.6-§2.4.3.7 (PES packet, PES_packet_length, PTS and DTS),
+// §2.4.4.2-§2.4.4.3 (pointer_field), §2.4.4.4 and §2.4.4.6 (program association section),
+// §2.4.4.9-§2.4.4.10 (TS program map section), Table 2-34 (stream_type), §2.6.8-§2.6.9
+// (registration descriptor), §2.6.18-§2.6.19 (ISO 639 language descriptor), Annex A (CRC_32).
+// ITU-T H.264: §7.3.1 and Table 7-1 (NAL unit header and types), §7.4.1 (emulation prevention;
+// the last byte of a NAL unit is not 0x00), §9.1 (Exp-Golomb), §7.3.2.1.1 and §7.4.2.1.1
+// (sequence parameter set, frame cropping), Table 6-1 (SubWidthC, SubHeightC), §7.3.2.3.1 and
+// §D.1.8 (SEI message, recovery point), §7.3.3 and Table 7-6 (slice_type), Annex B (byte
+// stream). ITU-T H.265: §7.3.1.2 and Table 7-1 (NAL unit header and types), §7.3.2.2.1
+// (sequence parameter set up to bit_depth_chroma_minus8), §7.3.3 (profile_tier_level), Table
+// 6-1, Annex B. ETSI TS 102 366 V1.4.1 (2017-09): §4.3.1-§4.3.2 (AC-3 syncinfo, bsi), Table 4.1
+// (fscod), Table 4.3 (acmod), Table 4.13 (frame size code table), Annex A.2 (stream_type 0x81,
 // registration "AC-3"), Annex E §E.1.2.2 and Tables E.1.1-E.1.4 (E-AC-3 bsi, strmtyp,
 // numblkscod, chanmap), Annex F §F.6 and Table F.6.1 (`dec3`). ETSI EN 300 468 V1.17.1 Table 12
-// and Annex D (AC-3_descriptor tag 0x6A, enhanced_AC-3_descriptor tag 0x7A). The `avcC` and
-// `hvcC` records (ISO/IEC 14496-15), ADTS and the AudioSpecificConfig (ISO/IEC 13818-7 and
-// 14496-3) and the 4-octet M2TS packet prefix are not free documents: their layouts were taken
-// as SOURCES-ts.md records and checked against the bytes of our own fixtures.
+// and Annex D (AC-3_descriptor tag 0x6A, enhanced_AC-3_descriptor tag 0x7A). Not from a free
+// document, as SOURCES-ts.md records: the `avcC` and `hvcC` layouts (ISO/IEC 14496-15), ADTS,
+// the AudioSpecificConfig and the AAC sampling frequency table (ISO/IEC 13818-7, 14496-3), the
+// 4-octet M2TS packet prefix, and stream_type 0x87 (ATSC A/52 Annex G): each checked against
+// the bytes of our own fixtures or the ffprobe oracle.
 
 //! Reads an MPEG transport stream (`.ts`, 188-octet packets, or `.m2ts`, 192) as tracks and
 //! packets, for rewriting as MP4 without decoding: H.264 and H.265 access units become
@@ -111,7 +113,7 @@ fn kind_of(stream_type: u8, descriptors: &[u8]) -> Result<Option<Kind>, &'static
     }))
 }
 
-/// (tag, body) of each descriptor in a loop (§2.6.1); a descriptor that runs past the end ends it.
+/// (tag, body) of each descriptor in a loop (§2.6); a descriptor that runs past the end ends it.
 fn descriptor_list(bytes: &[u8]) -> Vec<(u8, &[u8])> {
     let mut out = Vec::new();
     let mut at = 0usize;
@@ -470,7 +472,7 @@ impl Transport {
         value
     }
 
-    /// Collects PSI sections (§2.4.4.1-§2.4.4.2) on the PAT or PMT PID.
+    /// Collects PSI sections (pointer_field: §2.4.4.2-§2.4.4.3) on the PAT or PMT PID.
     fn psi(&mut self, pat: bool, unit_start: bool, payload: &[u8]) {
         let mut sec = std::mem::take(if pat { &mut self.pat } else { &mut self.pmt });
         if unit_start {
@@ -516,7 +518,7 @@ impl Transport {
         }
     }
 
-    /// §2.4.4.3: the first program's PMT PID.
+    /// §2.4.4.4, §2.4.4.6: the first program's PMT PID.
     fn read_pat(&mut self, s: &[u8]) {
         if self.pat_read || s.len() < 12 || s[0] != 0x00 || s[5] & 1 == 0 || crc32(s) != 0 {
             return;
@@ -533,7 +535,7 @@ impl Transport {
         }
     }
 
-    /// §2.4.4.8: the program's elementary streams.
+    /// §2.4.4.9-§2.4.4.10: the program's elementary streams.
     fn read_pmt(&mut self, s: &[u8]) {
         if self.pmt_read || s.len() < 16 || s[0] != 0x02 || s[5] & 1 == 0 || crc32(s) != 0 {
             return;
@@ -770,7 +772,7 @@ fn parse_avc_sps(nal: &[u8]) -> MResult<SpsInfo> {
         top = b.ue()? as u64;
         bottom = b.ue()? as u64;
     }
-    // §7.4.2.1.1, equations 7-19 to 7-22.
+    // §7.4.2.1.1: CropUnitX and CropUnitY.
     let field = if frame_mbs_only { 1 } else { 2 };
     let (crop_x, crop_y) = if chroma == 0 || separate {
         (1, field)
