@@ -930,6 +930,9 @@ jobs:
           #!/usr/bin/env bash
           # ks-gradle <label> <command...>
           label="$1"; shift
+          # The bash running this, for gradle-retry.mjs to run the command with (Windows: Git Bash's).
+          if command -v cygpath > /dev/null 2>&1; then KS_BASH="$(cygpath -w "$BASH")"; else KS_BASH="$BASH"; fi
+          export KS_BASH
           extra=()
           [ "${KS_WRITE_METADATA:-}" != true ] || extra=(--write-verification-metadata sha256 --no-configuration-cache)
           tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/gradle-retry.mjs"
@@ -1412,6 +1415,9 @@ jobs:
           #!/usr/bin/env bash
           # ks-gradle <label> <command...>
           label="$1"; shift
+          # The bash running this, for gradle-retry.mjs to run the command with (Windows: Git Bash's).
+          if command -v cygpath > /dev/null 2>&1; then KS_BASH="$(cygpath -w "$BASH")"; else KS_BASH="$BASH"; fi
+          export KS_BASH
           extra=()
           [ "${KS_WRITE_METADATA:-}" != true ] || extra=(--write-verification-metadata sha256 --no-configuration-cache)
           tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/gradle-retry.mjs"
@@ -1756,6 +1762,9 @@ jobs:
           #!/usr/bin/env bash
           # ks-gradle <label> <command...>
           label="$1"; shift
+          # The bash running this, for gradle-retry.mjs to run the command with (Windows: Git Bash's).
+          if command -v cygpath > /dev/null 2>&1; then KS_BASH="$(cygpath -w "$BASH")"; else KS_BASH="$BASH"; fi
+          export KS_BASH
           extra=()
           [ "${KS_WRITE_METADATA:-}" != true ] || extra=(--write-verification-metadata sha256 --no-configuration-cache)
           tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/gradle-retry.mjs"

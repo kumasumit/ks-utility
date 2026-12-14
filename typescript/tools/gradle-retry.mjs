@@ -80,8 +80,9 @@ export function candidate(cwd = process.cwd()) {
 
 function runOnce(cmd, args) {
   return new Promise((done) => {
-    // Through bash, so ./gradlew runs the same on Linux, macOS and Windows (Git Bash).
-    const child = spawn("bash", ["-c", '"$@"', "bash", cmd, ...args], { stdio: ["inherit", "pipe", "pipe"] });
+    // Through bash, so ./gradlew runs the same on Linux, macOS and Windows: KS_BASH is the bash
+    // that called us (on Windows Git Bash's, as a Windows path; never WSL's bash.exe).
+    const child = spawn(process.env.KS_BASH || "bash", ["-c", '"$@"', "bash", cmd, ...args], { stdio: ["inherit", "pipe", "pipe"] });
     const chunks = [];
     child.stdout.on("data", (d) => { process.stdout.write(d); chunks.push(d); });
     child.stderr.on("data", (d) => { process.stderr.write(d); chunks.push(d); });
