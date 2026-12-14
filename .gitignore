@@ -46,6 +46,7 @@ desktop.ini
 
 # ---- Logs ----
 *.log
+!typescript/test/fixtures/gradle-retry/*.log
 
 # ---- Rust ----
 target/
