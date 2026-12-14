@@ -41,6 +41,14 @@ export const MODULE_POLICY = {
   "playback-ui": { ks: ["playback-engine"], pure: false },
 };
 
+/**
+ * Capabilities a module offers beside itself (Gradle `requireCapability("com.ks:<name>")`): variants of the
+ * same module with a smaller shape, mapped to the module they select a variant of. The archive engine's
+ * `archive-engine-no-unrar` is the jar without the native UnRAR library (AST-040). A capability is a
+ * coordinate of ks-utility, not a module of its own: it adds nothing to an app's closure.
+ */
+export const CAPABILITIES = { "archive-engine-no-unrar": "archive-engine" };
+
 /** Modules that only Android targets may take. */
 export const ANDROID_ONLY = new Set(["file-engine-android"]);
 
@@ -78,7 +86,7 @@ export function utilityCapabilityProblems(files, read) {
       if (TESTKIT.test(e.to) && e.kind !== "test") problems.push(`${f}: ${e.to} is a test kit used outside tests (${e.config}); a test kit stays in test configurations and source sets`);
     }
     for (const m of text.matchAll(/\bkumasumit\/(ks-[\w-]+?)(?:\.git)?\b/g)) if (m[1] !== "ks-utility") problems.push(`${f}: names ${m[1]}, an app's repository; ks-utility depends on no app`);
-    for (const m of text.matchAll(/"com\.ks:([\w.-]+)/g)) if (!known.has(m[1]) && !TESTKIT.test(m[1])) problems.push(`${f}: com.ks:${m[1]} is no module of ks-utility`);
+    for (const m of text.matchAll(/"com\.ks:([\w.-]+)/g)) if (!known.has(m[1]) && !(m[1] in CAPABILITIES) && !TESTKIT.test(m[1])) problems.push(`${f}: com.ks:${m[1]} is no module of ks-utility`);
   }
   return [...new Set(problems)];
 }
@@ -109,7 +117,7 @@ export function appCapabilityProblems(buildFiles, catalogue, allowed = null) {
   for (const { path, text: raw } of buildFiles) {
     let text = raw;
     for (const [acc, module] of Object.entries(aliases)) text = text.replace(new RegExp(`${acc.replaceAll(".", "\\.")}(?![\\w.])`, "g"), `"com.ks:${module}"`);
-    for (const m of text.matchAll(/"com\.ks:([\w.-]+)/g)) if (!names.includes(m[1])) problems.push(`${path}: com.ks:${m[1]} is no module of ks-utility (an app depends on no other app)`);
+    for (const m of text.matchAll(/"com\.ks:([\w.-]+)/g)) if (!names.includes(m[1]) && !(m[1] in CAPABILITIES)) problems.push(`${path}: com.ks:${m[1]} is no module of ks-utility (an app depends on no other app)`);
     const target = targetOf(path);
     for (const e of edgesInBuildFile(text, names)) {
       if (e.kind === "production" || e.kind === "build-tool") declared.add(e.to);
@@ -122,7 +130,9 @@ export function appCapabilityProblems(buildFiles, catalogue, allowed = null) {
   }
   if (allowed) {
     const graph = policyGraph();
-    const permitted = new Set(allowed);
+    // A capability in the list means the module it selects a variant of.
+    const permitted = new Set(allowed.map((a) => CAPABILITIES[a] ?? a));
+    allowed = allowed.map((a) => CAPABILITIES[a] ?? a);
     for (const d of declared) if (known.has(d) && !permitted.has(d)) problems.push(`the app takes ks-utility's ${d}, which "ks-utility-modules" in ks-suite-check.json does not list (listed: ${allowed.join(", ") || "none"})`);
     for (const d of declared) for (const c of closure(d, graph)) if (!permitted.has(c) && !allowed.some((a) => closure(a, graph).has(c))) problems.push(`the app's ${d} brings ${c} along, which "ks-utility-modules" does not list or reach`);
   }

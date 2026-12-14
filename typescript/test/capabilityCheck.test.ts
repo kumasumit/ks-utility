@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
-import { appCapabilityProblems, catalogueAliases, MODULE_POLICY, targetOf, utilityCapabilityProblems } from "../tools/capability-check.mjs";
+import { appCapabilityProblems, CAPABILITIES, catalogueAliases, MODULE_POLICY, targetOf, utilityCapabilityProblems } from "../tools/capability-check.mjs";
 // @ts-ignore: a plain JavaScript module
 import { suiteCheck, PLATFORM_FOLDERS } from "../tools/suite-check.mjs";
 import { execFileSync } from "node:child_process";
@@ -128,4 +128,16 @@ test("ks-suite-check: the setting is a list, and the rules run on an app's build
   assert.match(out, /file-engine-android is Android only and is taken in desktop\/mac/);
   put("ks-suite-check.json", '{"ks-utility-modules": ["utility"]}');
   assert.match((suiteCheck(root, { langTool }) as string[]).join(" | "), /takes ks-utility's file-engine-android, which "ks-utility-modules"/);
+});
+
+// issue: KU-057
+test("a capability of a module (archive-engine-no-unrar) is no unknown module, for an app and for ks-utility", () => {
+  assert.equal(CAPABILITIES["archive-engine-no-unrar"], "archive-engine");
+  const variant = 'dependencies { implementation(libs.ks.archive.engine) { capabilities { requireCapability("com.ks:archive-engine-no-unrar") } } }';
+  assert.deepEqual(app({ "shared/build.gradle.kts": variant }), [], "the ZIP-only variant of the archive engine");
+  assert.deepEqual(app({ "shared/build.gradle.kts": variant }, ["archive-engine"]), [], "the module in the list covers its variant");
+  assert.deepEqual(app({ "shared/build.gradle.kts": variant }, ["archive-engine-no-unrar"]), [], "so does the capability's own name");
+  assert.match(app({ "shared/build.gradle.kts": variant }, ["utility"]).join(" | "), /takes ks-utility's archive-engine, which "ks-utility-modules"/, "an unlisted engine is still refused");
+  assert.match(app({ "shared/build.gradle.kts": 'dependencies { implementation("com.ks:archive-engine-no-rar") }' }).join(" | "), /com\.ks:archive-engine-no-rar is no module of ks-utility/, "a misspelt name is still unknown");
+  assert.deepEqual(problems({ "kotlin/file-engine/build.gradle.kts": 'dependencies { api("com.ks:archive-engine") { capabilities { requireCapability("com.ks:archive-engine-no-unrar") } } }' }), []);
 });
