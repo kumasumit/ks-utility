@@ -43,6 +43,7 @@ export function ciChanges(paths, { root = ROOT, edges = edgesAt(root), roots = r
     if (CI_ITSELF.test(f)) everything();
     else if (QUIET.test(f)) continue;
     else if (/^kotlin\/utility-lang\/src\/test\/resources\//.test(f)) { withDependants("utility-lang"); typescript = true; } // shared with the TypeScript tests
+    else if (/^kotlin\/media-core\/src\/test\/resources\//.test(f)) rust = true; // media-core's own workflow, plus the Rust media tests that read its corpus and results
     else if (module && standalone.has(module)) continue; // a workflow of its own
     else if (module && roots.includes(module)) withDependants(module);
     else if (f.startsWith("kotlin/")) roots.forEach((m) => modules.add(m)); // the root build itself, the shared toolchain

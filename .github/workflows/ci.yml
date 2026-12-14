@@ -108,6 +108,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/dev' }}
       - run: cargo test --manifest-path rust/Cargo.toml
       - run: cargo test --manifest-path rust/Cargo.toml --features signed-update
+      # The clean-room media module (specs/plan-media-engine.md, phase 1), on its own: it reads
+      # kotlin/media-core's fixture corpus and shared probe results, and ffprobe as an oracle where present.
+      - run: cargo test --manifest-path rust/Cargo.toml --features media
 
   typescript:
     name: TypeScript and language files

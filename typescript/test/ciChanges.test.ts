@@ -33,6 +33,8 @@ test("a change runs its own tests, the modules that use it and the wrapper", () 
 test("media-core and file-engine-android run their own workflows, not the root build's tests", () => {
   assert.deepEqual(run("kotlin/media-core/src/main/kotlin/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
   assert.deepEqual(run("kotlin/media-core/build.gradle.kts"), ["kotlin=", "rust=false", "typescript=false"]);
+  // The fixture corpus and the shared probe results are read by the Rust media tests too.
+  assert.deepEqual(run("kotlin/media-core/src/test/resources/probe-results/a.mkv.json"), ["kotlin=", "rust=true", "typescript=false"]);
   assert.deepEqual(run("kotlin/file-engine-android/src/main/kotlin/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
   assert.deepEqual(run("kotlin/archive-engine/src/A.kt", "kotlin/playback-ui/src/B.kt"), ["kotlin=", "rust=false", "typescript=false"]);
 });

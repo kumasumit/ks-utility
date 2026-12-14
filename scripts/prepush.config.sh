@@ -10,11 +10,13 @@ KOTLIN_CMDS=(
   "cd kotlin/archive-engine && ./gradlew -q --console=plain apiCheck test assemble"
   "cd kotlin/media-core && ./gradlew -q --console=plain apiCheck test assemble"
 )
-TAURI_PATHS='^rust/'
+TAURI_PATHS='^(rust/|kotlin/media-core/src/test/resources/)'
 TAURI_CMDS=(
   "cargo test --manifest-path rust/Cargo.toml"
   "cargo test --manifest-path rust/Cargo.toml --features signed-update"
   "cargo clippy --manifest-path rust/Cargo.toml --features signed-update --all-targets -- -D warnings"
+  "cargo test --manifest-path rust/Cargo.toml --features media"
+  "cargo clippy --manifest-path rust/Cargo.toml --features media --all-targets -- -D warnings"
 )
 TS_PATHS='^(typescript/|lang/|package\.json$|\.github/|specs/hindi-style\.md$|tools/media-fixtures/|kotlin/media-core/src/test/resources/fixtures/)'
 TS_CMDS=("npm test" "npm run check:lang" "npm run test:media-fixtures")
