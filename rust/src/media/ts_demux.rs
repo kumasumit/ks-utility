@@ -368,7 +368,10 @@ impl Transport {
                 if cc == last && !discontinuity {
                     return; // §2.4.3.3: a duplicate packet
                 }
-                if cc != (last + 1) & 0x0F && !discontinuity {
+                // A gap drops the PES in progress, unless it falls just before a new PES: then
+                // nothing of it is known to be lost (HLS segments joined from a packager that
+                // restarts the counters), and an unbounded video PES ends there.
+                if cc != (last + 1) & 0x0F && !discontinuity && !(unit_start && has_payload) {
                     es.active = false;
                     es.buf.clear();
                 }
@@ -2516,6 +2519,16 @@ mod tests {
         let bytes: Vec<u8> = packets.iter().enumerate().filter(|(i, _)| *i != victim).flat_map(|(_, p)| p.iter().copied()).collect();
         let (_, got) = read_all(bytes);
         assert_eq!(counts(&got), (counts(&want).0 - 1, counts(&want).1));
+        // A counter jump on the first packet of a PES (joined segments) loses nothing.
+        let mut jumped = original.clone();
+        let first_of_pes = packets.iter().enumerate().filter(|(_, p)| pid(p) == 0x100 && p[1] & 0x40 != 0).map(|(i, _)| i).nth(5).unwrap();
+        for (i, p) in packets.iter().enumerate().skip(first_of_pes) {
+            if pid(p) == 0x100 {
+                let at = i * PACKET + 3;
+                jumped[at] = (jumped[at] & 0xF0) | ((jumped[at] + 5) & 0x0F);
+            }
+        }
+        assert!(read_all(jumped).1 == want, "a counter jump at a PES start lost data");
         // A transport_error_indicator drops its PES the same way.
         let mut flagged = original.clone();
         flagged[victim * PACKET + 1] |= 0x80;
@@ -2528,7 +2541,7 @@ mod tests {
                 dup.extend_from_slice(p);
             }
         }
-        assert_eq!(read_all(dup).1, want);
+        assert!(read_all(dup).1 == want, "a duplicate packet changed the output");
     }
 
     #[test]
