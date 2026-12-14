@@ -931,6 +931,41 @@ fn nal_units(data: &[u8]) -> Vec<&[u8]> {
     out
 }
 
+/// H.264 §7.3.2.3.1 and §D.1.8: whether an SEI NAL unit holds a recovery_point message with
+/// recovery_frame_cnt 0.
+fn has_recovery_point(nal: &[u8]) -> bool {
+    let r = rbsp(nal);
+    let mut at = 1;
+    // Each sei_message: payloadType and payloadSize as runs of 0xFF plus a last byte.
+    while at < r.len() && r[at] != 0x80 {
+        let value = |at: &mut usize| -> Option<usize> {
+            let mut v = 0usize;
+            loop {
+                let b = *r.get(*at)?;
+                *at += 1;
+                v = v.saturating_add(b as usize);
+                if b != 0xFF {
+                    return Some(v);
+                }
+            }
+        };
+        let (Some(kind), Some(size)) = (value(&mut at), value(&mut at)) else { return false };
+        let Some(body) = r.get(at..at + size) else { return false };
+        if kind == 6 {
+            return Bits::new(body, 0).ue().is_ok_and(|count| count == 0);
+        }
+        at += size;
+    }
+    false
+}
+
+/// H.264 §7.3.3 and Table 7-6: whether a non-IDR slice is an I or SI slice.
+fn is_intra_slice(nal: &[u8]) -> bool {
+    let head: Vec<u8> = rbsp(nal.get(..nal.len().min(32)).unwrap_or(&[]));
+    let mut b = Bits::new(&head, 1);
+    b.ue().is_ok() && b.ue().is_ok_and(|t| matches!(t, 2 | 4 | 7 | 9))
+}
+
 fn nal_type(kind: Kind, nal: &[u8]) -> u8 {
     let h = nal.first().copied().unwrap_or(0);
     if kind == Kind::H264 { h & 0x1F } else { (h >> 1) & 0x3F }
@@ -1540,16 +1575,16 @@ impl TsDemuxer {
         }
     }
 
-    /// Whether a PES without a PTS begins a new access unit: an AUD or parameter set first, or
+    /// Whether a PES without a PTS begins a new access unit: an AUD, parameter set or SEI first, or
     /// a first slice (H.264 first_mb_in_slice 0, coded as the bit '1'; H.265
     /// first_slice_segment_in_pic_flag).
     fn begins_unit(kind: Kind, first: Option<&&[u8]>) -> bool {
         let Some(n) = first else { return false };
         let t = nal_type(kind, n);
         if kind == Kind::H264 {
-            matches!(t, 7..=9) || (matches!(t, 1 | 5) && n.get(1).is_some_and(|b| b & 0x80 != 0))
+            matches!(t, 6..=9) || (matches!(t, 1 | 5) && n.get(1).is_some_and(|b| b & 0x80 != 0))
         } else {
-            matches!(t, 32..=35) || (t <= 31 && n.get(2).is_some_and(|b| b & 0x80 != 0))
+            matches!(t, 32..=35 | 39) || (t <= 31 && n.get(2).is_some_and(|b| b & 0x80 != 0))
         }
     }
 
@@ -1561,15 +1596,26 @@ impl TsDemuxer {
         let s = &mut self.streams[pes.es];
         let mut data = Vec::with_capacity(pes.data.len() + 16);
         let mut key = false;
+        let mut recovery = false;
+        let mut intra = false;
         for n in nals {
             let t = nal_type(kind, n);
             if t == aud || s.known_sets.iter().any(|k| k == n) {
                 continue;
             }
-            key |= if kind == Kind::H264 { t == 5 } else { (16..=21).contains(&t) };
+            if kind == Kind::H264 {
+                key |= t == 5;
+                recovery |= t == 6 && has_recovery_point(n);
+                intra |= t == 1 && is_intra_slice(n);
+            } else {
+                key |= (16..=21).contains(&t);
+            }
             data.extend_from_slice(&(n.len() as u32).to_be_bytes());
             data.extend_from_slice(n);
         }
+        // H.264 without IDR pictures (some broadcast encoders): a recovery point SEI that
+        // recovers at once (recovery_frame_cnt 0) on an I picture is a random access point.
+        key |= recovery && intra;
         if !starts_unit && let Some(p) = s.pending.as_mut() {
             p.data.extend_from_slice(&data);
             p.key |= key;
@@ -2545,6 +2591,40 @@ mod tests {
                 read_everything(bytes);
             }
         }
+    }
+
+    #[test]
+    fn recovery_points_without_idr() {
+        // SEI: payloadType 6, size 1, recovery_frame_cnt 0 ('1'), then rbsp trailing bits.
+        assert!(has_recovery_point(&[0x06, 0x06, 0x01, 0xC0, 0x80]));
+        assert!(!has_recovery_point(&[0x06, 0x06, 0x01, 0x40, 0x80])); // recovery_frame_cnt 1
+        assert!(!has_recovery_point(&[0x06, 0x05, 0x02, 0xFF]));
+        // Non-IDR slices: first_mb_in_slice 0, slice_type 7 (I) or 5 (P).
+        assert!(is_intra_slice(&[0x41, 0b1000_1000, 0]));
+        assert!(!is_intra_slice(&[0x41, 0b1001_1000, 0]));
+        // A stream of such pictures: the first one starts the track and is a keyframe.
+        let sps = [0x67, 0x42, 0x00, 0x0A, 0xFB, 0xD0];
+        let pps = [0x68, 0xCE, 0x38, 0x80];
+        let mut w = TsWriter::default();
+        w.pat(0x1000);
+        w.pmt(0x1000, &[(0x1B, 0x100, Vec::new())]);
+        for i in 0..4i64 {
+            let mut es = vec![0, 0, 0, 1, 0x09, 0xF0, 0, 0, 0, 1];
+            es.extend(sps);
+            es.extend([0, 0, 0, 1]);
+            es.extend(pps);
+            if i % 2 == 1 {
+                es.extend([0, 0, 1, 0x06, 0x06, 0x01, 0xC0, 0x80, 0, 0, 1, 0x41, 0b1000_1000, 0x10]);
+            } else {
+                es.extend([0, 0, 1, 0x41, 0b1001_1000, 0x10]);
+            }
+            w.pes(0x100, 0xE0, Some(i * 3600), None, &es, false);
+        }
+        let (tracks, packets) = read_all(w.out);
+        assert_eq!((tracks[0].width, tracks[0].height), (16, 16));
+        assert_eq!(packets.len(), 3, "the P picture before the first recovery point is dropped");
+        assert_eq!(packets.iter().map(|p| p.keyframe).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(packets[0].pts, 3600);
     }
 
     #[test]
