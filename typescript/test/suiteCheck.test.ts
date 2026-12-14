@@ -123,12 +123,14 @@ test("a Tauri pin that is not the newest tag fails; the newest passes", () => {
   const root = goodApp();
   write(root, "shared/package.json", '{"dependencies": {"ks-utility": "git+https://github.com/kumasumit/ks-utility.git#v0.13.2"}}');
   write(root, "shared/src-tauri/Cargo.toml", '[package]\nname = "a"\nversion = "0.0.0"\n[dependencies]\nks-utility = { git = "https://github.com/kumasumit/ks-utility", tag = "v0.14.0" }\n');
-  const problems = check(root, { tag: "v0.14.0", commit: "abc" });
+  const sha = "c".repeat(40);
+  write(root, "shared/package-lock.json", `{"packages": {"node_modules/ks-utility": {"resolved": "git+ssh://git@github.com/kumasumit/ks-utility.git#${sha}"}}}`);
+  write(root, "shared/src-tauri/Cargo.lock", `source = "git+https://github.com/kumasumit/ks-utility?tag=v0.14.0#${sha}"\n`);
+  const problems = check(root, { tag: "v0.14.0", commit: sha }).filter((p) => /pins ks-utility/.test(p));
   assert.equal(problems.length, 1, problems.join(" | "));
   assert.match(problems[0], /shared\/package\.json pins ks-utility v0\.13\.2, not the newest tag v0\.14\.0/);
   write(root, "shared/package.json", '{"dependencies": {"ks-utility": "git+https://github.com/kumasumit/ks-utility.git#v0.14.0"}}');
-  assert.deepEqual(check(root, { tag: "v0.14.0", commit: "abc" }), []);
-  assert.deepEqual(check(root, { tag: "v0.14.0", commit: "abc" }), []);
+  assert.deepEqual(check(root, { tag: "v0.14.0", commit: sha }), []);
 });
 
 test("the shared workflows are called at @main; @dev only in a rehearsal", () => {
@@ -177,6 +179,8 @@ test("a Tauri app may pin a ks-utility dev commit in a DEV build only", () => {
   const sha = "abcdef1234567890abcdef1234567890abcdef12";
   write(root, "shared/package.json", `{"dependencies": {"ks-utility": "git+https://github.com/kumasumit/ks-utility.git#${sha}"}}`);
   write(root, "shared/src-tauri/Cargo.toml", `[package]\nname = "a"\nversion = "0.0.0"\n[dependencies]\nks-utility = { git = "https://github.com/kumasumit/ks-utility", rev = "${sha.slice(0, 7)}" }\n`);
+  write(root, "shared/package-lock.json", `{"packages": {"node_modules/ks-utility": {"resolved": "git+ssh://git@github.com/kumasumit/ks-utility.git#${sha}"}}}`);
+  write(root, "shared/src-tauri/Cargo.lock", `source = "git+https://github.com/kumasumit/ks-utility?rev=${sha.slice(0, 7)}#${sha}"\n`);
   const newest = { tag: "v0.19.0", commit: "2".repeat(40) };
   const release = suiteCheck(root, { newest, langTool });
   assert.equal(release.filter((p: string) => /pins ks-utility commit abcdef1/.test(p)).length, 2, release.join(" | "));

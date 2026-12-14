@@ -9,7 +9,8 @@
 // Prints one line per problem (with ::error:: for GitHub) and exits 1 when there is any.
 // `--newest` and `--newest-commit` are ks-utility's newest tag and its commit; without them the
 // pin is not checked. `--rehearsal` also accepts calls of ks-utility's shared workflows at @dev,
-// and with `--dev-commit <sha>` (ks-utility's dev head) a submodule pinned there.
+// and with `--dev-commit <sha>` (ks-utility's dev head) a pin there. `--require-submodule` fails a
+// Kotlin app whose ks-utility submodule is not checked out (the pin rules: typescript/tools/pin-check.mjs).
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -17,6 +18,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pinProblems } from "./pin-check.mjs";
 
 export const PLATFORM_FOLDERS = ["tv/google-tv", "desktop/mac", "desktop/windows", "mobile/android", "mobile/ios"];
 
@@ -247,7 +249,7 @@ export function artifactProblems(paths) {
 const isUtility = (root) => { try { return JSON.parse(read(join(root, "package.json"))).name === "ks-utility"; } catch { return false; } };
 
 /** The problems of the app at `root`. `newest`: ks-utility's newest tag and commit, or null. */
-export function suiteCheck(root, { newest = null, langTool = null, allowDev = false, devCommit = null } = {}) {
+export function suiteCheck(root, { newest = null, langTool = null, allowDev = false, devCommit = null, requireSubmodule = false } = {}) {
   if (isUtility(root)) return [...utilityProblems(root), ...issueLedgerProblems(root)];
   const problems = [];
   const all = files(root);
@@ -390,34 +392,9 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     if (m[1] !== "ks-utility") problems.push(`.gitmodules: ${m[1]} is another app's repository; no app depends on another app (shared code lives in ks-utility)`);
   }
 
-  // 7. The ks-utility pin is the newest tag.
-  if (newest) {
-    const pins = [];
-    if (existsSync(join(root, ".gitmodules")) && /path\s*=\s*ks-utility\b/.test(read(join(root, ".gitmodules")))) {
-      try {
-        const line = execFileSync("git", ["-C", root, "ls-tree", "HEAD", "ks-utility"], { encoding: "utf8" });
-        const sha = line.split(/\s+/)[2];
-        // A DEV build may also pin ks-utility's dev head, to try unreleased ks-utility work
-        // in one app before it is tagged (specs/suite-check.md); a release never may.
-        if (sha) pins.push({ where: "the ks-utility submodule", ok: sha === newest.commit || (allowDev && devCommit !== null && sha === devCommit), got: sha.slice(0, 7) });
-      } catch { /* not a git checkout: nothing to compare */ }
-    }
-    for (const f of all.filter((f) => /^(package\.json|Cargo\.toml)$/.test(basename(f)))) {
-      for (const m of read(f).matchAll(/ks-utility(?:\.git)?(?:#|"[^\n]*?tag\s*=\s*")(v\d+\.\d+\.\d+)/g)) {
-        pins.push({ where: rel(f), ok: m[1] === newest.tag, got: m[1] });
-      }
-      // A commit pin (npm "ks-utility.git#<sha>", Cargo rev = "<sha>"): only a DEV build on
-      // ks-utility's dev may use one; a branch pin never.
-      for (const m of read(f).matchAll(/ks-utility(?:\.git)?(?:#|"[^\n]*?rev\s*=\s*")([0-9a-f]{7,40})\b/g)) {
-        const ok = allowDev && devCommit !== null && (devCommit.startsWith(m[1]) || m[1].startsWith(devCommit));
-        pins.push({ where: rel(f), ok, got: `commit ${m[1].slice(0, 7)}` });
-      }
-      for (const m of read(f).matchAll(/ks-utility[^\n]*?branch\s*=\s*"([^"]+)"/g)) {
-        pins.push({ where: rel(f), ok: false, got: `branch ${m[1]} (pin a tag, or in a DEV build a commit)` });
-      }
-    }
-    for (const p of pins) if (!p.ok) problems.push(`${p.where} pins ks-utility ${p.got}, not the newest tag ${newest.tag}; move the pin first (the suite's release cycle, step 1)`);
-  }
+  // 7. The ks-utility pin: the declarations the app's stack must make, all the newest tag
+  // (typescript/tools/pin-check.mjs, AST-023).
+  problems.push(...pinProblems(root, all, { newest, allowDev, devCommit, requireSubmodule }));
 
   // 8. The app's workflows call ks-utility's shared workflows at @main, which is always the
   //    newest release (ks-utility's main moves only with a tag), so there is nothing to bump and
@@ -444,12 +421,12 @@ function main(argv) {
     console.log(problems.length ? `ks-suite-check: ${problems.length} problem(s) in the built files.` : "ks-suite-check: built files OK (no FFmpeg, libav or libVLC).");
     return problems.length ? 1 : 0;
   }
-  if (!root) { console.error("usage: suite-check.mjs <app dir> [--newest <tag> --newest-commit <sha>] [--rehearsal [--dev-commit <sha>]]"); return 2; }
+  if (!root) { console.error("usage: suite-check.mjs <app dir> [--newest <tag> --newest-commit <sha>] [--rehearsal [--dev-commit <sha>]] [--require-submodule]"); return 2; }
   const opt = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
   const tag = opt("--newest");
   const commit = opt("--newest-commit");
   const here = dirname(fileURLToPath(import.meta.url));
-  const problems = suiteCheck(root, { newest: tag && commit ? { tag, commit } : null, langTool: join(here, "lang.mjs"), allowDev: rest.includes("--rehearsal"), devCommit: opt("--dev-commit") ?? null });
+  const problems = suiteCheck(root, { newest: tag && commit ? { tag, commit } : null, langTool: join(here, "lang.mjs"), allowDev: rest.includes("--rehearsal"), devCommit: opt("--dev-commit") ?? null, requireSubmodule: rest.includes("--require-submodule") });
   for (const p of problems) console.log(`::error::ks-suite-check: ${p}`);
   console.log(problems.length ? `ks-suite-check: ${problems.length} problem(s).` : "ks-suite-check: OK.");
   return problems.length ? 1 : 0;
