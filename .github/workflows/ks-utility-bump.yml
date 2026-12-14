@@ -11,6 +11,11 @@ name: Move to the newest ks-utility (shared)
 #   2. runs the app's tests (`test`);
 #   3. only when they pass, commits "chore: move ks-utility to vX.Y.Z" and pushes it to dev.
 #      When they fail, nothing is pushed and an issue is opened (or the open one is updated).
+#      Only a tree the tests passed on is pushed (AST-024, KU-047): when dev moved while the tests
+#      ran, the commit is rebased onto it and the rebased tree is tested again, and the push is
+#      made from that tree; when dev already has the same move, nothing is pushed. The logic is
+#      typescript/tools/bump-push.mjs (tested against disposable repositories), the test runner
+#      with its download retries typescript/tools/bump-test.sh.
 #
 # Branches stay dev and main: it never makes another. A push by this workflow does not start
 # the app's other workflows (GitHub's rule for its own token); the tests ran here instead.
@@ -81,6 +86,19 @@ jobs:
           [ -n "$tag" ] || { echo "::error::could not read ks-utility's tags"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Newest ks-utility: $tag"
+
+      # The push logic and the test runner come from ks-utility itself (the workflow runs in the
+      # app's repository, whose pin is still the old one): main, or dev while this workflow is
+      # tried at @dev before it is tagged.
+      - name: ks-utility's bump tools
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          git clone -q --depth 1 --branch main -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          if [ ! -f "$tools/typescript/tools/bump-push.mjs" ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          fi
+          [ -f "$tools/typescript/tools/bump-push.mjs" ] || { echo "::error::ks-utility has no typescript/tools/bump-push.mjs"; exit 1; }
 
       - name: Move the pin
         id: move
@@ -187,63 +205,35 @@ jobs:
           workspaces: ${{ steps.tauri-locks.outputs.workspaces }}
 
       # A failure that is a download (Maven Central, the Gradle plugin portal, npm, crates.io not
-      # answering) is retried once, and named as such: it says nothing about the new tag.
+      # answering) is retried, and named as such: it says nothing about the new tag
+      # (typescript/tools/bump-test.sh).
       - name: The app's tests
         id: test
         if: steps.move.outputs.changed == 'true'
         env:
           KS_TEST: ${{ inputs.test }}
-        run: |
-          log="$RUNNER_TEMP/tests.log"
-          net='could not resolve plugin artifact|Could not (GET|HEAD|resolve|download)|Read timed out|Connect(ion)? timed out|Connection reset|Received status code (429|5[0-9][0-9])|ETIMEDOUT|ECONNRESET|EAI_AGAIN|failed to download|spurious network error'
-          run_tests() { set +e; ( eval "$KS_TEST" ) 2>&1 | tee "$log"; code=${PIPESTATUS[0]}; set -e; }
-          run_tests
-          if [ "$code" -ne 0 ] && grep -qiE "$net" "$log"; then
-            echo "::warning::The tests failed on a download; trying once more."
-            sleep 30
-            run_tests
-          fi
-          if [ "$code" -ne 0 ] && grep -qiE "$net" "$log"; then echo "download=true" >> "$GITHUB_OUTPUT"; fi
-          exit "$code"
+        run: bash "$RUNNER_TEMP/ks-utility-tools/typescript/tools/bump-test.sh"
 
+      # Only a tree the tests passed on is pushed. dev may have moved while the tests ran (the app's
+      # own work): the one commit, which changes only the pin and its lock files, is put on top of
+      # the new dev, the rebased tree is tested again, and only then is it pushed. Stop without a
+      # push when dev already has the same pin; fail when dev moved the pin elsewhere (a conflict)
+      # or the rebased tree fails the tests (typescript/tools/bump-push.mjs).
       - name: Commit and push to dev
+        id: push
         if: steps.move.outputs.changed == 'true' && steps.test.outcome == 'success'
         env:
           KS_TAG: ${{ steps.newest.outputs.tag }}
+          KS_TEST: ${{ inputs.test }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Only the pin and its lock files: anything else the tests left behind stays out.
-          if [ "$KS_KIND" = kotlin ]; then
-            git add ks-utility
-          else
-            git ls-files -m -- '*package.json' '*package-lock.json' '*Cargo.toml' '*Cargo.lock' | xargs -r git add --
-          fi
-          git diff --cached --stat
-          [ -n "$(git diff --cached --name-only)" ] || { echo "::error::nothing to commit after the move"; exit 1; }
-          git commit -q -m "chore: move ks-utility to $KS_TAG"
-          # dev may have moved while the tests ran (the app's own work). Put the one commit, which
-          # changes only the pin, on top of the new dev and push again; stop if dev already has
-          # the same pin, fail if dev moved the pin elsewhere (a conflict).
-          changed=$(git diff --name-only HEAD~1 HEAD)
-          for attempt in 1 2 3; do
-            if git push origin HEAD:dev; then
-              echo "::notice::Moved to ks-utility $KS_TAG and pushed to dev."
-              exit 0
-            fi
-            git fetch -q origin dev
-            if git diff --quiet origin/dev HEAD -- $changed; then
-              echo "::notice::dev already has ks-utility $KS_TAG; nothing to push."
-              exit 0
-            fi
-            if ! git -c rebase.autoStash=true rebase -q origin/dev; then
-              git rebase --abort || true
-              echo "::error::dev changed the ks-utility pin while the tests ran; move it by hand."
-              exit 1
-            fi
-          done
-          echo "::error::dev kept moving; the push failed three times."
-          exit 1
+          tools="$RUNNER_TEMP/ks-utility-tools/typescript/tools"
+          node "$tools/bump-push.mjs" push --kind "$KS_KIND" \
+            --message "chore: move ks-utility to $KS_TAG" \
+            --retest "bash $tools/bump-test.sh" \
+            --record "$RUNNER_TEMP/bump-record.jsonl"
+          cat "$RUNNER_TEMP/bump-record.jsonl"
 
       - name: Open an issue when the tests fail
         if: failure() && steps.move.outputs.changed == 'true'
@@ -252,8 +242,15 @@ jobs:
           KS_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           KS_DOWNLOAD: ${{ steps.test.outputs.download }}
           KS_TESTS: ${{ steps.test.outcome }}
+          KS_REASON: ${{ steps.push.outputs.reason }}
         run: |
-          if [ "$KS_TESTS" = success ]; then
+          if [ "$KS_REASON" = retest-failed ]; then
+            title="Moving to ks-utility $KS_TAG: the tests fail on dev's newer tree"
+            body="The move to ks-utility $KS_TAG passed the app's tests, but dev changed while they ran, and the rebased tree failed them, so nothing was pushed: $KS_RUN. Only a tree the tests passed on is pushed. Fix dev or the move, then run the move again."
+          elif [ "$KS_REASON" = conflict ]; then
+            title="Moving to ks-utility $KS_TAG: dev changed the pin while the tests ran"
+            body="The move to ks-utility $KS_TAG passed the app's tests, but dev changed the same pin or lock files meanwhile, so nothing was pushed: $KS_RUN. Move the pin by hand."
+          elif [ "$KS_TESTS" = success ]; then
             title="Moving to ks-utility $KS_TAG: the tests passed, the commit or push failed"
             body="The automatic move to ks-utility $KS_TAG passed the app's tests, but committing or pushing it to dev failed, so nothing was pushed: $KS_RUN. Check that the caller on main is the current one (repository_dispatch and the daily run use main's workflow file) and that dev has not moved meanwhile, then run the move again."
           elif [ "$KS_DOWNLOAD" = true ]; then
