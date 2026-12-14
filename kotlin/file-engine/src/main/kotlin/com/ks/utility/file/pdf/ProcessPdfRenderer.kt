@@ -10,15 +10,18 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 /**
- * How a desktop OS renderer is started: one helper process per call, speaking the protocol of
- * `native/pdf/ks_pdf_mac.c` (info / render, PDF path or bytes on stdin, PNG or text on stdout).
+ * How a desktop OS renderer is started per call: one helper process per call, speaking the protocol of
+ * `native/pdf/ks_pdf_mac.c` (info / render, PDF path or bytes on stdin, PNG or text on stdout). Used by
+ * macOS; Windows keeps one process per open document instead ([SessionPdfRenderer]).
  */
-internal interface PdfHelper {
+internal interface PdfPlatform {
     val platform: String
 
     /** Why the helper cannot run here, or null when it can. */
     fun unavailableReason(): String?
+}
 
+internal interface PdfHelper : PdfPlatform {
     /** The command and environment for one call. [args] are the protocol arguments after the mode. */
     fun command(mode: String, src: String, args: List<String>): Pair<List<String>, Map<String, String>>
 }
@@ -95,45 +98,21 @@ internal object HelperProcess {
     }
 }
 
-/** A [PdfRenderer] backed by a [PdfHelper] process: macOS CoreGraphics or Windows.Data.Pdf. */
+/** A [PdfRenderer] backed by a [PdfHelper] process per call: macOS CoreGraphics. */
 internal class ProcessPdfRenderer(private val helper: PdfHelper) : PdfRenderer {
     override val platform: String get() = helper.platform
     override val isAvailable: Boolean get() = helper.unavailableReason() == null
 
     override fun open(source: PdfSource, limits: PdfLimits): FileResult<PdfDocument> {
-        val head: ByteArray
-        val total: Long
-        when (source) {
-            is PdfSource.Bytes -> {
-                head = source.bytes.copyOf(minOf(source.bytes.size, PdfSafety.HEADER_SEARCH_BYTES))
-                total = source.bytes.size.toLong()
-            }
-            is PdfSource.File -> try {
-                total = Files.size(source.path)
-                head = Files.newInputStream(source.path).use { it.readNBytes(PdfSafety.HEADER_SEARCH_BYTES) }
-            } catch (e: IOException) {
-                return FileResult.Failure(FileEngineError.IoError(e.message ?: "Cannot read the PDF", source.path))
-            }
-        }
-        PdfSafety.preflight(head, total, limits)?.let { return FileResult.Failure(it) }
+        preflightSource(source, limits)?.let { return it }
         helper.unavailableReason()?.let { return PdfSafety.pdfFailure(PdfFailureReason.RENDERER_UNAVAILABLE, it) }
 
         val result = call(source, "info", listOf(limits.maxPages.toString()), limits.openTimeoutMillis, 1L shl 20)
         if (result is FileResult.Failure) return result
-        val text = (result as FileResult.Success).value.toString(Charsets.US_ASCII)
-        val lines = text.lines().filter { it.isNotBlank() }
-        val count = lines.firstOrNull()?.takeIf { it.startsWith("OK ") }?.removePrefix("OK ")?.trim()?.toIntOrNull()
-        if (count == null || count <= 0 || lines.size != count + 1) {
-            return FileResult.Failure(FileEngineError.MalformedDocument("Unexpected renderer answer", FileType.PDF))
+        return when (val sizes = parsePageInfo((result as FileResult.Success).value, limits)) {
+            is FileResult.Failure -> sizes
+            is FileResult.Success -> FileResult.Success(ProcessPdfDocument(source, sizes.value, limits))
         }
-        if (count > limits.maxPages) {
-            return PdfSafety.pdfFailure(PdfFailureReason.TOO_MANY_PAGES, "$count pages, limit ${limits.maxPages}")
-        }
-        val sizes = lines.drop(1).map { line ->
-            val parts = line.trim().split(' ')
-            PdfPageSize(parts.getOrNull(0)?.toFloatOrNull() ?: 0f, parts.getOrNull(1)?.toFloatOrNull() ?: 0f)
-        }
-        return FileResult.Success(ProcessPdfDocument(source, sizes, limits))
     }
 
     /** Runs one helper call; maps exit codes to the engine's errors. */
@@ -157,15 +136,8 @@ internal class ProcessPdfRenderer(private val helper: PdfHelper) : PdfRenderer {
         if (result.timedOut) {
             return PdfSafety.pdfFailure(PdfFailureReason.TIMEOUT, "Stopped after $timeoutMillis ms")
         }
-        val detail = result.stderr.ifBlank { "Renderer exit code ${result.exitCode}" }
-        return when (result.exitCode) {
-            0 -> FileResult.Success(result.stdout)
-            10 -> FileResult.Failure(FileEngineError.MalformedDocument(detail, FileType.PDF))
-            11 -> PdfSafety.pdfFailure(PdfFailureReason.PASSWORD_PROTECTED, detail)
-            12 -> PdfSafety.pdfFailure(PdfFailureReason.PAGE_OUT_OF_RANGE, detail)
-            13 -> PdfSafety.pdfFailure(PdfFailureReason.TOO_MANY_PAGES, detail)
-            else -> PdfSafety.pdfFailure(PdfFailureReason.RENDER_FAILED, detail)
-        }
+        if (result.exitCode == 0) return FileResult.Success(result.stdout)
+        return mapHelperCode(result.exitCode, result.stderr.ifBlank { "Renderer exit code ${result.exitCode}" })
     }
 
     private inner class ProcessPdfDocument(
@@ -200,4 +172,51 @@ internal class ProcessPdfRenderer(private val helper: PdfHelper) : PdfRenderer {
             source = null
         }
     }
+}
+
+/** Size and `%PDF-` header check on [source] before any OS renderer sees it; null when fine. */
+internal fun preflightSource(source: PdfSource, limits: PdfLimits): FileResult.Failure? {
+    val head: ByteArray
+    val total: Long
+    when (source) {
+        is PdfSource.Bytes -> {
+            head = source.bytes.copyOf(minOf(source.bytes.size, PdfSafety.HEADER_SEARCH_BYTES))
+            total = source.bytes.size.toLong()
+        }
+        is PdfSource.File -> try {
+            total = Files.size(source.path)
+            head = Files.newInputStream(source.path).use { it.readNBytes(PdfSafety.HEADER_SEARCH_BYTES) }
+        } catch (e: IOException) {
+            return FileResult.Failure(FileEngineError.IoError(e.message ?: "Cannot read the PDF", source.path))
+        }
+    }
+    return PdfSafety.preflight(head, total, limits)?.let { FileResult.Failure(it) }
+}
+
+/** Reads a helper's page list ("OK n" then "widthPt heightPt" per page) into page sizes. */
+internal fun parsePageInfo(info: ByteArray, limits: PdfLimits): FileResult<List<PdfPageSize>> {
+    val lines = info.toString(Charsets.US_ASCII).lines().filter { it.isNotBlank() }
+    val count = lines.firstOrNull()?.takeIf { it.startsWith("OK ") }?.removePrefix("OK ")?.trim()?.toIntOrNull()
+    if (count == null || count <= 0 || lines.size != count + 1) {
+        return FileResult.Failure(FileEngineError.MalformedDocument("Unexpected renderer answer", FileType.PDF))
+    }
+    if (count > limits.maxPages) {
+        return PdfSafety.pdfFailure(PdfFailureReason.TOO_MANY_PAGES, "$count pages, limit ${limits.maxPages}")
+    }
+    return FileResult.Success(
+        lines.drop(1).map { line ->
+            val parts = line.trim().split(' ')
+            PdfPageSize(parts.getOrNull(0)?.toFloatOrNull() ?: 0f, parts.getOrNull(1)?.toFloatOrNull() ?: 0f)
+        },
+    )
+}
+
+/** Maps a helper's non-zero exit or answer code (the protocol of both helpers) to the engine's errors. */
+internal fun mapHelperCode(code: Int, detail: String): FileResult.Failure = when (code) {
+    10 -> FileResult.Failure(FileEngineError.MalformedDocument(detail, FileType.PDF))
+    11 -> PdfSafety.pdfFailure(PdfFailureReason.PASSWORD_PROTECTED, detail)
+    12 -> PdfSafety.pdfFailure(PdfFailureReason.PAGE_OUT_OF_RANGE, detail)
+    13 -> PdfSafety.pdfFailure(PdfFailureReason.TOO_MANY_PAGES, detail)
+    15 -> PdfSafety.pdfFailure(PdfFailureReason.RENDERER_UNAVAILABLE, detail)
+    else -> PdfSafety.pdfFailure(PdfFailureReason.RENDER_FAILED, detail)
 }

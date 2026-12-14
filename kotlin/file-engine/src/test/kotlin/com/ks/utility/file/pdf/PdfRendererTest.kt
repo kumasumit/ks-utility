@@ -154,6 +154,33 @@ class PdfRendererTest {
         }
     }
 
+    @Test
+    fun `on Windows many pages from one open document use one renderer process`() = withRenderer {
+        if (!os.contains("win")) return@withRenderer
+        val before = HelperSessions.started
+        open(TestPdfs.manyPages(12)).use { doc ->
+            assertEquals(before + 1, HelperSessions.started, "started by open")
+            repeat(12) { assertIs<FileResult.Success<PdfPageImage>>(doc.renderPage(it, 120)) }
+            repeat(5) { assertIs<FileResult.Success<PdfPageImage>>(doc.renderPage(0, 240)) }
+            assertEquals(before + 1, HelperSessions.started, "17 renders, still one process")
+            assertEquals(1, HelperSessions.liveProcesses().size)
+        }
+        assertTrue(HelperSessions.liveProcesses().isEmpty(), "close() ended the process")
+    }
+
+    @Test
+    fun `on Windows a stopped render recovers on the next call`() = withRenderer {
+        if (!os.contains("win")) return@withRenderer
+        val before = HelperSessions.started
+        // Opened with a generous limit; the 1 ms limit applies to renders only.
+        val doc = open(TestPdfs.threePages(), PdfLimits(renderTimeoutMillis = 1))
+        assertEquals(PdfFailureReason.TIMEOUT, pdfFailure(doc.renderPage(2, 2000)))
+        assertTrue(HelperSessions.liveProcesses().isEmpty(), "the stuck process was killed")
+        doc.close()
+        open(TestPdfs.threePages()).use { assertIs<FileResult.Success<PdfPageImage>>(it.renderPage(0, 100)) }
+        assertEquals(before + 2, HelperSessions.started)
+    }
+
     private fun assertRed(rgb: Int) {
         val r = rgb shr 16 and 0xFF
         val g = rgb shr 8 and 0xFF

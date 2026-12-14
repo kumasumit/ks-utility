@@ -17,7 +17,13 @@ import java.util.Base64
  * `android.graphics.pdf.PdfRenderer` behind the same [PdfRenderer] interface.
  */
 object PdfEngine {
-    private val desktopRenderer: PdfRenderer by lazy { ProcessPdfRenderer(desktopHelper()) }
+    private val desktopRenderer: PdfRenderer by lazy {
+        when (val helper = desktopHelper()) {
+            is PdfSessionHelper -> SessionPdfRenderer(helper)
+            is PdfHelper -> ProcessPdfRenderer(helper)
+            else -> ProcessPdfRenderer(UnavailablePdfHelper(helper.platform, helper.unavailableReason() ?: "No renderer"))
+        }
+    }
 
     /** The renderer for the running desktop OS. */
     fun desktop(): PdfRenderer = desktopRenderer
@@ -36,7 +42,7 @@ object PdfEngine {
     internal fun desktopHelper(
         osName: String = System.getProperty("os.name").orEmpty(),
         osArch: String = System.getProperty("os.arch").orEmpty(),
-    ): PdfHelper {
+    ): PdfPlatform {
         val os = osName.lowercase()
         val arm64 = osArch.lowercase().let { it == "aarch64" || it == "arm64" }
         return when {
@@ -96,10 +102,13 @@ internal class MacPdfHelper(private val arm64: Boolean) : PdfHelper {
 
 /**
  * Windows: Windows.Data.Pdf through `powershell.exe` (Windows PowerShell 5.1, in every Windows 10
- * and 11), started by its absolute path with the script as `-EncodedCommand`, so no script file is
- * written and no execution policy applies. Arguments travel in environment variables.
+ * and 11), one long-lived process per open document ([SessionPdfRenderer]). Started by its
+ * absolute path with the script from the JAR as `-EncodedCommand`, so no script file is written
+ * and no execution policy applies (there is no script file for it to judge), with `-NoProfile`
+ * (no user profile code), `-NonInteractive` (never waits for a prompt) and no network access.
+ * The PDF and the requests travel over stdin, the answers over stdout.
  */
-internal class WindowsPdfHelper : PdfHelper {
+internal class WindowsPdfHelper : PdfSessionHelper {
     override val platform = "windows-data-pdf"
 
     private val powershell: Path? by lazy {
@@ -107,9 +116,10 @@ internal class WindowsPdfHelper : PdfHelper {
         Path.of(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe").takeIf { Files.isRegularFile(it) }
     }
 
-    private val encodedScript: String? by lazy {
+    /** The script as `-EncodedCommand` text (UTF-16LE Base64); the Windows command line is at most 32,767 characters. */
+    internal val encodedScript: String? by lazy {
         PdfEngine::class.java.getResourceAsStream("/com/ks/utility/file/pdf/ks-pdf-windows.ps1")?.use {
-            // Comment lines are dropped: the command line of Windows is at most 32,767 characters.
+            // Comment lines are dropped to keep the command line short.
             val script = it.readBytes().toString(Charsets.UTF_8).lines()
                 .filterNot { line -> line.trimStart().startsWith("#") }
                 .joinToString("\n")
@@ -120,23 +130,21 @@ internal class WindowsPdfHelper : PdfHelper {
     override fun unavailableReason(): String? = when {
         powershell == null -> "Windows PowerShell not found"
         encodedScript == null -> "Windows PDF script missing from this build"
+        encodedScript!!.length > MAX_ENCODED_SCRIPT -> "Windows PDF script too long for a command line"
         else -> null
     }
 
-    override fun command(mode: String, src: String, args: List<String>): Pair<List<String>, Map<String, String>> {
-        val env = mutableMapOf("KS_PDF_MODE" to mode, "KS_PDF_SRC" to src)
-        if (mode == "info") {
-            env["KS_PDF_MAX_PAGES"] = args[0]
-        } else {
-            env["KS_PDF_PAGE"] = args[0]
-            env["KS_PDF_W"] = args[1]
-            env["KS_PDF_H"] = args[2]
-        }
+    override fun sessionCommand(): Pair<List<String>, Map<String, String>> {
         val command = listOf(
             powershell.toString(), "-NoLogo", "-NoProfile", "-NonInteractive",
             "-EncodedCommand", encodedScript!!,
         )
-        return command to env
+        return command to emptyMap()
+    }
+
+    companion object {
+        /** Leaves room for the path and flags within the 32,767-character command line. */
+        const val MAX_ENCODED_SCRIPT = 30_000
     }
 }
 
