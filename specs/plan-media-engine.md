@@ -1,0 +1,270 @@
+---
+type: Plan
+title: FFmpeg-free media engine
+description: Draft plan to drop FFmpeg and libVLC from every KS-Suite app with a clean-room media engine (own containers, parsers, subtitles and small audio decoders, each OS's own codecs), controlled by file-engine, with the codec gaps and how each is covered.
+tags: [plan, media, playback, file-engine, ffmpeg, libvlc, codecs, containers, clean-room]
+status: draft, awaiting owner approval
+---
+
+# FFmpeg-free media engine
+
+**Status:** draft, awaiting owner approval (written 2026-12-14). Nothing here is built; no code, build or dependency changes until the owner approves it and answers the [owner questions](#9-owner-questions).
+
+**Owner's decision (2026-12-14):** "I don't want to use the bundled FFmpeg." "We are going to drop the use of FFmpeg." A clean-room audio/video engine, with a plan for the codecs left as a gap; FFmpeg may serve as a reference; "our file-engine utility, which in turn will use the playback engine utility, should control it." This replaces the FFmpeg exception approved in D20 to D24 (FFmpeg inside `playback-engine`) once the phases below land.
+
+## Contents
+
+0. [Clean-room rule](#0-clean-room-rule)
+1. [Inventory: what FFmpeg and libVLC do today](#1-inventory-what-ffmpeg-and-libvlc-do-today)
+2. [Architecture](#2-architecture)
+3. [Containers we write](#3-containers-we-write)
+4. [Codecs through each OS](#4-codecs-through-each-os-nothing-to-install)
+5. [The gaps and how we cover each](#5-the-gaps-and-how-we-cover-each)
+6. [Tests](#6-tests)
+7. [Phases, exit criteria, licences and sizes](#7-phases-exit-criteria-licences-and-sizes)
+8. [Suggestions](#8-suggestions)
+9. [Owner questions](#9-owner-questions)
+10. [Proposed decision entry](#10-proposed-decision-entry)
+
+## 0. Clean-room rule
+
+FFmpeg, libVLC and every other media framework (libav*, GStreamer, mpv, libopus, libvpx, dav1d, libass, Media3's native extension decoders) are **references for behaviour only**:
+
+- **Allowed:** reading public specifications (list below); running FFmpeg/ffprobe/VLC **as programs** on the dev Mac (and in test-only CI jobs, [section 6](#6-tests)) to learn what a file contains, to make test fixtures from our own synthetic signals, and to compare our output (packet lists, decoded PCM, frame checksums) with theirs; reading their user documentation (option lists, format lists) to know which features matter.
+- **Not allowed:** opening, searching, quoting or paraphrasing their source code (GitHub code search, blame, mailing-list patches, blog posts that reproduce their code, Stack Overflow answers quoting it); linking, bundling or calling them from shipped code; copying their tables (window tables, Huffman tables, quantiser tables) from anywhere but the specification.
+- **How sessions follow it:**
+  1. Every file in the new media modules starts with a `spec:` header naming the document, version and section it implements (`// spec: RFC 9559 §5.1.4 (Cluster)`, `// spec: ATSC A/52:2018 §7.3`). Constant tables carry the spec table number. Code without a spec header fails review.
+  2. A session that has read source of one of those projects in its context does not write the media component it read about; it records that in `specs/progress.md` and another session writes it.
+  3. Subagent prompts for media work include this rule verbatim, like the graphify rule.
+  4. Each new component's review (owner's DEV build gate) includes a short checklist: spec cited, structure follows the spec's own decomposition, tables traced to spec tables, no unexplained "magic" constants.
+  5. Honest limit: models such as Claude were trained on public code, so resemblance cannot be ruled out by a rule alone. The mitigations are spec-first structure, spec-traced tables and the review above. No automated similarity scan is planned, because running one means handling the source.
+- **Free specifications only** (zero-cost rule): Matroska/EBML RFC 9559 and RFC 8794, the WebM container guidelines, ISO/IEC 14496-12 (ISO base media file format; on ISO's list of freely available standards; to be confirmed when the work starts), Apple's QuickTime File Format specification, ITU-T H.222.0 (MPEG-2 systems / TS), HLS RFC 8216 (and its public revision draft), ITU-T H.264 and H.265 (parameter sets and slice headers only, for parsing), the AV1 bitstream specification (sequence header parsing), the VP9 bitstream specification (frame header parsing), ATSC A/52 (AC-3 and E-AC-3, Annex E), ETSI TS 102 114 (DTS), FLAC RFC 9639, Opus RFC 6716 and RFC 7845 (Ogg encapsulation), the Xiph Vorbis I and Ogg (RFC 3533) specifications, W3C WebVTT, the public SubRip and ASS/SSA v4+ format descriptions, and public descriptions of PGS and VobSub (the Blu-ray and DVD specifications themselves are licensed and are not used). Where the ISO record format is only in a paid part (for example the `avcC`/`hvcC` records of ISO/IEC 14496-15), the free ITU-T and Apple documents and the bytes observed in our own fixtures are used. Nothing is bought without the owner's approval.
+
+## 1. Inventory: what FFmpeg and libVLC do today
+
+Read-only inventory, 2026-12-14, of the `dev` branches in the workspace. Nothing else in the suite (ks-zipextractor, ks-forge, ks-tv-launcher, ks-vault, ks-expense-manager) uses FFmpeg or libVLC; ks-beam uses plain Media3 with no FFmpeg.
+
+| # | Where | Job | Platforms | What breaks if removed |
+|---|---|---|---|---|
+| 1 | ks-utility `kotlin/playback-engine/ffmpeg/` (`FfmpegAudioRenderer`, `FfmpegAudioDecoder`, `FfmpegLibrary`, `src/main/cpp/ffmpeg_jni.cc`; built by `build-ffmpeg.sh` from FFmpeg 6.0.1, `ac3`+`eac3` only, LGPL, static into `libffmpegJNI.so`, arm64-v8a and armeabi-v7a) | AC-3 and E-AC-3 decoding when the device has no working decoder; `BrokenDecoders` routes the Pixel 11's broken Dolby decoder here | Android phone, Google TV (JaiPlayer, StreamFlix client) | AC-3/E-AC-3 tracks go silent on devices without a decoder (Pixel 11 and many TVs); `AudioFallback` shows `OtherTrack`/`NoAudio`; the LGPL notice in each APK goes |
+| 2 | ks-utility `playback-engine/src/desktopMain/.../vlc/*` (`LibVlc` JNA binding, `VlcPlayerEngine`, `VlcLoader`, `VlcBundle`, `CallbackMedia`, `VideoFrames`, `StreamColour`, `SubtitleClearance`), bundled by `bundled-vlc.gradle.kts` (VLC 3.0.24, LGPL plugins only, about 50 MB on disk) | The whole desktop player: demux, decode (software; VideoToolbox on Mac through `:codec=videotoolbox,avcodec,all`; libVLC's own FFmpeg inside its plugins), subtitles blended into frames, HLS and http(s) | macOS, Windows (JaiPlayer; StreamFlix desktop client) | No desktop playback at all |
+| 3 | `native/JaiVideoLayer.m` (`AVSampleBufferDisplayLayer`), `ui/VideoSurfaceDesktop.kt` (Skia YUV frame shader, HDR to SDR) | Our renderers fed by libVLC frames | macOS / Windows | Nothing; **kept and reused** by the new desktop player |
+| 4 | ks-utility `playback-engine` `ChainedCues.kt`, `matroska/SeekHeads.kt`, the KU-042 layout check | Our own Matroska reading around Media3 (no FFmpeg) | Android, Google TV | Nothing; **moves into** `media-core` |
+| 5 | ks-streamflix `gradle/bundled-ffmpeg.gradle.kts` (FFmpeg 9.1 from source, shared libs, LGPL; Mac clang, Windows MSYS2 MinGW; dmg 75.7 to 83.7 MB, msi 65.8 to 75.8 MB) and `shared/ffmpeg/.../Ffmpeg.kt` (`locate` also falls back to `PATH` and Homebrew) | The server's media toolbox (rows 6 to 12) | Server: macOS, Windows | Server runs, but every row below fails with `transcode.error.noFfmpeg` |
+| 6 | `shared/plugins/transcode/.../Decision.kt`, `TranscodePlugin.kt` | DIRECT / REMUX (`-c copy` to fMP4 HLS, 4 s segments, event playlist) / TRANSCODE (H.264 + AAC stereo 192k; `h264_videotoolbox`, `h264_nvenc`, `h264_amf`, `h264_mf`; `scale`, `format=yuv420p`, forced keyframes every 4 s); image-subtitle burn-in by `overlay`; audio copied when the client plays it (AC-3, E-AC-3, Opus, FLAC, MP3) | Server for Android, Google TV, desktop and web clients | Files the client cannot play directly (wrong container, SF-075 Tracks-after-clusters, codec, height, bitrate, audio, image subtitles) stop playing |
+| 7 | `Ffmpeg.probe`/`probeJson`/`keyframes`/`chapters`; `MediaInfoPlugin`, `TmdbPlugin.ffmpegLanguages` | Media info: codecs, HDR, Atmos, tracks, languages, chapters, keyframe times | Server | Library shows no technical info; the transcode decision has no input |
+| 8 | `SubtitlesPlugin` (`-f webvtt`) | Side-file and embedded text subtitles to WebVTT | Server | Text subtitles stop reaching web and HLS clients |
+| 9 | `FramePostersPlugin`, `PhotosPlugin` (`mjpeg`, HEIC to JPEG), `SongsPlugin` (tags, cover art) | Poster frames, photo frames and HEIC, song tags and covers | Server | No generated posters, no HEIC photos, no song tags or covers |
+| 10 | playback-marks `Analyzer` (`pcm_s16le` mono PCM) | Intro/credits detection by audio matching | Server | No intro/credits marks |
+| 11 | `users/Avatars.kt` (WebP to PNG) | Avatar conversion; **note:** the bundled build has no PNG encoder, so this works only with a hand-installed FFmpeg today (likely bug, for the StreamFlix session) | Server | WebP avatars |
+| 12 | `shared/ffmpeg/.../MatroskaLayout.kt` (SF-075) | Our own EBML header walk (no FFmpeg) that sends Media3 clients a remux | Server | Nothing; **moves into** `media-core` |
+| 13 | ks-download-manager `shared/src-tauri/tauri.conf.json` sidecars `ffmpeg`, `ffprobe` (FFmpeg 9.1, static LGPL, built by `shared/scripts/build-ffmpeg.sh`, about 45 MB); `video.rs` hands `--ffmpeg-location` to yt-dlp | yt-dlp merges separate DASH video and audio (`bv*+ba`, `--merge-output-format mp4/mkv`) and downloads HLS; no re-encode | macOS, Windows | Sites that serve separate video and audio fall back to a worse single file or fail; HLS downloads and yt-dlp's container fix-ups stop |
+| 14 | ks-download-manager `media.rs` (`ffprobe -show_entries stream=codec_type,codec_name,width,height`) | Quality badge on finished files | macOS, Windows | No resolution/codec badge |
+| 15 | ks-jaiplayer `shared/ffmpeg/` | Only leftover untracked build output; the source moved to ks-utility | n/a | Nothing |
+| 16 | ks-jaiplayer `shared/.../WatchNext.kt` (`MediaMetadataRetriever`) | Watch Next thumbnails | Google TV | Nothing (already an OS API) |
+
+Notes for other sessions: the Android FFmpeg `NOTICE.txt` still names KS JaiPlayer and the old build-script path (an LGPL "how to rebuild" text, so it should be corrected while FFmpeg still ships); the libVLC installer size in code comments (25 MB) and the measured 50 MB on disk disagree.
+
+## 2. Architecture
+
+### 2.1 The owner's direction
+
+**file-engine controls; the playback engine does the media work under it.** Every file job an app asks for (probe, thumbnail or poster frame, remux, HLS segmenting, transcode, subtitle extraction, PCM for analysis) is asked of **file-engine** through one facade, `MediaEngine`. file-engine decides (probe, then plan: direct, remux, transcode or refuse with a reason) and drives the codec layer. Real-time playback stays `playback-engine`'s `PlayerEngine`, which reads files with the same parsers.
+
+Taken literally (file-engine depends on today's `playback-engine` module) this has three costs:
+
+- `file-engine` is a plain JVM module used by servers and document features; `playback-engine` is a Kotlin Multiplatform build with Compose, Media3, JNA and the desktop player. The StreamFlix server, and every Android app that only reads documents, would carry the player.
+- `playback-engine` already plays file-engine's encrypted files (`EncryptedMediaSource`) and will want its encrypted store directly; file-engine depending on playback-engine would close a cycle.
+- A server job needs no screen, clock or audio output: only parsers and codecs.
+
+### 2.2 Recommended: split the headless layer out of the playback engine
+
+Two new modules hold what today's FFmpeg and libVLC do without a screen. They are the playback engine's lower layer, so the owner's sentence still holds ("file-engine uses the playback engine"); the only change is that file-engine uses that lower layer, not the player above it.
+
+- **`kotlin/media-core`** (`com.ks:media-core`, package `com.ks.utility.media`): plain Kotlin/JVM, **standard library only** (so it fits ks-utility's normal rule, no exception). Byte sources, bit readers, EBML/Matroska/WebM read and write, ISO BMFF/MP4/fMP4 read and write, MPEG-TS read and write, HLS playlists and segmenter, codec-header parsers (H.264/H.265 SPS/PPS/VPS, AV1 sequence header, VP9 frame header, AAC AudioSpecificConfig/ADTS, AC-3/E-AC-3/DTS sync frames), bitstream converters (Annex B and length-prefixed, ADTS and raw), probe, remux, subtitle parsers and writers (SRT, WebVTT, ASS/SSA, PGS and VobSub to bitmaps), the small audio decoders we write (AC-3, E-AC-3, DTS core, FLAC, Vorbis), PCM resampler and downmixer, and the limits every parser enforces. Used on every platform, Android included (a plain JVM jar).
+- **`kotlin/media-os`** (`com.ks:media-os`, package `com.ks.utility.media.os`): the desktop bridge to each OS's codecs, with no third-party library: a macOS helper in C/Objective-C (VideoToolbox, AudioToolbox, CoreMedia, ImageIO; built with the Mac's `clang`, as `ks_pdf_mac` and `JaiVideoLayer.m` are) and a Windows helper in C (Media Foundation, D3D11, WIC, WASAPI; built in CI with the MinGW-w64 or MSVC toolchain the Windows runner already has). The same native code is built two ways: a **helper executable** spoken to over stdin/stdout with the length-prefixed protocol the PDF renderer uses (file jobs: untrusted files, crash isolation, time limits, killed with its children), and a **shared library** loaded in-process through JNA by the desktop player (low latency; JNA is already in the playback engine's exception).
+- **`file-engine`** gains `com.ks.utility.file.media`: `MediaEngine` (the controlling facade), built on `media-core` and `media-os`. **`file-engine-android`** gains the Android side of the same facade (MediaCodec and `MediaMetadataRetriever` for thumbnails and PCM).
+- **`playback-engine`** depends on `media-core` (Android: our Matroska extractor and audio decoders plugged into Media3; desktop: the demuxers) and, on desktop, on `media-os`'s in-process library (decoders, audio output). It no longer contains FFmpeg or libVLC once [phases 3 and 6](#7-phases-exit-criteria-licences-and-sizes) land.
+- **Rust (`ks-utility/rust`, module `media`, behind a Cargo feature, no dependencies)**: the subset ks-download-manager needs (merge MP4 or WebM video with audio into MP4 or MKV, TS to MP4, probe for the badge). The suite rule "across languages, share the format and behaviour spec, not one implementation" applies: one spec section, one fixture set, two implementations tested against the same fixtures.
+
+```mermaid
+flowchart TB
+  subgraph apps[Apps]
+    SFS["StreamFlix server<br/>(Mac, Windows)"]
+    SFC["StreamFlix clients<br/>(Android, TV, Mac, Windows)"]
+    JP["JaiPlayer<br/>(Android, TV, Mac, Windows)"]
+    HH["HomeHub documents"]
+    DM["Download Manager<br/>(Tauri, Rust)"]
+  end
+  FE["file-engine · MediaEngine<br/>probe · thumbnail · remux · segment HLS<br/>transcode · subtitles · PCM · plan"]
+  FEA["file-engine-android<br/>MediaCodec · MediaMetadataRetriever"]
+  PE["playback-engine · PlayerEngine<br/>Android: Media3 + our extractor and decoders<br/>Desktop: our player + our renderers"]
+  MC["media-core (pure Kotlin, stdlib only)<br/>Matroska · MP4/fMP4 · TS · HLS · parsers<br/>subtitles · AC-3/E-AC-3 · DTS core · FLAC · Vorbis"]
+  MOS["media-os (desktop OS bridge)<br/>mac: VideoToolbox · AudioToolbox · ImageIO<br/>win: Media Foundation · D3D11 · WIC · WASAPI<br/>helper process + in-process library"]
+  RS["ks-utility rust · media feature<br/>merge · TS→MP4 · probe"]
+  SFS --> FE
+  HH --> FE
+  JP --> PE
+  SFC --> PE
+  SFC -. Android thumbnails .-> FEA
+  FEA --> FE
+  FE --> MC
+  FE --> MOS
+  PE --> MC
+  PE -. desktop only .-> MOS
+  DM --> RS
+  RS -. same spec and fixtures .- MC
+```
+
+Dependencies run one way only: apps → file-engine / playback-engine → media-os → media-core. `playback-engine` may later depend on `file-engine` (encrypted store, `MediaEngine.plan` for local files) without a cycle; file-engine never depends on the player.
+
+### 2.3 Alternatives considered
+
+| Option | For | Against |
+|---|---|---|
+| **A. Literal: file-engine depends on playback-engine**, the codecs inside playback-engine | One module to name; matches the sentence word for word | Server and document apps carry Compose, Media3, JNA and the player; cycle with the encrypted store; file-engine stops being plain JVM |
+| **B. Recommended: `media-core` + `media-os` under both** | Server takes no player; Android player takes no desktop bridge and no document code; media-core fits the stdlib-only rule; one parser set for jobs and playback | Two more modules to version and test; the owner's sentence is honoured as "the playback engine's lower layer", not the player module |
+| **C. Everything into file-engine** (playback-engine depends on file-engine) | Fewest modules | file-engine grows native bridges every document user pays for; mixes document code into the TV player's build |
+
+### 2.4 Public API sketch (names only)
+
+- **media-core:** `ByteSource`, `MediaLimits`, `MediaError`; `MediaProbe.probe` → `MediaInfo`, `TrackInfo`, `ChapterInfo`, `ContainerFormat`, `CodecId`, `HdrInfo`; `Demuxer` (`open`, `tracks`, `readPacket`, `seek`) with `MatroskaDemuxer`, `Mp4Demuxer`, `TsDemuxer`, `OggDemuxer`, `AdtsDemuxer`; `Muxer` (`addTrack`, `writePacket`, `finish`) with `MatroskaMuxer`, `Mp4Muxer`, `FragmentedMp4Muxer`, `TsMuxer`; `Packet`, `CodecConfig` (`AvcConfig`, `HevcConfig`, `Av1Config`, `Vp9Config`, `AudioSpecificConfig`, `Ac3Config`, `DtsConfig`); `BitstreamConverters`; `Remuxer`; `HlsPlaylist`, `HlsSegmenter`, `HlsPlaylistParser`; `MatroskaLayout` (from SF-075), `SeekHeads`; `SubtitleParser` (`SrtParser`, `WebVttParser`, `AssParser`, `PgsParser`, `VobSubParser`), `SubtitleCue`, `BitmapCue`, `AssScript`, `WebVttWriter`; `AudioDecoder` (`Ac3Decoder`, `Eac3Decoder`, `DtsCoreDecoder`, `FlacDecoder`, `VorbisDecoder`), `PcmBuffer`, `Resampler`, `Downmixer`; `TagReader` (ID3v2, Vorbis comments, MP4 `ilst`, FLAC metadata), `CoverArt`.
+- **media-os:** `OsCodecs.capabilities()`, `OsVideoDecoder`, `OsVideoEncoder`, `OsAudioDecoder`, `OsAudioEncoder`, `FramePipeline` (scale, pixel format, HDR to SDR, overlay), `OsImageCodec` (`decode`, `encodeJpeg`, `encodePng`), `OsAudioOutput` (desktop player), `MediaHelperSession` (the helper-process protocol).
+- **file-engine (`com.ks.utility.file.media`):** `MediaEngine` with `probe`, `thumbnail`, `remux`, `segmentHls`, `transcode`, `extractSubtitle`, `decodeAudioPcm`, `plan`; `ClientCapabilities` (built from the playback engine's capability report), `MediaPlan` (`Direct`, `Remux`, `Transcode`, `Refuse(reason)`), `TranscodeRequest`, `MediaJob` (progress, cancel), `FileEngineError.MediaFailure(MediaFailureReason)`.
+- **playback-engine:** `PlayerEngine` unchanged; new `NativePlayerEngine` (desktop, `create(...)`) beside `VlcPlayerEngine` until phase 6; Android `KsMatroskaExtractor` (a Media3 `Extractor`) and `KsAudioRenderer` (a Media3 decoder audio renderer around our decoders); `PlaybackCapabilities` gains the decoder source per codec (platform, own, passthrough); `PlaybackState` gains `unsupportedCodec` (a field, as `unsupportedLayout` is; no new `PlayerError` value, so no host breaks).
+- **Rust `media`:** `probe`, `merge`, `remux_ts_to_mp4`, `MediaInfo`.
+
+App-specific policy stays in the apps: StreamFlix's bitrate ladder, which clients get what, its HLS URLs and sessions; JaiPlayer's screens.
+
+## 3. Containers we write
+
+| Format | Read | Write | First user | Notes |
+|---|---|---|---|---|
+| Matroska / WebM (RFC 9559, RFC 8794) | Yes: SeekHead chains, Cues, lacing (Xiph, EBML, fixed), BlockGroups, Tracks **after** Clusters (found by SeekHead, or by a forward scan with a limit), chapters, attachments (fonts for ASS), tags | Yes: Tracks first, Cues at the end with a SeekHead pointing to them, `CodecPrivate` from our parsers | StreamFlix remux (replaces `-c copy`, fixes SF-075 by rewriting), Download Manager MKV merge (Rust) | Our remuxer writes Tracks before the first Cluster, so a rewritten SF-075 file plays on Media3 |
+| MP4 / MOV (ISO BMFF, QuickTime) | Yes: `moov` at start or end, `stts`/`ctts`/`stss`/`stsc`/`stco`/`co64`, edit lists (first entry), `avcC`/`hvcC`/`av1C`/`vpcC`/`esds`/`dac3`/`dec3`/`dOps`/`dfLa`, chapters, `ilst` tags, fragmented files | Yes: progressive with `moov` first (fast start), and fragmented (CMAF: `ftyp`, `moov` with `mvex`, `moof`/`mdat`) | Download Manager merge (Rust), StreamFlix HLS segments | fMP4 is what the StreamFlix HLS output already is |
+| MPEG-TS (ITU-T H.222.0) | Yes: PAT/PMT, PES, timestamps with wrap, AAC/ADTS, AC-3, H.264/H.265 Annex B | Yes (only if a client needs TS-HLS; fMP4 is the default) | Download Manager HLS-to-MP4 (Rust), StreamFlix reading `.ts` and `.m2ts` libraries | Blu-ray `.m2ts` 192-byte packets |
+| HLS (RFC 8216) | Playlist parser (media and multivariant, fMP4 and TS, AES-128 for the desktop player) | Event and VOD playlists, 4 s segments on keyframes, `EXT-X-MAP` init segment | StreamFlix (replaces `-f hls`), desktop player | Same segment names and timing as today, so clients do not change |
+| Ogg (RFC 3533), FLAC native, ADTS, MP3, WAV | Read only | No | Songs, desktop player, PCM for intro marks | Small |
+| AVI, WMV/ASF, FLV, RealMedia, DVD VOB/IFO | Not planned | No | | Probe names the container and refuses with a reason; the server can remux only what we read |
+
+**Android:** Media3 stays (Apache-2.0, already approved). Its extractors (MP4, Matroska, TS, Ogg, FLAC, MP3, ADTS, WAV) and its HLS module are kept where they work. Ours plug in as Media3 extension points only where Media3 fails: `KsMatroskaExtractor` for Tracks after Clusters (KU-042 then **plays** instead of failing, because our extractor knows the real file positions and reads Tracks through the SeekHead first, which avoids the position-shift problem in the playback contract) and chained SeekHeads (replaces the `ChainedCues` wrapper). DASH on Android, if ever needed, is Media3's own `media3-exoplayer-dash` (an owner approval, not our code).
+
+## 4. Codecs through each OS (nothing to install)
+
+The rule: **decode and encode video only through the OS**; never write a video decoder or encoder. Each OS's licensed codecs carry their patent licences with the OS. What an OS really offers is read **at run time** (the capability report), never assumed; the lists below are what each OS normally ships, to be confirmed on the owner's devices in phase 0.
+
+| | Android / Google TV | macOS (Apple silicon) | Windows 10/11 |
+|---|---|---|---|
+| API | MediaCodec through Media3 (playback); MediaCodec and `MediaMetadataRetriever` (file jobs) | VideoToolbox (`VTDecompressionSession`, `VTCompressionSession`, `VTPixelTransferSession`), AudioToolbox (`AudioConverter`), CoreMedia, `AVSampleBufferDisplayLayer` and `AVSampleBufferAudioRenderer`, ImageIO | Media Foundation transforms (decoders, encoders, video processor) with a D3D11 device manager, WIC (images), WASAPI (audio out) |
+| Video decode | H.264, HEVC (most), VP8/VP9, AV1 (software decoder on Android 10+, hardware on newer chips), MPEG-2 (many TVs) | H.264, HEVC (10-bit, HDR), ProRes; VP9 and AV1 where the chip and macOS version allow (to be checked) | H.264; HEVC only with the HEVC extension or a vendor decoder; VP9/AV1 through Microsoft's free extensions; VC-1/WMV; MPEG-2 (to be checked per edition) |
+| Audio decode | AAC, MP3, FLAC, Opus, Vorbis; AC-3/E-AC-3 only on some devices (OEM); passthrough of AC-3/E-AC-3/DTS/TrueHD where the output takes it | AAC, MP3, ALAC, FLAC, Opus; AC-3/E-AC-3 (to be checked) | AAC, MP3, FLAC, ALAC; AC-3/E-AC-3 decoder MFT (to be checked per edition); Opus (to be checked) |
+| Encode (server) | not needed | H.264 and HEVC (hardware), AAC | H.264 (Microsoft MFT, or the GPU vendor's NVIDIA/AMD/Intel MFT), AAC; HEVC only with a vendor MFT |
+| Images | `BitmapFactory`, `MediaMetadataRetriever` | ImageIO: JPEG, PNG, HEIC, WebP decode | WIC: JPEG, PNG; WebP and HEIF through Windows' image extensions (to be checked) |
+
+**Server encode** (replaces `h264_videotoolbox`/`h264_mf`/`h264_nvenc`/`h264_amf` through FFmpeg): our demuxer → OS decoder → `FramePipeline` (scale to the target height, 8-bit 4:2:0, HDR to SDR, image subtitle overlay) → OS H.264 encoder (keyframe every 4 s, the same rate control as today) → our fMP4 segmenter. Audio: our or the OS's decoder → downmix to stereo → OS AAC encoder (192 kbit/s). The encoder is chosen by a short test encode, as `chooseEncoder` does today. N editions of Windows without the Media Feature Pack have no MF codecs: the server reports it clearly.
+
+**Desktop player (replaces libVLC), phased:**
+
+- **macOS:** our demuxer turns packets into `CMSampleBuffer`s (format descriptions from our `avcC`/`hvcC` parsers) and feeds `AVSampleBufferDisplayLayer` (already in `JaiVideoLayer.m`; it decodes H.264/HEVC itself, with EDR, HDR, tone mapping and Picture-in-Picture handled by macOS) and `AVSampleBufferAudioRenderer`, both under an `AVSampleBufferRenderSynchronizer` (the clock). Audio the OS cannot decode (DTS, Vorbis, and AC-3 if absent) is decoded by `media-core` to PCM first. Subtitles are drawn by the Compose overlay the Android player already uses (`ui/Subtitles.kt`), with our ASS renderer added.
+- **Windows:** our demuxer → MF decoder (hardware through D3D11 where available) → frames into the existing `VideoFrames` → Skia frame shader path (`VideoSurfaceDesktop.kt`, already handles I420/P010 and HDR to SDR) → later a D3D11 zero-copy path. Audio through WASAPI, the audio clock as master. Same subtitle overlay.
+- **Network:** HLS and http(s) through our playlist parser and the engine's existing pinned HTTP and loopback proxy code.
+- **Risks:** A/V sync and seek accuracy across odd files (libVLC tolerates much broken media); Windows HEVC without the extension (a real loss for JaiPlayer, which has no server, see [gap table](#5-the-gaps-and-how-we-cover-each)); HDR on Windows (tone mapping stays ours); the long tail of formats libVLC reads (AVI, WMV, FLV, DVD) that we will not. Both engines stay behind `PlayerEngine` side by side until the new one meets the parity list.
+
+## 5. The gaps and how we cover each
+
+Effort in session-days (one session-day: one focused Claude or Antigravity session of about a working day, including tests). Risk: chance the answer misses its goal or costs much more.
+
+**Fallback rule (every client, every format).** A client reports what it can play (`capabilities()`). (1) It plays directly; else (2) it picks another track the file carries (most Blu-ray remuxes carry an AC-3 or AAC track beside TrueHD or DTS-HD); else (3) it sends the audio to the TV or receiver as passthrough; else (4) a client with a server asks the server, which remuxes or converts with **the server OS's** decoders and encoders; else (5) a clear message naming what is missing, in English and Hindi, as KU-042 does ("This file uses DTS-HD audio, which this device and your server can't play."), never a silent black screen or endless spinner. JaiPlayer has no server: for it, step 4 does not exist and step 5 says so.
+
+| Codec or feature | Platform | Gap | Our answer | Effort | Risk |
+|---|---|---|---|---|---|
+| **AC-3 / E-AC-3** | Android phones (Pixel 11's decoder is broken), TVs without Dolby | No working OS decoder once FFmpeg's goes | Passthrough to the TV or receiver where the output takes it (Media3 already does); otherwise **our clean-room AC-3 and E-AC-3 decoder from ATSC A/52** (Annex E for E-AC-3; Atmos JOC metadata ignored, the 5.1/7.1 bed plays) as a Media3 audio renderer, replacing `:ffmpeg`. Server converts to AAC as before when the client asks. **Patents:** public reports (collected in [Playback engine licences](playback-licences.md)) say AC-3's patents expired in 2017 and the last US E-AC-3 patent around January 2026; other countries were not checked. This needs checking before a store release; it is not asserted here. The exposure is the same as today's FFmpeg decoder, which does the same thing. No Dolby branding | AC-3 6–8, E-AC-3 +5–7 | Medium: correctness to spec tolerance, performance on 32-bit ARM TVs |
+| **DTS (core)** | Android without passthrough; macOS and Windows desktop; server (macOS and Windows have no DTS decoder, to be confirmed) | No OS decoder | Passthrough on TVs and receivers; **our DTS core decoder from ETSI TS 102 114** (core only: 5.1 at up to 1.5 Mbit/s; extensions ignored, the core of DTS-HD streams plays); server converts to AAC with the OS encoder. Patent status needs checking, as above | 6–9 | Medium |
+| **DTS-HD MA, DTS:X** | all | No OS decoder; extensions | Play the DTS core inside the stream (every DTS-HD stream carries one); passthrough where possible. Lossless and object parts are not decoded | included above | Low |
+| **Dolby TrueHD / Atmos (MLP)** | all | No OS decoder on any of our platforms; no free public specification | Passthrough on TVs and receivers (Media3); otherwise another audio track in the file; otherwise the message. **Not built** | 0 | n/a (honest gap) |
+| **HEVC on Windows without the HEVC extension** | Windows desktop player (JaiPlayer standalone), Windows server decoding HEVC sources | MF has no HEVC decoder without the Store extension (a vendor decoder is often preinstalled; read at run time) | StreamFlix client: server converts to H.264. Server on Windows: vendor GPU MFT if present, else message suggests the Mac server or the free-from-manufacturer extension. JaiPlayer Windows: **keep libVLC on Windows until a later D3D11 hardware decode path** (we parse HEVC slice headers ourselves and drive the GPU through D3D11 video decoding, public Microsoft DXVA documentation; no Store extension needed), or accept the gap ([owner question 6](#9-owner-questions)) | D3D11 path 12–20 | High |
+| **VP9 / AV1 on older hardware** | old Android TVs, older Windows GPUs; AV1 on Apple chips before hardware support | No hardware decoder; OS software decoder missing or too slow | Android: OS software decoders exist (VP9 always; AV1 on Android 10+) but may be slow for 4K: capability report gives the size limit, server converts above it. Desktop without a decoder: StreamFlix server converts; JaiPlayer message. **No own VP9/AV1 decoder** (dav1d is BSD: [owner question 2](#9-owner-questions)) | 1–2 (reporting) | Low |
+| **MPEG-2 video, VC-1, MPEG-4 Part 2, WMV, old formats** | macOS (no VC-1), some Windows editions, phones | OS decoder missing per platform | Server converts where its OS decodes (Windows has VC-1/WMV; MPEG-2 per edition); container support stops at what [section 3](#3-containers-we-write) reads (no AVI/ASF in v1); otherwise the message. MPEG-2 video is a candidate for a clean-room software decoder later (patents expired, spec public, SD fast enough in Kotlin), only if the owner's library needs it | 0 now; MPEG-2 decoder 8–12 if wanted | Medium |
+| **10-bit, HDR10, HLG** | Windows desktop; server converting for SDR clients | Tone mapping | macOS: `AVSampleBufferDisplayLayer` handles HDR/EDR. Windows: our existing shader's HDR to SDR, later an HDR swap chain. Server: `VTPixelTransferSession` (colour conversion, to be confirmed for HDR to SDR) and MF video processor; else our own tone map on the frame (GPU shader in the helper) | 4–8 | Medium |
+| **Dolby Vision** | all | Profile 5 has no public reshaping spec; profiles 7 and 8 carry an HDR10 or HLG base layer | Profiles 8.1/8.4: play the base layer (ignore the RPU) everywhere; Apple and DV-capable Android TVs show full DV through the OS. Profile 5: only where the OS decodes DV (Apple, DV TVs); elsewhere message ("Dolby Vision profile 5 needs a Dolby Vision display"); server conversion of profile 5 is not possible without the spec | 2 | Medium (wrong colours if misdetected) |
+| **FLAC, Opus, Vorbis** | desktop player where the OS lacks one (Vorbis on macOS and Windows; Opus on Windows to be checked) | Missing OS decoder | **FLAC** from RFC 9639 and **Vorbis** from the Xiph spec: ours, in `media-core`. **Opus:** RFC 6716 defines the decoder by its reference source (libopus, BSD); a true clean-room Opus decoder from the prose alone is large (SILK and CELT). Use the OS decoder where present; elsewhere the owner chooses: libopus as a named exception, or our own later ([owner question 2](#9-owner-questions)). A patent-pool claim on Opus was reported in 2022; status to be checked | FLAC 2, Vorbis 4–5, Opus own 12–18 | Low / Low / High |
+| **Text subtitles SRT, WebVTT, ASS/SSA** | all (server WebVTT out; desktop player overlay; Android uses Media3's parsers today) | libVLC drew them on desktop; FFmpeg converted them on the server; Media3's ASS support is basic | Our parsers in `media-core`; WebVTT writer for the server; one Compose overlay renderer for desktop and Android (ASS: styles, positions, margins, colours, borders, `\pos`, `\an`, `\b\i\u\s`, `\fs`, `\c`, fades; fonts from Matroska attachments; karaoke and complex transforms later) | 6–9 | Medium (ASS long tail) |
+| **Image subtitles PGS, VobSub** | desktop player; server burn-in for clients that cannot draw them | libVLC drew them; FFmpeg `overlay` burnt them in | Our PGS and VobSub decoders to bitmaps (`BitmapCue`); drawn by the overlay; server burn-in composites the bitmap in the `FramePipeline` before the encoder. Android keeps Media3's PGS/VobSub | 5–7 | Medium |
+| **Thumbnails, poster frames, photo frames, HEIC** | server (Mac, Windows), Android | FFmpeg `mjpeg` | Our demuxer seeks to the nearest keyframe → OS decoder → scale → OS JPEG encoder (ImageIO / WIC; Android `MediaMetadataRetriever`). HEIC: ImageIO on Mac; Windows needs the HEIF and HEVC extensions (read at run time; else message) | 4–6 | Low |
+| **Audio-only transcode, PCM for intro marks** | server | FFmpeg `-c:a aac`, `pcm_s16le` | OS or our decoder → our downmix and resampler → OS AAC encoder, or PCM straight to the analyser | 2–3 | Low |
+| **Song tags and covers** | server | ffprobe tags, `mjpeg` cover | Our `TagReader` (ID3v2, Vorbis comments, MP4 `ilst`, FLAC pictures): covers are already JPEG/PNG bytes, no decode | 2 | Low |
+| **WebP avatars** | server | FFmpeg (and today's bundle cannot write PNG) | ImageIO (Mac) / WIC (Windows) decode, PNG out | 0.5 | Low |
+| **Download Manager DASH/HLS merge** | macOS, Windows | yt-dlp needs FFmpeg to merge | Pure remux, no decode: yt-dlp downloads video and audio as separate files (and HLS with its native downloader, with its FFmpeg fix-ups off), then **our Rust merger** writes MP4 (H.264/HEVC/AV1 + AAC/Opus) or MKV (VP9/AV1 + Opus/Vorbis); TS segments to MP4; our Rust probe gives the badge | 6–9 | Medium (yt-dlp flags and edge cases per site) |
+| **Media info / probe** | server, Download Manager | ffprobe | `MediaProbe` (Kotlin) and Rust `probe`, compared field by field with ffprobe on the fixture corpus | 4–5 | Low |
+| **SF-075 Tracks after Clusters** | Android, Google TV | Media3 cannot play it | Server remux with our Matroska muxer (Tracks first); JaiPlayer and local files: `KsMatroskaExtractor` plays it on the device | 3–4 | Low |
+
+## 6. Tests
+
+- **Fixtures we make ourselves, no copyrighted media.** A generator (`tools/media-fixtures/`, run on the dev Mac) makes synthetic sources: colour bars, moving gradients, counters burnt into frames, sine sweeps, multichannel tones with a different frequency per channel, silence, text and bitmap subtitles; then encodes them with the Mac's own encoders (VideoToolbox, AudioToolbox) and, for codecs the Mac does not encode (AC-3, E-AC-3, DTS, Vorbis, VP9, MPEG-2, PGS), with FFmpeg on the dev Mac only. Fixtures are small (seconds, low resolution), committed with a manifest (how each was made, its checksum). Hostile variants (truncated, oversized lengths, looping SeekHeads, zero-size elements, wrong timestamps, Tracks after Clusters, `moov` at the end, 64-bit offsets, TS timestamp wrap) are generated by our own code.
+- **Spec conformance.** Every parser has tests per spec section (the `spec:` header points to them). Audio decoders: free conformance material from the spec bodies where it exists (to be checked per spec; never non-free test streams), otherwise our fixtures compared with the FFmpeg oracle's decode on the dev Mac: PCM error below a stated limit (the A/52 and DTS decoders are not bit-exact by spec; FLAC must be bit-exact, by its MD5). Muxers: round trips (our demuxer reads what our muxer wrote), and every written file is read by the OS's own player (AVFoundation, Media Foundation, Media3) in the device suite.
+- **The FFmpeg oracle: decided.** FFmpeg/ffprobe may run (a) on the dev Mac and (b) in a separate CI job, `media-oracle`, that only makes or compares fixtures. They never run in a job that builds, signs or publishes a DEV or production artifact. **Why:** the shipped code must never find an FFmpeg by accident (today's `Ffmpeg.locate` falls back to `PATH` and Homebrew, which hides a missing bundle on a developer machine); and an artifact must provably contain none. **How it is enforced:** the release and DEV-build jobs fail if `ffmpeg`, `ffprobe` or `vlc` is on `PATH`; `ks-suite-check` gains a rule that scans artifacts for FFmpeg/libVLC library names and symbol prefixes (`libavcodec`, `libvlc`, `av_`), once each app's phases land, and refuses `Ffmpeg.locate`-style lookups in code.
+- **Fuzzing every parser.** Files are untrusted. Each parser has `MediaLimits` (element size, nesting depth, track count, sample count, total allocation) and returns `MediaError`, never throws past its API, never loops, never allocates past the limits. A structure-aware mutation fuzzer written with `kotlin("test")` (no new test dependency) runs each parser on mutated fixtures: about 60 s per parser in CI on every change, hours on the dev Mac nightly while a phase is active. Each crash becomes a fixture and an issue (`KU-0xx`) with its regression test. Rust: the same corpus with a small fuzz loop in `cargo test`. A coverage-guided fuzzer (Jazzer, cargo-fuzz) is a test-only tool and needs the owner's yes ([question 5](#9-owner-questions)).
+- **Device suite** (every DEV build, no hand test): Pixel and the Lumio Google TV (AC-3/E-AC-3/DTS decode and passthrough, KU-042 file plays, seeks), Mac (desktop player, server jobs), the Windows laptop (`ssh win-test`: MF decoders and encoders present, server transcode, desktop player). The `device-screen-crawl` skill plus a media checklist per phase.
+- **Performance budgets.** Per the [architecture standards](https://github.com/kumasumit/ks-suite/blob/main/specs/architecture-standards.md#performance), budgets are set from measurements, never invented: phase 0 measures today's FFmpeg/libVLC numbers with the same files and devices, and each phase must be **no worse**, measured twice in release builds on whole-device figures. Measured: probe time for local MKV and MP4 (expected to fall sharply: we read headers only, no process start), time to first HLS segment (remux and transcode), poster frame time, desktop time to first frame and seek time, CPU during 1080p and 4K playback, memory peak per parser and per job, app download and installed size. The owner's goals: stability and low start time.
+
+## 7. Phases, exit criteria, licences and sizes
+
+Smallest risk first. Each phase is its own DEV cycle in the apps it touches, with the usual release rules; ks-utility work lands on `dev` untagged and is tagged only with the owner's approval. What is not yet replaced keeps working on FFmpeg/libVLC until its phase's exit criteria are met.
+
+| Phase | What | Repos | Exit criteria | Still on FFmpeg/libVLC after it | Size and licence win | Owner decisions | Rough effort |
+|---|---|---|---|---|---|---|---|
+| **0. Ground** | This plan approved; clean-room rule in place; fixture generator; baselines measured; `media-core` skeleton (byte sources, EBML and ISO BMFF readers, probe model), moving `SeekHeads`/layout code in | ks-utility | Probe of the fixture corpus matches ffprobe on container, tracks, codecs, sizes, durations, languages, HDR flags | everything | none | Q1, Q4, Q5, Q11 | 4–5 |
+| **1. Download Manager** | Rust `media`: probe, MP4/MKV merge, TS to MP4; yt-dlp downloads separately with its FFmpeg fix-ups off; sidecars removed | ks-utility (rust), ks-download-manager | Merge and HLS cases in DM's suite pass on Mac and Windows; files play in QuickTime/Films & TV/Media3; FFmpeg absent from the artifacts (scan) | nothing in DM | about −45 MB per platform; FFmpeg LGPL texts and source offer removed from `docs/THIRD_PARTY.md` and release notes | Q8 | 6–9 |
+| **2. StreamFlix probe and remux** | `MediaEngine.probe`, `remux`, `segmentHls` (fMP4, same names and timing), `extractSubtitle` (text to WebVTT), `TagReader`, chapters, keyframes; SF-075 by our Matroska muxer | ks-utility, ks-streamflix | DIRECT and REMUX decisions, media info, text subtitles, songs and chapters run with FFmpeg removed from `PATH` on Mac and Windows servers; every client plays the remuxed fixtures | transcode, posters, photo frames, HEIC, intro marks, avatars, burn-in | none yet (bundle still needed) | Q1 | 10–14 |
+| **3. Android audio** | `Ac3Decoder`, `Eac3Decoder` in `media-core`; `KsAudioRenderer` and `KsMatroskaExtractor` in the engine; `:ffmpeg` module deleted | ks-utility, then JaiPlayer and StreamFlix pins | Spec tests and oracle tolerance pass; Pixel (broken Dolby decoder) and Lumio TV play AC-3 and E-AC-3 5.1 with correct channels and sync, stereo downmix; CPU on the TV no worse than FFmpeg's; KU-042 file plays | desktop libVLC; server FFmpeg | about −0.65 MB per ABI on Android (our decoder adds well under 0.1 MB of code); no LGPL code in the APKs; `playback-licences.md` updated | Q3 | 12–16 |
+| **4. Server transcode on OS codecs** | `media-os` helpers (Mac VideoToolbox/AudioToolbox/ImageIO; Windows MF/D3D11/WIC); `MediaEngine.transcode`, `thumbnail`, `decodeAudioPcm`; PGS/VobSub burn-in; HDR to SDR; DTS core decoder (server needs it to convert DTS) | ks-utility, ks-streamflix | Every transcode reason in `Decision.kt` produces HLS that plays on Android, TV, desktop and web clients; posters, photos, intro marks, avatars work; FFmpeg bundle and `Ffmpeg.locate` removed; artifact scan clean; Windows laptop and Mac measured no worse | desktop libVLC | dmg about −8 MB, msi about −10 MB; build drops the FFmpeg-from-source step (faster CI, no MSYS2 FFmpeg build); FFmpeg LGPL notices and CVE watch removed | Q2 (Opus), Q10 | 18–25 |
+| **5. Gap decoders and subtitles** | FLAC, Vorbis decoders; ASS renderer; PGS/VobSub overlay; capability-report wording and `unsupportedCodec` messages (English, Hindi) | ks-utility, apps | Fixtures and device suite; every gap row has its message | desktop libVLC | none | Q10 | 12–16 |
+| **6a. macOS desktop player** | `NativePlayerEngine` on macOS (demuxer → `AVSampleBufferDisplayLayer`/`AudioRenderer`, overlay subtitles, HLS, pinned streams, encrypted sources) beside `VlcPlayerEngine`, chosen by a flag | ks-utility, JaiPlayer, StreamFlix client | Parity list (formats of the fixture corpus, seek accuracy, A/V sync within 40 ms, chapters, tracks, PiP, HDR, start time and CPU no worse than libVLC) on the Mac; then libVLC removed from the Mac build | Windows libVLC | about −50 MB on disk for the Mac apps; libVLC LGPL notices gone on macOS | Q7 | 15–20 |
+| **6b. Windows desktop player** | MF decoders → existing frame shader; WASAPI; then D3D11 zero-copy; HEVC decision per Q6 | ks-utility, JaiPlayer, StreamFlix client | Same parity list on the Windows laptop, with HEVC covered as Q6 decides | nothing | about −50 MB on disk; JNA stays (our helper library) | Q6, Q7 | 15–25 (+12–20 for D3D11 HEVC) |
+
+**Total:** about 90 to 140 session-days, plus 12 to 20 if Windows HEVC is decoded through D3D11 ourselves. Phases 1 to 3 (about 30 to 40 session-days) remove FFmpeg from Download Manager and Android and most of the server's FFmpeg use; phase 4 removes the rest of FFmpeg; phase 6 removes libVLC.
+
+**Licence and rule changes as phases land:** [Dependencies](dependencies.md) — `media-core` needs no exception; `media-os` needs one like file-engine's PDF helper (OS frameworks only, native helper built at build time, nothing installed); the playback engine's exception loses FFmpeg (phase 3) and libVLC (phase 6). [Playback engine licences](playback-licences.md), StreamFlix `specs/dependencies.md`, DM `docs/THIRD_PARTY.md` and `specs/video-playlists.md`, and each app's release-note licence text are updated in the phase that removes the component. `ks-suite-check` gains the artifact scan per app once its phases land.
+
+## 8. Suggestions
+
+- **What is hard (honestly):** the desktop player (phase 6) is most of the risk: libVLC has decades of tolerance for broken files and odd streams, and parity will take longer than any estimate. The AC-3/E-AC-3 and DTS decoders are well specified but fiddly; tolerance testing against an oracle is what makes them safe. Windows codec availability varies by edition, OEM and driver more than any other platform, so every Windows answer must be read at run time.
+- **Do not build:** software decoders or encoders for H.264, HEVC, VP9, AV1 or VC-1; a TrueHD decoder (no free spec); DTS-HD lossless and DTS:X; Dolby Vision profile 5 reshaping; Atmos object rendering; AVI/ASF/FLV/RealMedia/DVD menu support; network protocols other than http(s) and HLS (no RTSP, RTMP, SMB in the engine); DASH on desktop. Each would cost more than the files it rescues; the fallback rule covers them.
+- **Do first:** Download Manager (the biggest size win, pure remux, no decode, self-contained), then StreamFlix probe and remux (removes FFmpeg from the server's hot path and fixes SF-075 properly), then Android AC-3 (removes native code from the APKs). Each of these is useful even if the owner later stops before phase 6.
+- **Keep libVLC on Windows longest.** JaiPlayer on Windows has no server to fall back on; HEVC and the long tail of formats matter most there.
+- **Use Media3 more, not less, on Android.** Plug our extractor and decoders into Media3's extension points instead of replacing Media3: it is Apache-2.0, already approved, and its MediaCodec handling has years of device quirks behind it.
+- **One parser set everywhere.** The server's media info, the client's capability check and the player all read files with the same `media-core` code, so "the server thinks it plays, the client fails" cases (like KU-042 and SF-075) disappear by construction.
+- **A probe cache** on the StreamFlix server (keyed by size and modified time) makes our much faster probe nearly free on rescans.
+- **Timeline:** with one active session on this work beside the app sessions, phases 0 to 3 take roughly 6 to 8 weeks of calendar time, phase 4 another 4 to 5, phases 5 and 6 another 10 to 14. Running phase 1 (Rust, Download Manager) and phase 2 (Kotlin, StreamFlix) in parallel sessions saves about 2 weeks.
+
+## 9. Owner questions
+
+1. **Architecture:** approve option B, the playback engine's headless layer as `media-core` (pure Kotlin) and `media-os` (OS bridge), with file-engine's `MediaEngine` as the controlling facade, instead of file-engine depending on the player module? **Recommendation:** yes, option B.
+2. **Permissive libraries:** may a non-FFmpeg permissive library be used where writing our own is very large (libopus BSD for Opus where the OS lacks it, dav1d BSD for AV1, libass ISC for full ASS), as named exceptions, or must everything we ship be our own clean-room code or the OS's? **Recommendation:** strict by default (own code or the OS); allow only libopus, and only if phase 0 shows an OS without Opus that matters (it is the normative code of RFC 6716); no dav1d, no libass.
+3. **Patent check for our AC-3/E-AC-3 and DTS decoders** before their first production release: a recorded check of public patent sources per country we ship to? **Recommendation:** yes; ship to DEV meanwhile. The exposure is the same as today's shipped FFmpeg AC-3/E-AC-3 decoder; DTS is new exposure.
+4. **FFmpeg as test oracle** on the dev Mac and in a test-only CI job, never in DEV or release build jobs, with the `PATH` guard and artifact scan? **Recommendation:** yes.
+5. **Fuzzing tools:** our own mutation fuzzer only, or also Jazzer and cargo-fuzz as test-only tools (never shipped)? **Recommendation:** our own first; allow the two test-only tools in phase 4 if our fuzzer finds little.
+6. **HEVC on Windows without the extension (JaiPlayer):** keep libVLC on Windows until we build a D3D11 hardware decode path (12 to 20 session-days), or accept a message for HEVC on such PCs? **Recommendation:** keep libVLC on Windows until the D3D11 path is built; decide on the D3D11 path after phase 6a.
+7. **Desktop player replacement** (phase 6): go ahead after phases 1 to 5, macOS first, with both engines side by side behind a flag until parity? **Recommendation:** yes, but only after phase 4, and treat it as optional: phases 1 to 4 already remove FFmpeg everywhere except inside libVLC.
+8. **Download Manager:** change yt-dlp's flow to separate downloads with its FFmpeg fix-ups off and our merger after it, and accept that yt-dlp features needing FFmpeg conversion (audio extraction to MP3, thumbnail embedding, if any are offered) go or are rebuilt on our muxer? **Recommendation:** yes; list DM's current yt-dlp features first and keep only those our muxer covers.
+9. **Phase order:** Download Manager, StreamFlix probe/remux, Android audio, server transcode, gap decoders, desktop player? **Recommendation:** yes, with phases 1 and 2 in parallel sessions.
+10. **Formats we will not play:** accept the clear message (English and Hindi) for TrueHD-only files without passthrough, Dolby Vision profile 5 on non-DV displays, VC-1 on a Mac-only setup, AVI/WMV/FLV containers, and AV1/VP9 where neither the device nor the server decodes them? **Recommendation:** yes.
+11. **Specifications:** only free specifications, no purchases (ISO parts that cost money are replaced by free ITU-T and Apple documents and observed bytes)? **Recommendation:** yes.
+12. **Repositories and sessions:** all new code in ks-utility (`media-core`, `media-os`, Rust `media`), apps only wire it, and media sessions follow the clean-room rule in [section 0](#0-clean-room-rule)? **Recommendation:** yes.
+
+## 10. Proposed decision entry
+
+For the KS-Suite session to add to `ks-suite-private/decisions.md` once the owner approves (this plan does not edit it):
+
+```markdown
+## D?? · 2026-12-14
+
+- **Repos:** ks-utility, ks-streamflix, ks-jaiplayer, ks-download-manager, ks-suite
+- **Before:** FFmpeg ships as an approved exception: the AC-3/E-AC-3 decoder inside playback-engine (D20–D24), the StreamFlix server bundle, the Download Manager sidecars; libVLC is the desktop player
+- **After:** FFmpeg and libVLC are dropped, phase by phase, for a clean-room media engine in ks-utility: `media-core` (pure Kotlin containers, parsers, subtitles, AC-3/E-AC-3/DTS core/FLAC/Vorbis decoders), `media-os` (each OS's own codecs, nothing to install), a Rust `media` feature for Download Manager; file-engine's `MediaEngine` controls every file job, playback-engine plays. FFmpeg stays only as a test oracle on the dev Mac and a test-only CI job; no FFmpeg or libVLC source is read
+- **Reason:** owner, 2026-12-14: "I don't want to use the bundled FFmpeg." "We are going to drop the use of FFmpeg."
+- **Dependencies affected:** playback-engine's exception loses FFmpeg (phase 3) and libVLC (phase 6); file-engine gains `media-core` and `media-os`; ks-suite-check gains an artifact scan; StreamFlix, JaiPlayer and Download Manager licence notices
+- **Trade-offs:** about 90–140 session-days; formats no OS decodes (TrueHD, DV profile 5, VC-1 on Mac, old containers) get a clear message instead of playing; desktop parity with libVLC is the largest risk; own Dolby/DTS decoders need a patent check
+- **Status:** proposed; plan awaits the owner's approval and answers to its questions. Updates D20–D24
+- **References:** [Plan](https://github.com/kumasumit/ks-utility/blob/dev/specs/plan-media-engine.md)
+```

@@ -39,6 +39,7 @@ okf_version: "0.2"
 # Plans
 
 * [Shared player screen](playback-ui.md) - What ks-utility's playback-ui module gives an app: the player screen, episode controls, its small public API, its test kit and what is not done yet.
+* [FFmpeg-free media engine](plan-media-engine.md) - Draft plan to drop FFmpeg and libVLC from every KS-Suite app with a clean-room media engine (own containers, parsers, subtitles and small audio decoders, each OS's own codecs), controlled by file-engine, with the codec gaps and how each is covered.
 * [One module per helper](plan-modules.md) - Approved plan, implemented for v0.22.0: split ks-utility's Kotlin helpers into one module each, add per-helper exports in TypeScript, so apps take only what they use.
 
 # Policies
