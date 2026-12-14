@@ -7,6 +7,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 ### Fixed
 
 - **The automatic ks-utility move pushes only a tree the tests passed on (`KU-047`, AST-024, `ks-utility-bump.yml`):** when `dev` moved while the tests ran, the workflow rebased its commit and pushed it untested. `typescript/tools/bump-push.mjs` now retests the rebased tree (up to three times if `dev` keeps moving) and pushes only that tree, does nothing when `dev` already has the same pin, and pushes nothing on a conflict or a failing retest. `typescript/tools/bump-test.sh` retries a download failure up to twice (30 s, 90 s) with Gradle stack traces on a repeat, deciding what a download failure is with the shared `typescript/tools/failure-class.mjs` (a compile error, failing test, signing or verification error, or a missing artifact is never retried). Tested against disposable repositories (`typescript/test/bumpPush.test.ts`).
+- **A change selects the apps that take it through another module (`KU-048`, AST-026, `typescript/tools/affected-apps.mjs`):** an archive-engine-only change notified ZipExtractor alone, although file-engine includes archive-engine and StreamFlix builds on file-engine. The dependencies between the Kotlin modules are now read from their build files, so such a change selects exactly ZipExtractor and StreamFlix, and a new module that includes another is picked up without editing the tool.
 
 ## [0.30.0] - 2026-12-14
 

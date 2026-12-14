@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 // @ts-ignore: a plain JavaScript tool
-import { affectedApps, ALL_APPS, APP_REPOS, ARCHIVE_APPS, FILE_APPS, KOTLIN_APPS, PLAYBACK_APPS, repoFullName, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { affectedApps, ALL_APPS, APP_REPOS, appsForModule, ARCHIVE_APPS, dependants, FILE_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS, repoFullName, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 test("docs-only changes notify no app", () => {
   assert.deepEqual(affectedApps(["specs/log.md", "specs/release-workflow.md", "README.md", "docs/notes.txt"]), []);
@@ -16,16 +19,46 @@ test("playback-engine and playback-ui changes notify only playback apps", () => 
   assert.deepEqual(affectedApps([".github/workflows/playback-engine.yml", "specs/log.md"]), PLAYBACK_APPS);
 });
 
+// issue: KU-048
 test("media-core changes notify the playback apps, which take it through the playback engine", () => {
   assert.deepEqual(affectedApps(["kotlin/media-core/src/main/kotlin/com/ks/utility/media/MediaProbe.kt"]), PLAYBACK_APPS);
   assert.deepEqual(affectedApps([".github/workflows/media-core.yml", "specs/log.md"]), PLAYBACK_APPS);
 });
 
-test("archive-engine changes notify only archive apps", () => {
-  assert.deepEqual(affectedApps(["kotlin/archive-engine/build.gradle.kts"]), ARCHIVE_APPS);
-  assert.deepEqual(affectedApps([".github/workflows/archive-engine.yml", "specs/log.md"]), ARCHIVE_APPS);
+// issue: KU-048
+test("archive-engine changes notify ZipExtractor and StreamFlix, which takes it through file-engine", () => {
+  assert.deepEqual(affectedApps(["kotlin/archive-engine/build.gradle.kts"]), ["ks-streamflix", "ks-zipextractor"]);
+  assert.deepEqual(affectedApps(["kotlin/archive-engine/src/main/kotlin/A.kt", "specs/log.md"]), ["ks-streamflix", "ks-zipextractor"]);
+  assert.deepEqual(affectedApps([".github/workflows/archive-engine.yml", "specs/log.md"]), ["ks-streamflix", "ks-zipextractor"]);
+  assert.deepEqual(new Set(affectedApps(["kotlin/archive-engine/A.kt"])), new Set([...ARCHIVE_APPS, ...FILE_APPS]));
   assert.ok(KOTLIN_APPS.includes("ks-zipextractor"));
   assert.ok(ALL_APPS.includes("ks-zipextractor"));
+});
+
+// issue: KU-048
+test("the module graph is read from the build files, not from a list", () => {
+  const g = moduleGraph();
+  assert.deepEqual([...g.get("file-engine")], ["archive-engine"], "file-engine includes archive-engine");
+  assert.deepEqual([...g.get("playback-engine")], ["media-core"]);
+  assert.ok(dependants("archive-engine", g).has("file-engine-android"), "and through file-engine, the Android renderer");
+  assert.deepEqual(appsForModule("archive-engine", g), ["ks-streamflix", "ks-zipextractor"]);
+  assert.deepEqual(appsForModule("media-core", g), PLAYBACK_APPS, "media-core has no app of its own: its dependants decide");
+  // a new module that includes archive-engine is picked up without touching the tool
+  const root = mkdtempSync(join(tmpdir(), "ks-aff-"));
+  for (const [m, settings, build] of [
+    ["lib-a", "", ""],
+    ["lib-b", 'includeBuild("../lib-a")\n', ""],
+    ["lib-c", "", 'implementation("com.ks:lib-b")\n// "com.ks:lib-z" in a comment\n'],
+    ["lib-z", "", ""],
+  ]) {
+    mkdirSync(join(root, "kotlin", m), { recursive: true });
+    writeFileSync(join(root, "kotlin", m, "settings.gradle.kts"), settings);
+    writeFileSync(join(root, "kotlin", m, "build.gradle.kts"), build);
+  }
+  const synthetic = moduleGraph(root);
+  assert.deepEqual([...dependants("lib-a", synthetic)].sort(), ["lib-b", "lib-c"]);
+  assert.deepEqual([...dependants("lib-z", synthetic)], [], "a name in a comment is no dependency");
+  assert.deepEqual(affectedApps(["kotlin/lib-a/A.kt"], synthetic), KOTLIN_APPS, "a module no app includes tells every Kotlin app");
 });
 
 test("file-engine changes notify only file-engine apps", () => {

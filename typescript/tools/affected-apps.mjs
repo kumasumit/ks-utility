@@ -8,7 +8,8 @@
 //
 // Empty input (e.g. first tag or unknown diff) falls back to ALL_APPS so no app is ever missed.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const KOTLIN_APPS = [
@@ -55,31 +56,82 @@ export function repoFullName(app) {
 export const APP_REPOS = Object.fromEntries(ALL_APPS.map((app) => [app, repoFullName(app)]));
 
 /**
+ * The apps that include a standalone Kotlin build of kotlin/ themselves (its own settings.gradle.kts,
+ * included by the app with includeBuild). Which app includes which module is the one thing the build
+ * files of ks-utility cannot say; what a module needs from another is read from them, so an app that
+ * includes file-engine is also affected by a change in archive-engine, which file-engine includes
+ * (AST-026, KU-048). A module no app includes itself (media-core) is affected through its dependants.
+ */
+export const MODULE_APPS = {
+  "playback-engine": PLAYBACK_APPS,
+  "playback-ui": PLAYBACK_APPS,
+  "archive-engine": ARCHIVE_APPS,
+  "file-engine": FILE_APPS,
+  "file-engine-android": FILE_APPS,
+};
+
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/**
+ * The dependencies between the standalone Kotlin builds under `root`/kotlin, read from their build
+ * files: `includeBuild("../name")` in a settings.gradle.kts and `"com.ks:name"` in a build.gradle.kts.
+ * Returns a Map from each module to the set of modules it depends on.
+ */
+export function moduleGraph(root = REPO_ROOT) {
+  const base = join(root, "kotlin");
+  const graph = new Map();
+  if (!existsSync(base)) return graph;
+  const names = readdirSync(base, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(base, d.name, "settings.gradle.kts")))
+    .map((d) => d.name);
+  for (const m of names) {
+    const deps = new Set();
+    const text = ["settings.gradle.kts", "build.gradle.kts"]
+      .map((f) => (existsSync(join(base, m, f)) ? readFileSync(join(base, m, f), "utf8") : ""))
+      .join("\n")
+      .replace(/^\s*\/\/.*$/gm, ""); // comments name modules too
+    for (const x of text.matchAll(/includeBuild\(\s*"\.\.\/([\w.-]+)"\s*\)/g)) if (names.includes(x[1])) deps.add(x[1]);
+    for (const x of text.matchAll(/"com\.ks:([\w.-]+)"/g)) if (names.includes(x[1])) deps.add(x[1]);
+    deps.delete(m);
+    graph.set(m, deps);
+  }
+  return graph;
+}
+
+/** Every module that depends on `module`, directly or through others. */
+export function dependants(module, graph) {
+  const found = new Set();
+  const queue = [module];
+  while (queue.length) {
+    const cur = queue.pop();
+    for (const [m, deps] of graph) if (deps.has(cur) && !found.has(m)) { found.add(m); queue.push(m); }
+  }
+  return found;
+}
+
+/** The apps a change in one standalone module affects: its own and those of every module that needs it. */
+export function appsForModule(module, graph) {
+  const set = new Set(MODULE_APPS[module] ?? []);
+  for (const d of dependants(module, graph)) for (const a of MODULE_APPS[d] ?? []) set.add(a);
+  // A module nobody includes, directly or through another: be safe, tell every Kotlin app.
+  return set.size ? ALL_APPS.filter((a) => set.has(a)) : KOTLIN_APPS;
+}
+
+/**
  * Maps a single changed path in ks-utility to the apps it can affect, or null for docs-only files
  * that affect no app's code or workflow. Unrecognized paths return ALL_APPS (safe fallback).
+ * `graph` is the module graph of moduleGraph(): by default the one of this repository.
  */
-export function appsForPath(rawPath) {
+export function appsForPath(rawPath, graph = moduleGraph()) {
   const p = rawPath.trim().replaceAll("\\", "/").replace(/^\.\//, "");
   if (!p) return null;
   // Documentation only: affects no app build or release.
   if (p.startsWith("specs/") || p.startsWith("docs/") || p.endsWith(".md")) return null;
-  // Playback engine and shared player screen: only apps that include them.
-  if (p.startsWith("kotlin/playback-engine/") || p.startsWith("kotlin/playback-ui/") ||
-      p === ".github/workflows/playback-engine.yml" || p === ".github/workflows/playback-ui.yml") {
-    return PLAYBACK_APPS;
-  }
-  // Media core: the playback engine's lower layer (specs/plan-media-engine.md), so the playback apps.
-  if (p.startsWith("kotlin/media-core/") || p === ".github/workflows/media-core.yml") {
-    return PLAYBACK_APPS;
-  }
-  // Archive engine: only apps that include it.
-  if (p.startsWith("kotlin/archive-engine/") || p === ".github/workflows/archive-engine.yml") {
-    return ARCHIVE_APPS;
-  }
-  // File engine: only apps that include it.
-  if (p.startsWith("kotlin/file-engine/") || p.startsWith("kotlin/file-engine-android/") || p === ".github/workflows/file-engine.yml") {
-    return FILE_APPS;
-  }
+  // A standalone Kotlin module (or its workflow): its apps, and the apps of every module that includes it.
+  const inModule = /^kotlin\/([\w.-]+)\//.exec(p)?.[1];
+  const byWorkflow = /^\.github\/workflows\/([\w.-]+)\.yml$/.exec(p)?.[1];
+  const module = [inModule, byWorkflow].find((m) => m && graph.has(m));
+  if (module) return appsForModule(module, graph);
   // Kotlin standard-library helpers, desktop shrinking/CDS helpers, Kotlin release workflow.
   if (p.startsWith("kotlin/") || p === ".github/workflows/kotlin-app-release.yml") {
     return KOTLIN_APPS;
@@ -98,12 +150,12 @@ export function appsForPath(rawPath) {
  * When `paths` is empty/null (diff unavailable), returns ALL_APPS so nothing is missed.
  * When every changed path is docs-only, returns [].
  */
-export function affectedApps(paths) {
+export function affectedApps(paths, graph = moduleGraph()) {
   const list = (paths ?? []).map((s) => s.trim()).filter(Boolean);
   if (list.length === 0) return [...ALL_APPS];
   const set = new Set();
   for (const p of list) {
-    const apps = appsForPath(p);
+    const apps = appsForPath(p, graph);
     if (apps) for (const a of apps) set.add(a);
   }
   return ALL_APPS.filter((a) => set.has(a));
