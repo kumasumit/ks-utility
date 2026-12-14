@@ -51,6 +51,14 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // KU-053: the no-disk test (EncryptedOoxmlNoDiskTest) watches java.io.tmpdir, so the tests get
+    // their own empty one instead of the shared system folder.
+    val testTmp = layout.buildDirectory.dir("test-tmpdir").get().asFile
+    doFirst {
+        testTmp.deleteRecursively()
+        testTmp.mkdirs()
+    }
+    systemProperty("java.io.tmpdir", testTmp.absolutePath)
 }
 
 // The macOS PDF helper (native/pdf/ks_pdf_mac.c): a small program against the OS's own

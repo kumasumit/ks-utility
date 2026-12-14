@@ -148,6 +148,40 @@ object SecurityGuards {
         )
     }
 
+    internal sealed interface EntryNameCheck {
+        data object Safe : EntryNameCheck
+        data object RootOnly : EntryNameCheck
+        data class Unsafe(val reason: UnsafeEntryReason) : EntryNameCheck
+    }
+
+    /**
+     * The destination-free part of [resolveSafePath], for reads that never touch a file system
+     * ([BoundedZipReader]): NUL bytes, absolute paths (per [SecurityOptions.absolutePathPolicy])
+     * and `..` traversal are judged exactly as in extraction.
+     */
+    internal fun checkEntryName(rawEntryPath: String, options: SecurityOptions): EntryNameCheck {
+        if ('\u0000' in rawEntryPath) return EntryNameCheck.Unsafe(UnsafeEntryReason.NUL_BYTE)
+        var working = rawEntryPath
+        val startsWithUnc = working.startsWith("\\\\") || working.startsWith("//")
+        val hasDrivePrefix = DRIVE_PREFIX.containsMatchIn(working)
+        val startsWithSlash = working.startsWith('/') || working.startsWith('\\')
+        if (startsWithUnc || hasDrivePrefix || startsWithSlash) {
+            if (options.absolutePathPolicy == AbsolutePathPolicy.REJECT) {
+                return EntryNameCheck.Unsafe(UnsafeEntryReason.ABSOLUTE_PATH)
+            }
+            if (hasDrivePrefix) working = working.substring(2)
+            working = working.trimStart('/', '\\')
+        }
+        var named = false
+        for (rawPart in working.split('/', '\\')) {
+            val part = rawPart.filterNot(::isInvisibleFormatChar)
+            if (part.isEmpty() || part == ".") continue
+            if (part == ".." || part.trimEnd(' ', '.') == "..") return EntryNameCheck.Unsafe(UnsafeEntryReason.PATH_TRAVERSAL)
+            named = true
+        }
+        return if (named) EntryNameCheck.Safe else EntryNameCheck.RootOnly
+    }
+
     internal fun checkExistingAncestorsForSymlink(destinationReal: Path, segments: List<String>): UnsafeEntryReason? {
         var current = destinationReal
         for (segment in segments) {

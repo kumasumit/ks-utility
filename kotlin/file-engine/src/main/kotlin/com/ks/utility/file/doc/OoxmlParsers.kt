@@ -6,17 +6,15 @@ import com.ks.utility.archive.ArchiveError
 import com.ks.utility.archive.ArchiveFormat
 import com.ks.utility.archive.ArchiveResult
 import com.ks.utility.archive.ArchiveSource
-import com.ks.utility.archive.ConflictPolicy
-import com.ks.utility.archive.ExtractOptions
+import com.ks.utility.archive.BoundedZipReader
+import com.ks.utility.archive.CancellationToken
 import com.ks.utility.archive.RatioWarningHandler
 import com.ks.utility.archive.SecurityOptions
 import com.ks.utility.archive.SymlinkPolicy
 import com.ks.utility.archive.UnsafePathPolicy
+import com.ks.utility.archive.ZipReadOptions
 import com.ks.utility.file.FileEngineError
 import com.ks.utility.file.FileType
-import kotlinx.coroutines.runBlocking
-import java.nio.file.Files
-import java.nio.file.Path
 import org.xml.sax.Attributes
 
 internal data class SafeOoxmlPackage(
@@ -30,6 +28,18 @@ internal data class SafeOoxmlPackage(
     }
 }
 
+/** Test seam: told of each package part once its bytes are in memory (cancellation and exception tests). */
+internal fun interface OoxmlPartObserver {
+    fun onPartRead(normalizedPath: String)
+}
+
+/**
+ * Opens an OOXML package (DOCX/XLSX) and reads the parts a parser needs straight into memory
+ * through [BoundedZipReader]: no temporary file or directory, so decrypted documents never touch
+ * disk (KU-053, AST-046). The central directory is parsed once and checked (entry count,
+ * symlinks, unsafe paths, encryption, declared sizes) before any part is read; the read itself
+ * bounds actual bytes, ratio, paths and cancellation and verifies each part's CRC.
+ */
 internal object OoxmlZipHelper {
     private val DRIVE_PREFIX = Regex("""^[A-Za-z]:""")
 
@@ -39,22 +49,40 @@ internal object OoxmlZipHelper {
         options: DocumentReadOptions,
         neededPredicate: (String) -> Boolean,
         imagePrefix: String,
+        cancellationToken: CancellationToken? = null,
+        observer: OoxmlPartObserver? = null,
     ): Result<SafeOoxmlPackage> {
         val detected = ArchiveEngine.detect(source)
         if (detected == null || detected.format != ArchiveFormat.ZIP) {
             return Result.failure(FileEngineException(FileEngineError.MalformedDocument("Not a valid OOXML ZIP container", format)))
         }
 
-        val listing = when (val res = runBlocking { ArchiveEngine.list(source) }) {
+        val reader = when (val res = BoundedZipReader.open(source, maxEntries = options.maxEntries, cancellationToken = cancellationToken)) {
             is ArchiveResult.Success -> res.value
             is ArchiveResult.Failure -> return Result.failure(FileEngineException(mapArchiveError(res.error, format, options.maxBytes)))
         }
+        return try {
+            reader.use { readPackage(it, format, options, neededPredicate, imagePrefix, cancellationToken, observer) }
+        } catch (e: Exception) {
+            Result.failure(FileEngineException(FileEngineError.IoError(e.message ?: "Failed reading OOXML package")))
+        }
+    }
 
-        if (listing.entries.size > options.maxEntries) {
+    private fun readPackage(
+        reader: BoundedZipReader,
+        format: FileType,
+        options: DocumentReadOptions,
+        neededPredicate: (String) -> Boolean,
+        imagePrefix: String,
+        cancellationToken: CancellationToken?,
+        observer: OoxmlPartObserver?,
+    ): Result<SafeOoxmlPackage> {
+        val listing = reader.entries
+        if (listing.size > options.maxEntries) {
             return Result.failure(
                 FileEngineException(
                     FileEngineError.ZipBomb(
-                        detail = "OOXML archive entry count ${listing.entries.size} exceeds limit ${options.maxEntries}",
+                        detail = "OOXML archive entry count ${listing.size} exceeds limit ${options.maxEntries}",
                         limitBytes = options.maxBytes,
                     ),
                 ),
@@ -65,7 +93,7 @@ internal object OoxmlZipHelper {
         var hasMacros = false
         val images = mutableListOf<EmbeddedImageMeta>()
 
-        for (entry in listing.entries) {
+        for (entry in listing) {
             if (entry.isSymlink || entry.isSpecialEntry) {
                 return Result.failure(
                     FileEngineException(
@@ -114,41 +142,38 @@ internal object OoxmlZipHelper {
             }
         }
 
-        val tempDir = Files.createTempDirectory("ks-ooxml-").toRealPath()
-        return try {
-            val security = SecurityOptions(
-                maxTotalBytes = options.maxBytes,
-                maxEntryBytes = options.maxBytes,
-                maxEntries = options.maxEntries,
-                maxCompressionRatio = options.maxCompressionRatio,
-                minBytesForRatioWarning = minOf(options.maxBytes, 10L * 1024 * 1024),
-                absolutePathPolicy = AbsolutePathPolicy.REJECT,
-                unsafePathPolicy = UnsafePathPolicy.FAIL,
-                symlinkPolicy = SymlinkPolicy.FAIL,
-                ratioWarningHandler = RatioWarningHandler { _, _, _, _ -> false },
-            )
-            val extractOpts = ExtractOptions(
-                entryFilter = { entry -> !entry.isDirectory && neededPredicate(entry.path.lowercase()) },
-                conflictPolicy = ConflictPolicy.FAIL,
-                preserveModificationTime = false,
-                security = security,
-            )
-            val extracted = when (val res = runBlocking { ArchiveEngine.extract(source, tempDir, extractOpts) }) {
-                is ArchiveResult.Success -> res.value
-                is ArchiveResult.Failure -> return Result.failure(FileEngineException(mapArchiveError(res.error, format, options.maxBytes)))
+        val security = SecurityOptions(
+            maxTotalBytes = options.maxBytes,
+            maxEntryBytes = minOf(options.maxBytes, BoundedZipReader.MAX_ARRAY_BYTES),
+            maxEntries = options.maxEntries,
+            maxCompressionRatio = options.maxCompressionRatio,
+            minBytesForRatioWarning = minOf(options.maxBytes, 10L * 1024 * 1024),
+            absolutePathPolicy = AbsolutePathPolicy.REJECT,
+            unsafePathPolicy = UnsafePathPolicy.FAIL,
+            symlinkPolicy = SymlinkPolicy.FAIL,
+            sanitizeForWindows = false,
+            ratioWarningHandler = RatioWarningHandler { _, _, _, _ -> false },
+        )
+        val parts = LinkedHashMap<String, ByteArray>()
+        var duplicate: String? = null
+        val read = reader.read(
+            options = ZipReadOptions(security = security, cancellationToken = cancellationToken),
+            select = { entry -> !entry.isDirectory && neededPredicate(entry.path.lowercase()) },
+        ) { entry, input ->
+            val bytes = input.readBytes()
+            val key = normalizeEntryPath(entry.path)
+            if (key != null) {
+                if (parts.put(key, bytes) != null && duplicate == null) duplicate = key
+                observer?.onPartRead(key)
             }
-
-            val xmlBytes = LinkedHashMap<String, ByteArray>()
-            for (file in extracted.extractedFiles) {
-                val rel = tempDir.relativize(file).toString().replace('\\', '/').lowercase()
-                xmlBytes[rel] = Files.readAllBytes(file)
-            }
-            Result.success(SafeOoxmlPackage(xmlBytes, images, hasMacros))
-        } catch (e: Exception) {
-            Result.failure(FileEngineException(FileEngineError.IoError(e.message ?: "Failed reading OOXML package")))
-        } finally {
-            deleteRecursivelyQuietly(tempDir)
         }
+        if (read is ArchiveResult.Failure) {
+            return Result.failure(FileEngineException(mapArchiveError(read.error, format, options.maxBytes)))
+        }
+        duplicate?.let {
+            return Result.failure(FileEngineException(FileEngineError.MalformedDocument("Duplicate OOXML part name: $it", format)))
+        }
+        return Result.success(SafeOoxmlPackage(parts, images, hasMacros))
     }
 
     fun isSafePackageEntryPath(raw: String): Boolean {
@@ -195,17 +220,6 @@ internal object OoxmlZipHelper {
         is ArchiveError.IoError -> FileEngineError.IoError(error.message, error.path)
         else -> FileEngineError.ArchiveFailure(error)
     }
-
-    private fun deleteRecursivelyQuietly(dir: Path) {
-        runCatching {
-            if (!Files.exists(dir)) return
-            Files.walk(dir).use { stream ->
-                stream.sorted(Comparator.reverseOrder()).forEach { path ->
-                    runCatching { Files.deleteIfExists(path) }
-                }
-            }
-        }
-    }
 }
 
 internal class FileEngineException(val error: FileEngineError) : RuntimeException(error.toString())
@@ -219,11 +233,18 @@ internal object DocxParser {
         "decimalZero", "ordinal", "cardinalText", "ordinalText",
     )
 
-    fun parse(source: ArchiveSource, options: DocumentReadOptions): DocumentResult<RichDocument> {
+    fun parse(
+        source: ArchiveSource,
+        options: DocumentReadOptions,
+        cancellationToken: CancellationToken? = null,
+        observer: OoxmlPartObserver? = null,
+    ): DocumentResult<RichDocument> {
         val pkg = OoxmlZipHelper.load(
             source = source,
             format = FileType.DOCX,
             options = options,
+            cancellationToken = cancellationToken,
+            observer = observer,
             neededPredicate = { p ->
                 p == "[content_types].xml" ||
                     p == "_rels/.rels" ||
@@ -630,11 +651,18 @@ internal object DocxParser {
 internal object XlsxParser {
     private data class SheetRef(val name: String, val relId: String)
 
-    fun parse(source: ArchiveSource, options: DocumentReadOptions): DocumentResult<TableDocument> {
+    fun parse(
+        source: ArchiveSource,
+        options: DocumentReadOptions,
+        cancellationToken: CancellationToken? = null,
+        observer: OoxmlPartObserver? = null,
+    ): DocumentResult<TableDocument> {
         val pkg = OoxmlZipHelper.load(
             source = source,
             format = FileType.XLSX,
             options = options,
+            cancellationToken = cancellationToken,
+            observer = observer,
             neededPredicate = { p ->
                 p == "[content_types].xml" ||
                     p == "_rels/.rels" ||
