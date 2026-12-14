@@ -46,6 +46,70 @@ source scripts/dev-loop.conf
 TV_APP_ID="${TV_APP_ID:-$APP_ID}"
 [[ -z "$PHONE_TASK$TV_TASK" || "$APP_ID" == com.ks.*.dev ]] || die "APP_ID must be the DEV ID, com.ks.<app>.dev."
 
+# safe-rm script: begin
+canon_path() {
+    local p="$1" tail="" cur base parent resolved
+    [[ -n "$p" ]] || return 1
+    while [[ "$p" != "/" && "$p" == */ ]]; do p="${p%/}"; done
+    [[ "$p" == /* ]] || p="$PWD/$p"
+    cur="$p"
+    while [[ ! -d "$cur" || -L "$cur" ]]; do
+        if [[ -L "$cur" && -d "$cur" ]]; then
+            resolved="$(cd -P -- "$cur" 2>/dev/null && pwd -P)" || return 1
+            if [[ "$resolved" == "/" ]]; then printf '/%s\n' "$tail"; else printf '%s\n' "${resolved}${tail:+/$tail}"; fi
+            return 0
+        fi
+        base="${cur##*/}"
+        parent="${cur%/*}"
+        [[ -n "$parent" ]] || parent="/"
+        if [[ -n "$base" && "$base" != "." ]]; then
+            [[ "$base" != ".." ]] || return 1
+            tail="$base${tail:+/$tail}"
+        fi
+        [[ "$cur" != "$parent" ]] || break
+        cur="$parent"
+    done
+    resolved="$(cd -P -- "$cur" 2>/dev/null && pwd -P)" || return 1
+    if [[ "$resolved" == "/" ]]; then printf '/%s\n' "$tail"; else printf '%s\n' "${resolved}${tail:+/$tail}"; fi
+}
+
+safe_rm_rf() {
+    local target="${1:-}" resolved="" home_canon="" aidt_canon=""
+    [[ -n "$target" ]] || die "Refusing rm -rf on empty path."
+    [[ -n "${HOME:-}" && "$HOME" != "/" ]] || die "Refusing rm -rf without a valid HOME directory."
+    resolved="$(canon_path "$target")" || die "Refusing rm -rf on unresolved path '$target'."
+    home_canon="$(canon_path "$HOME")" || die "Refusing rm -rf: cannot resolve HOME '$HOME'."
+    aidt_canon="$home_canon/Applications/aiDevTest"
+    case "$resolved" in
+        / | /Applications* | /System*)
+            die "Refusing rm -rf on protected system path '$resolved'." ;;
+    esac
+    [[ "$resolved" != "$home_canon" && "$resolved" != "$home_canon/Applications" && "$resolved" != "$aidt_canon" ]] ||
+        die "Refusing rm -rf on '$resolved'."
+    if [[ "$resolved" != "$aidt_canon"/* && "$resolved" != "$home_canon"/* ]]; then
+        die "Refusing rm -rf outside \$HOME/Applications/aiDevTest or \$HOME/: '$resolved'."
+    fi
+    rm -rf -- "$resolved"
+}
+# safe-rm script: end
+
+applications="${KS_APPLICATIONS:-$HOME/Applications/aiDevTest}"
+validate_applications() {
+    local target="${1:-}" resolved=""
+    [[ -n "$target" ]] || die "Refusing empty install target (default: \$HOME/Applications/aiDevTest)."
+    case "$target" in
+        / | /Applications* | /System*)
+            die "Refusing install target '$target': installing into /Applications or /System is forbidden (default: \$HOME/Applications/aiDevTest)." ;;
+    esac
+    resolved="$(canon_path "$target")" || die "Refusing invalid install target '$target'."
+    case "$resolved" in
+        / | /Applications* | /System*)
+            die "Refusing install target '$target' (resolves to '$resolved'): installing into /Applications or /System is forbidden (default: \$HOME/Applications/aiDevTest)." ;;
+    esac
+    applications="$resolved"
+}
+validate_applications "$applications"
+
 plan_only= all_tests= asked="" ci= ci_run=
 for arg in "$@"; do
     case "$arg" in
@@ -150,13 +214,14 @@ forget_app() { # <a .app of ours that is no longer needed>
     [[ -d "$1" ]] || return 0
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
         -u "$1" 2> /dev/null || true
-    rm -rf "$1"
+    safe_rm_rf "$1"
 }
 
-applications="${KS_APPLICATIONS:-/Applications}"
 install_mac() { # <the .app> <bundle ID> <app name> <open it once: 1 or empty>
+    validate_applications "$applications"
     local installed="$applications/$3.app" previous="$root/build/dev-loop/previous/$2"
     local running="$installed/Contents/MacOS/"
+    [[ -n "$3" && "$3" != */* && "$3" != "." && "$3" != ".." ]] || { echo "Invalid app name: $3" >&2; return 1; }
     [[ "$2" == com.ks.*.dev ]] || { echo "Not a DEV bundle ID: $2" >&2; return 1; }
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist")" == "$2" ]] ||
         { echo "Not the DEV app $2: $1" >&2; return 1; }
@@ -167,11 +232,12 @@ install_mac() { # <the .app> <bundle ID> <app name> <open it once: 1 or empty>
     fi
     # The app replaced is kept aside only until the new one is in place, and comes back if the copy
     # fails. Checked by hand: a caller may test this function, which turns "stop on error" off in it.
-    rm -rf "$previous"
+    mkdir -p "$applications"
+    safe_rm_rf "$previous"
     mkdir -p "$previous"
     [[ ! -d "$installed" ]] || mv "$installed" "$previous/" || return 1
     if ! ditto "$1" "$installed"; then
-        rm -rf "$installed"
+        safe_rm_rf "$installed"
         [[ ! -d "$previous/$3.app" ]] || mv "$previous/$3.app" "$installed"
         return 1
     fi
@@ -225,7 +291,7 @@ if [[ -n "$ci" ]]; then
     dir="build/dev-loop/ci/$ci_run"
     if [[ ! -d "$dir" ]]; then
         phase "Download"
-        rm -rf "$dir.part"
+        safe_rm_rf "$dir.part"
         gh run download "$ci_run" --name dev-release-files --dir "$dir.part"
         mv "$dir.part" "$dir"
     fi

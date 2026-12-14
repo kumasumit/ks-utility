@@ -83,3 +83,12 @@ test("a Mac job that no runner takes is reported as a failure, not left as a can
     assert.match(text, /runs-on: ubuntu-24\.04[\s\S]*permissions: \{\}[\s\S]*::error::[\s\S]*exit 1/, name);
   }
 });
+
+test("file-engine reuses archive-engine's warm UnRAR native cache key on all OS jobs", () => {
+  const archive = read("archive-engine.yml");
+  const file = read("file-engine.yml");
+  const expectedKey = "archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('kotlin/archive-engine/native/**', 'kotlin/archive-engine/build.gradle.kts') }}";
+  assert.equal(archive.split(expectedKey).length - 1, 3);
+  assert.equal(file.split(expectedKey).length - 1, 3);
+  assert.doesNotMatch(file, /file-engine-unrar-/);
+});

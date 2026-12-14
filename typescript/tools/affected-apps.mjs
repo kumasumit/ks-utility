@@ -41,6 +41,19 @@ export const FILE_APPS = [
 
 export const ALL_APPS = [...KOTLIN_APPS, ...TAURI_APPS];
 
+export const DEFAULT_OWNER = "kumasumit";
+
+export const APP_OWNERS = {
+  "ks-tv-launcher": "kumarsumit17",
+};
+
+/** Returns the GitHub `owner/repo` full name for a KS-Suite app repository. */
+export function repoFullName(app) {
+  return `${APP_OWNERS[app] ?? DEFAULT_OWNER}/${app}`;
+}
+
+export const APP_REPOS = Object.fromEntries(ALL_APPS.map((app) => [app, repoFullName(app)]));
+
 /**
  * Maps a single changed path in ks-utility to the apps it can affect, or null for docs-only files
  * that affect no app's code or workflow. Unrecognized paths return ALL_APPS (safe fallback).
@@ -94,10 +107,15 @@ export function affectedApps(paths) {
 
 function main(argv) {
   const asJson = argv.includes("--json");
+  const asReposJson = argv.includes("--repos-json");
   const raw = readFileSync(0, "utf8");
   const paths = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   const apps = affectedApps(paths);
-  console.log(asJson ? JSON.stringify(apps) : apps.join(" "));
+  if (asReposJson) {
+    console.log(JSON.stringify(Object.fromEntries(apps.map((app) => [app, repoFullName(app)]))));
+  } else {
+    console.log(asJson ? JSON.stringify(apps) : apps.join(" "));
+  }
   return 0;
 }
 

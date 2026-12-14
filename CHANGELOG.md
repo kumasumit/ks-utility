@@ -11,11 +11,14 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ### Changed
 
-- **Selective app notifications (`typescript/tools/affected-apps.mjs`):** added `FILE_APPS = ["ks-streamflix"]` and routed `kotlin/file-engine/` and `.github/workflows/file-engine.yml` to `FILE_APPS`.
+- **Selective app notifications (`typescript/tools/affected-apps.mjs`, `.github/workflows/notify-apps.yml`):** added `FILE_APPS = ["ks-streamflix"]` and routed `kotlin/file-engine/` and `.github/workflows/file-engine.yml` to `FILE_APPS`; added `repoFullName`/`APP_REPOS` (`--repos-json`) mapping `ks-tv-launcher` to `kumarsumit17/ks-tv-launcher` and all other apps to `kumasumit/<app>`, handling external-owner token permission failures gracefully.
+- **CI, workflow & cache speedups (`.github/workflows/`):** aligned `file-engine.yml` UnRAR cache key (`archive-engine-unrar-...`) with `archive-engine.yml`; replaced `kotlin-app-release.yml` post-job Gradle dependency cache downloads with a `lookup-only: true` probe + `actions/cache/save` on miss only; switched `android`/`mac`/`windows`/`sizes` checkouts in `kotlin-app-release.yml` to `fetch-depth: 1` (`sparse-checkout: specs/` in `sizes`); taught `ci-passed` in `kotlin-app-release.yml` and `tauri-app-release-check.yml` to accept the latest non-docs commit's green CI run when only `specs/**`, `**/*.md`, or `docs/**` changed since; added pinned `Swatinem/rust-cache` to `ci.yml` (`rust` job) and `ks-utility-bump.yml` (`kind == 'tauri'`).
+- **Size budgets (`typescript/tools/size-check.mjs`):** mapped `-windows-x64-setup.exe` NSIS installers to `windowsSetupExe` (and `infix:windowsSetupExe`).
 
 ### Fixed
 
 - **Desktop player title wrapping (`KU-040` / `JP-021`, `kotlin/playback-ui/`):** switched `DesktopControlsAt` top bar to weighted `Row` layout with `softWrap = false, maxLines = 1, overflow = TextOverflow.Ellipsis` and added single-line ellipsis bounds to `AudioOnly` (`PlayerScreen.kt`) so titles at `480x360` dp never wrap or overlap.
+- **macOS `dev-loop.sh` install safety (`typescript/tools/dev-loop.sh`):** changed default `KS_APPLICATIONS` root from `/Applications` to `$HOME/Applications/aiDevTest`, enforced strict refusal of any `/Applications*` or `/System*` install target (including symlink resolution), and gated all `rm -rf` calls behind `safe_rm_rf` restricting deletions to non-empty paths inside `$HOME/Applications/aiDevTest` or `$HOME/`.
 
 ## [0.28.0] - 2026-12-14
 

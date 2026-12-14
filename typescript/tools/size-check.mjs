@@ -5,8 +5,8 @@
 //   node size-check.mjs <budgets.json> <files dir>
 //
 // The file holds "budgets": {"androidApk": <bytes>, "googleTvApk", "macosArm64Dmg",
-// "windowsMsi"}; with several desktop apps, the app's file infix before the key
-// ("server:windowsMsi"). A file more than 5% over its figure is a problem.
+// "windowsMsi", "windowsSetupExe"}; with several desktop apps, the app's file infix before
+// the key ("server:windowsMsi"). A file more than 5% over its figure is a problem.
 
 import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -17,8 +17,11 @@ export const TOLERANCE = 0.05;
 /** The budget key of a release file, or null for a file that has none (an AAB, an unsigned one). */
 export function budgetKey(name) {
   const n = name.toLowerCase().replace(/-unsigned(?=\.apk$)/, "");
-  const desktop = /(?:-v\d+\.\d+\.\d+|\+[0-9a-f]{7,})(?:-([a-z0-9-]+?))?-(macos-arm64\.dmg|windows-x64\.msi)$/.exec(n);
-  if (desktop) return `${desktop[1] ? `${desktop[1]}:` : ""}${desktop[2].endsWith("dmg") ? "macosArm64Dmg" : "windowsMsi"}`;
+  const desktop = /(?:-v\d+\.\d+\.\d+|\+[0-9a-f]{7,})(?:-([a-z0-9-]+?))?-(macos-arm64\.dmg|windows-x64\.msi|windows-x64-setup\.exe)$/.exec(n);
+  if (desktop) {
+    const kind = desktop[2] === "macos-arm64.dmg" ? "macosArm64Dmg" : desktop[2] === "windows-x64.msi" ? "windowsMsi" : "windowsSetupExe";
+    return `${desktop[1] ? `${desktop[1]}:` : ""}${kind}`;
+  }
   if (n.endsWith("-google-tv.apk")) return "googleTvApk";
   if (n.endsWith(".apk")) return "androidApk";
   return null;
@@ -33,7 +36,7 @@ export function sizeCheck(text, files) {
   const problems = [];
   const unset = [];
   for (const [k, v] of Object.entries(budgets)) {
-    if (!/^([a-z0-9-]+:)?(androidApk|googleTvApk|macosArm64Dmg|windowsMsi)$/.test(k)) problems.push(`budgets: "${k}" is not a key the check knows`);
+    if (!/^([a-z0-9-]+:)?(androidApk|googleTvApk|macosArm64Dmg|windowsMsi|windowsSetupExe)$/.test(k)) problems.push(`budgets: "${k}" is not a key the check knows`);
     else if (!Number.isInteger(v) || v <= 0) problems.push(`budgets: "${k}" is a size in bytes`);
   }
   for (const { name, size } of files) {

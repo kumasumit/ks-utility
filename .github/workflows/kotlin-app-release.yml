@@ -425,8 +425,9 @@ jobs:
           [ "${#args[@]}" = 0 ] || echo "::notice::Gradle properties: ${args[*]#-P}"
           # gradle-properties script: end
 
-      # A DEV build only: did the app's CI already pass for exactly this commit? Any doubt (no
-      # such run, still running, an unreadable answer) and the DEV build runs its tests itself.
+      # A DEV build only: did the app's CI already pass for this commit (or the latest non-docs
+      # commit when only specs/**, **/*.md, or docs/** changed since)? Any doubt (no such run,
+      # still running, an unreadable answer) and the DEV build runs its tests itself.
       - name: CI of this commit
         id: ci
         if: steps.variant.outputs.prod != 'true' && inputs.ci-workflow != '' && inputs.ci-tested != '' && inputs.gradle-properties == ''
@@ -435,15 +436,45 @@ jobs:
           CI: ${{ inputs.ci-workflow }}
           TESTED: ${{ inputs.ci-tested }}
         run: |
-          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$GITHUB_SHA&status=success&per_page=20" \
-            --jq '[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion == "success") | .html_url] | first // ""' || true)"
+          # ci-passed script: begin
+          jq_filter='[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion == "success") | .html_url] | first // ""'
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$GITHUB_SHA&status=success&per_page=20" --jq "$jq_filter" || true)"
+          checked_sha="$GITHUB_SHA"
+          if [[ "$runs" != https://* ]]; then
+            head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
+            code_sha="$(git log -1 --format=%H -- ':!specs/**' ':(glob,exclude)**/*.md' ':!docs/**' 2>/dev/null || true)"
+            if [[ "$code_sha" =~ ^[0-9a-f]{40}$ ]] && [ -n "$head_sha" ] && [ "$code_sha" != "$head_sha" ]; then
+              docs_only=true
+              if diff_files="$(git -c core.quotePath=false diff --name-only "$code_sha" HEAD 2>/dev/null)"; then
+                while IFS= read -r path; do
+                  [ -n "$path" ] || continue
+                  case "$path" in
+                    specs/* | docs/* | *.md) ;;
+                    *) docs_only=false; break ;;
+                  esac
+                done <<< "$diff_files"
+              else
+                docs_only=false
+              fi
+              if [ "$docs_only" = true ]; then
+                runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$code_sha&status=success&per_page=20" --jq "$jq_filter" || true)"
+                checked_sha="$code_sha"
+              fi
+            fi
+          fi
           if [[ "$runs" == https://* ]]; then
             echo "passed=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::$CI passed for this commit ($runs): its tests are not run again for $TESTED."
-            echo "Tests for $TESTED: passed in [$CI]($runs) for this commit." >> "$GITHUB_STEP_SUMMARY"
+            if [ "$checked_sha" = "$GITHUB_SHA" ]; then
+              echo "::notice::$CI passed for this commit ($runs): its tests are not run again for $TESTED."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Tests for $TESTED: passed in [$CI]($runs) for this commit." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::notice::$CI passed for ${checked_sha:0:7} ($runs) and only docs/specs changed since: its tests are not run again for $TESTED."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Tests for $TESTED: passed in [$CI]($runs) for ${checked_sha:0:7} (docs/specs only since)." >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             echo "::notice::no successful $CI run for this commit yet: this DEV build runs the tests."
           fi
+          # ci-passed script: end
 
       # ks-suite-check (specs/suite-check.md): the suite rules that code can check, from
       # ks-utility's newest tag, which the app's pin must also be. A failure stops the release
@@ -622,7 +653,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
-          fetch-depth: 0
+          fetch-depth: 1
           submodules: true
           persist-credentials: false
 
@@ -828,6 +859,16 @@ jobs:
             ~/.gradle/caches/modules-2
           key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
           restore-keys: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check Gradle dependency downloads cache (DEV)
+        id: gradle-deps
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
+          lookup-only: true
       - name: The app's native cache folder
         if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
         env:
@@ -1112,13 +1153,13 @@ jobs:
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Save Gradle dependency downloads (for PROD read-only restore)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/wrapper
             ~/.gradle/caches/modules-2
-          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
+          key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
 
   mac:
     name: macOS ${{ matrix.arch }}
@@ -1152,7 +1193,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
-          fetch-depth: 0
+          fetch-depth: 1
           submodules: true
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -1191,6 +1232,16 @@ jobs:
             ~/.gradle/caches/modules-2
           key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
           restore-keys: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check Gradle dependency downloads cache (DEV)
+        id: gradle-deps
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
+          lookup-only: true
       - name: The app's native cache folder
         if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
         env:
@@ -1338,13 +1389,13 @@ jobs:
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Save Gradle dependency downloads (for PROD read-only restore)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/wrapper
             ~/.gradle/caches/modules-2
-          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
+          key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
 
   # GitHub cancels a job that no hosted runner has taken after about 15 minutes, with only an
   # annotation on the cancelled job. This job makes that a named failure with what to do. (No
@@ -1379,7 +1430,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
-          fetch-depth: 0
+          fetch-depth: 1
           submodules: true
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -1418,6 +1469,16 @@ jobs:
             ~/.gradle/caches/modules-2
           key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
           restore-keys: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check Gradle dependency downloads cache (DEV)
+        id: gradle-deps
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
+          lookup-only: true
       - name: The app's native cache folder
         if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
         env:
@@ -1568,13 +1629,13 @@ jobs:
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Save Gradle dependency downloads (for PROD read-only restore)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/wrapper
             ~/.gradle/caches/modules-2
-          key: ks-gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts') }}
+          key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
 
   # From here on, specs/release-workflow.md "Draft, verify, publish". The files the builds made
   # become a draft release; the verify jobs check those exact files with a read-only token; only
@@ -1813,6 +1874,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 1
+          sparse-checkout: specs/
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

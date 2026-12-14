@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -109,6 +109,79 @@ test("ci-passed is only for a DEV build, and any doubt means false", () => {
   // The query takes the same commit's successful push or manual runs only.
   assert.match(w, /head_sha=\$GITHUB_SHA&status=success/);
   assert.match(w, /\|\| true\)"/, "an unreadable answer is not a pass");
+  assert.equal(w.match(/echo "passed=true"/g)?.length, 1);
+  if (process.platform !== "win32") {
+    const ciScript = w.slice(w.indexOf("# ci-passed script: begin"), w.indexOf("# ci-passed script: end"));
+    const dir = mkdtempSync(join(tmpdir(), "ks-tauri-cipass-"));
+    const git = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    git("init", "-q");
+    mkdirSync(join(dir, "src-tauri"), { recursive: true });
+    writeFileSync(join(dir, "src-tauri/lib.rs"), "fn a() {}");
+    git("add", "-A"); git("commit", "-qm", "rust");
+    const code = git("rev-parse", "HEAD");
+    writeFileSync(join(dir, "CHANGELOG.md"), "notes");
+    mkdirSync(join(dir, "specs"), { recursive: true });
+    writeFileSync(join(dir, "specs/p.md"), "p");
+    git("add", "-A"); git("commit", "-qm", "docs");
+    const gh = join(dir, "gh");
+    writeFileSync(gh, `#!/bin/sh
+case "$*" in
+  *"head_sha=${code}&"*) echo "https://github.com/kumasumit/app/actions/runs/77" ;;
+  *) echo "" ;;
+esac
+`);
+    chmodSync(gh, 0o755);
+    const out = join(dir, "out");
+    writeFileSync(out, "");
+    const res = spawnSync("bash", ["-euo", "pipefail", "-c", ciScript], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: "kumasumit/app",
+        GITHUB_SHA: git("rev-parse", "HEAD"),
+        GITHUB_OUTPUT: out,
+        GH_TOKEN: "t",
+        CI: "ci.yml",
+      },
+    });
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.match(readFileSync(out, "utf8"), /passed=true/);
+    assert.match(res.stdout, /only docs\/specs changed since/);
+
+    // Code commit after docs must not inherit the earlier code run.
+    writeFileSync(join(dir, "src-tauri/lib.rs"), "fn b() {}");
+    git("add", "-A"); git("commit", "-qm", "more rust");
+    writeFileSync(out, "");
+    const miss = spawnSync("bash", ["-euo", "pipefail", "-c", ciScript], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: "kumasumit/app",
+        GITHUB_SHA: git("rev-parse", "HEAD"),
+        GITHUB_OUTPUT: out,
+        GH_TOKEN: "t",
+        CI: "ci.yml",
+      },
+    });
+    assert.equal(miss.status, 0, miss.stdout + miss.stderr);
+    assert.doesNotMatch(readFileSync(out, "utf8"), /passed=true/);
+  }
+});
+
+test("ci.yml rust job and ks-utility-bump.yml tauri path pin Swatinem/rust-cache to the suite SHA", () => {
+  const pinned = "Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3";
+  const action = readFileSync(new URL("../../.github/actions/tauri-dev-cache/action.yml", import.meta.url), "utf8");
+  const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const bump = readFileSync(new URL("../../.github/workflows/ks-utility-bump.yml", import.meta.url), "utf8");
+  assert.ok(action.includes(pinned));
+  assert.ok(ci.includes(pinned) && ci.includes("workspaces: rust -> target"));
+  assert.ok(bump.includes(pinned) && bump.includes("inputs.kind == 'tauri'"));
 });
 
 test("a docs-only push starts no CI, and a pull request or a release is not filtered", () => {

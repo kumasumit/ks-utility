@@ -159,15 +159,32 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends $KS_PACKAGES > /dev/null
 
       - name: Update the lock files (Tauri)
+        id: tauri-locks
         if: steps.move.outputs.changed == 'true' && inputs.kind == 'tauri'
         run: |
           for f in $(git ls-files '*package.json' | xargs grep -l 'ks-utility' || true); do
             (cd "$(dirname "$f")" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
           done
+          ws_list=""
+          repo_root="$(pwd -P)"
           for f in $(git ls-files '*Cargo.toml' | xargs grep -l 'ks-utility' || true); do
             (cd "$(dirname "$f")" && cargo update -p ks-utility)
+            ws="$(cargo metadata --format-version 1 --no-deps --manifest-path "$f" | jq -r '.workspace_root')"
+            ws="${ws#"$repo_root"/}"
+            [ "$ws" != "$repo_root" ] || ws="."
+            case $'\n'"$ws_list" in *$'\n'"$ws -> "*) ;; *) ws_list="${ws_list}${ws} -> target"$'\n' ;; esac
           done
+          {
+            echo "workspaces<<EOF"
+            printf '%s' "$ws_list"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
           git diff --stat
+      - name: Cache Rust build (Tauri)
+        if: steps.move.outputs.changed == 'true' && inputs.kind == 'tauri' && steps.tauri-locks.outputs.workspaces != ''
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: ${{ steps.tauri-locks.outputs.workspaces }}
 
       # A failure that is a download (Maven Central, the Gradle plugin portal, npm, crates.io not
       # answering) is retried once, and named as such: it says nothing about the new tag.

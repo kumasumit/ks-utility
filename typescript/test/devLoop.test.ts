@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,11 +49,12 @@ for d in mobile/android tv/google-tv; do mkdir -p $d/build/outputs/apk/release; 
   git("tag", "v1.2.0");
   put(join(dir, "key"), "k");
   put(join(dir, "signing.properties"), `storeFile=${join(dir, "key")}\nstorePassword=SECRET1\nkeyAlias=devalias\nkeyPassword=SECRET2\n`);
-  const run = (...args: string[]) => spawnSync("bash", [tool, ...args], {
+  const runWithEnv = (extraEnv: Record<string, string>, ...args: string[]) => spawnSync("bash", [tool, ...args], {
     cwd: root, encoding: "utf8",
-    env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, KS_BASE: "HEAD", KS_ADB: join(dir, "adb"), KS_GRADLEW: join(dir, "gradlew"), KS_DEV_SIGNING: join(dir, "signing.properties") },
+    env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, KS_BASE: "HEAD", KS_ADB: join(dir, "adb"), KS_GRADLEW: join(dir, "gradlew"), KS_DEV_SIGNING: join(dir, "signing.properties"), ...extraEnv },
   });
-  return { dir, root, put, run, log: () => readFileSync(log, "utf8") };
+  const run = (...args: string[]) => runWithEnv({}, ...args);
+  return { dir, root, put, run, runWithEnv, log: () => readFileSync(log, "utf8") };
 }
 
 test("the changes pick the targets by the platform folders", { skip: !posix }, () => {
@@ -101,4 +102,56 @@ test("a CI round installs only files listed in SHA256SUMS", { skip: !posix }, ()
 test("a production ID is refused", { skip: !posix }, () => {
   const a = app("APP_ID=com.ks.app");
   assert.match(a.run("--plan").stderr, /must be the DEV ID/);
+});
+
+test("macOS install root defaults to ~/Applications/aiDevTest and refuses /Applications or /System", { skip: !posix }, () => {
+  const script = readFileSync(tool, "utf8");
+  assert.match(script, /applications="\$\{KS_APPLICATIONS:-\$HOME\/Applications\/aiDevTest\}"/);
+  const a = app();
+  for (const bad of ["/Applications", "/Applications/KS.app", "/System", "/System/Applications", "/"]) {
+    const r = a.runWithEnv({ KS_APPLICATIONS: bad }, "--plan");
+    assert.notEqual(r.status, 0, bad);
+    assert.match(r.stderr, /Refusing install target/, bad);
+  }
+  if (existsSync("/Applications")) {
+    const link = join(a.dir, "apps-link");
+    symlinkSync("/Applications", link);
+    const r = a.runWithEnv({ KS_APPLICATIONS: link }, "--plan");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /Refusing install target.*\/Applications/);
+  }
+});
+
+test("macOS installs into $HOME/Applications/aiDevTest and safe_rm_rf refuses unsafe paths", { skip: !posix }, () => {
+  const script = readFileSync(tool, "utf8");
+  const block = script.slice(script.indexOf("# safe-rm script: begin"), script.indexOf("# safe-rm script: end"));
+  const dir = mkdtempSync(join(tmpdir(), "ks-rm-"));
+  const home = join(dir, "home");
+  const outside = join(dir, "outside");
+  mkdirSync(join(home, "Applications/aiDevTest/Dummy.app"), { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  const call = (target: string) => spawnSync(
+    "bash",
+    ["-euo", "pipefail", "-c", `die() { echo "$*" >&2; exit 1; }\n${block}\nsafe_rm_rf "$1"`, "_", target],
+    { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home } },
+  );
+  for (const bad of ["", "/", "/Applications", "/Applications/Foo.app", "/System/Library", home, join(home, "Applications"), join(home, "Applications/aiDevTest"), outside]) {
+    const r = call(bad);
+    assert.notEqual(r.status, 0, `expected refusal for ${bad}`);
+    assert.match(r.stderr, /Refusing rm -rf/, bad);
+    assert.equal(existsSync(outside), true);
+  }
+  const ok = call(join(home, "Applications/aiDevTest/Dummy.app"));
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(existsSync(join(home, "Applications/aiDevTest/Dummy.app")), false);
+
+  if (process.platform === "darwin") {
+    const a = app('MAC_APPS=("com.ks.app.dev|KS App DEV|:desktop:mac:createDistributable|desktop/mac/build/compose/binaries/main/app/KS App DEV.app|")');
+    a.put(join(a.root, "desktop/mac/build/compose/binaries/main/app/KS App DEV.app/Contents/Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.ks.app.dev</string></dict></plist>\n`);
+    a.put(join(a.root, "desktop/mac/src/A.kt"), "x");
+    const r = a.run("mac");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(existsSync(join(a.dir, "Applications/aiDevTest/KS App DEV.app/Contents/Info.plist")), true);
+  }
 });

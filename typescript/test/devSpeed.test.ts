@@ -2,7 +2,7 @@
 // builds"): every shortcut is for a DEV build only, and none of them touches a check.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,22 @@ test("production builds use no cache; only dev writes Gradle's", () => {
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && \(inputs\.native-cache-paths != '' \|\| inputs\.native-cache-env != ''\)/g), 3);
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && inputs\.native-cache-env != ''/g), 3, "the variable too is for DEV builds only");
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && github\.ref == 'refs\/heads\/dev' && steps\.native\.outcome == 'success'/g), 3);
+  assert.equal(count(/name: Check Gradle dependency downloads cache \(DEV\)/g), 3);
+  assert.equal(count(/lookup-only: true/g), 3);
+  assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && github\.ref == 'refs\/heads\/dev' && steps\.gradle-deps\.outputs\.cache-hit != 'true'/g), 3);
+  assert.equal(count(/name: Save Gradle dependency downloads \(for PROD read-only restore\)\n\s+if: [^\n]+\n\s+uses: actions\/cache\/save@/g), 3);
+  assert.doesNotMatch(text, /name: Save Gradle dependency downloads \(for PROD read-only restore\)\n\s+if: [^\n]+\n\s+uses: actions\/cache@/);
+});
+
+test("build and size jobs use shallow checkouts (and sparse-checkout in sizes)", () => {
+  for (const job of ["android", "mac", "windows", "sizes"]) {
+    const j = steps(job);
+    const co = j.find((s) => s.name.startsWith("actions/checkout@"))!;
+    assert.ok(co, job);
+    assert.match(co.text, /fetch-depth: 1/, job);
+    assert.doesNotMatch(co.text, /fetch-depth: 0/, job);
+    if (job === "sizes") assert.match(co.text, /sparse-checkout: specs\//);
+  }
 });
 
 test("tests are left out only in a DEV build, per build, when CI passed for the commit", () => {
@@ -26,6 +42,123 @@ test("tests are left out only in a DEV build, per build, when CI passed for the 
     assert.equal(count(new RegExp(`!\\(needs\\.version\\.outputs\\.ci_passed == 'true' && contains\\(inputs\\.ci-tested, '${job}'\\)\\)`, "g")), times, job);
   }
   assert.equal(count(/echo "passed=true"/g), 1, "nothing else sets it");
+});
+
+test("ci-passed accepts green CI on the previous non-docs commit when only docs/specs changed since", { skip: process.platform === "win32" }, () => {
+  const ciScript = text.slice(text.indexOf("# ci-passed script: begin"), text.indexOf("# ci-passed script: end"));
+  const runCase = (setup: (dir: string, git: (...a: string[]) => string) => { greenSha?: string; ghFail?: boolean }) => {
+    const dir = mkdtempSync(join(tmpdir(), "ks-cipass-"));
+    const git = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    git("init", "-q");
+    const { greenSha, ghFail } = setup(dir, git);
+    const gh = join(dir, "gh");
+    writeFileSync(gh, `#!/bin/sh
+if [ "${ghFail ? 1 : 0}" = 1 ]; then exit 1; fi
+case "$*" in
+  *"head_sha=${greenSha ?? "NONE"}&"*) echo "https://github.com/kumasumit/app/actions/runs/99" ;;
+  *) echo "" ;;
+esac
+`);
+    chmodSync(gh, 0o755);
+    const out = join(dir, "out");
+    writeFileSync(out, "");
+    const head = git("rev-parse", "HEAD");
+    const r = spawnSync("bash", ["-euo", "pipefail", "-c", ciScript], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: "kumasumit/app",
+        GITHUB_SHA: head,
+        GITHUB_OUTPUT: out,
+        GH_TOKEN: "t",
+        CI: "ci.yml",
+        TESTED: "android mac",
+      },
+    });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return { passed: /passed=true/.test(readFileSync(out, "utf8")), out: r.stdout };
+  };
+
+  // Direct hit on HEAD.
+  assert.equal(runCase((d, git) => {
+    writeFileSync(join(d, "a.kt"), "1");
+    git("add", "-A"); git("commit", "-qm", "code");
+    return { greenSha: git("rev-parse", "HEAD") };
+  }).passed, true);
+
+  // Docs-only trailing commits (root .md, nested .md, specs/, docs/) after green code commit.
+  const trailing = runCase((d, git) => {
+    writeFileSync(join(d, "a.kt"), "1");
+    git("add", "-A"); git("commit", "-qm", "code");
+    const code = git("rev-parse", "HEAD");
+    writeFileSync(join(d, "README.md"), "doc");
+    git("add", "-A"); git("commit", "-qm", "root md");
+    mkdirSync(join(d, "specs/sub"), { recursive: true });
+    mkdirSync(join(d, "docs/sub"), { recursive: true });
+    mkdirSync(join(d, "nested"), { recursive: true });
+    writeFileSync(join(d, "specs/sub/x.txt"), "s");
+    writeFileSync(join(d, "docs/sub/y.txt"), "d");
+    writeFileSync(join(d, "nested/notes.md"), "m");
+    git("add", "-A"); git("commit", "-qm", "docs and specs");
+    return { greenSha: code };
+  });
+  assert.equal(trailing.passed, true);
+  assert.match(trailing.out, /only docs\/specs changed since/);
+
+  // Trailing commit touches code alongside docs -> must not pass.
+  assert.equal(runCase((d, git) => {
+    writeFileSync(join(d, "a.kt"), "1");
+    git("add", "-A"); git("commit", "-qm", "code");
+    const code = git("rev-parse", "HEAD");
+    writeFileSync(join(d, "README.md"), "doc");
+    writeFileSync(join(d, "b.kt"), "2");
+    git("add", "-A"); git("commit", "-qm", "mixed");
+    return { greenSha: code };
+  }).passed, false);
+
+  // Trailing commit deletes code alongside docs -> must not pass.
+  assert.equal(runCase((d, git) => {
+    writeFileSync(join(d, "a.kt"), "1");
+    git("add", "-A"); git("commit", "-qm", "code");
+    const code = git("rev-parse", "HEAD");
+    git("rm", "-q", "a.kt");
+    writeFileSync(join(d, "README.md"), "doc");
+    git("add", "-A"); git("commit", "-qm", "delete code");
+    return { greenSha: code };
+  }).passed, false);
+
+  // Code commit has no green CI -> must not pass.
+  assert.equal(runCase((d, git) => {
+    writeFileSync(join(d, "a.kt"), "1");
+    git("add", "-A"); git("commit", "-qm", "code");
+    writeFileSync(join(d, "README.md"), "doc");
+    git("add", "-A"); git("commit", "-qm", "doc");
+    return {};
+  }).passed, false);
+
+  // Docs-only repo: passes when HEAD has a green CI run, fails when it does not.
+  assert.equal(runCase((d, git) => {
+    writeFileSync(join(d, "README.md"), "doc");
+    git("add", "-A"); git("commit", "-qm", "doc only");
+    return { greenSha: git("rev-parse", "HEAD") };
+  }).passed, true);
+  assert.equal(runCase((d, git) => {
+    writeFileSync(join(d, "README.md"), "doc");
+    git("add", "-A"); git("commit", "-qm", "doc only");
+    return {};
+  }).passed, false);
+
+  // Unreadable gh answer -> must not pass.
+  assert.equal(runCase((d, git) => {
+    writeFileSync(join(d, "a.kt"), "1");
+    git("add", "-A"); git("commit", "-qm", "code");
+    return { greenSha: git("rev-parse", "HEAD"), ghFail: true };
+  }).passed, false);
 });
 
 /** The steps of one job, by name (an unnamed step by its action). */
