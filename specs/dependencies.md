@@ -29,6 +29,8 @@ The [encrypted store](encrypted-store.md) (`com.ks.utility.file.crypto`, and `An
 
 PDF adds **no library** (owner-approved HomeHub plan, "PDF uses OS renderers (no PDF library)"): it uses each OS's own renderer, macOS CoreGraphics/ImageIO through a small C helper built with the Mac's `clang` at build time, Windows `Windows.Data.Pdf` through the Windows PowerShell that ships with Windows, and Android's `android.graphics.pdf.PdfRenderer` in the small Android library `kotlin/file-engine-android` (`com.ks:file-engine-android`). That module's only dependency is `com.ks:file-engine`; it builds with the Android Gradle plugin and the Kotlin Gradle plugin at the versions `playback-engine` and `file-engine` already use (build tools, not shipped code). Nothing is installed on the user's machine.
 
+`kotlin/media-core` (`com.ks:media-core`, package `com.ks.utility.media`) adds **no library**: it depends on the Kotlin standard library alone (not even coroutines), so a Kotlin app, the server or a desktop build can take it without new licences. Its parsers are written clean-room from free public specifications ([clean-room rule](clean-room.md), [media engine plan](plan-media-engine.md)); FFmpeg is only a test oracle on the dev Mac and is never a dependency.
+
 ## Ed25519 verification for signed updates (Rust)
 The owner, 2026-12-04: the Rust part may use `ed25519-dalek` to check the suite's update signature ([signed updates](app-update.md#signed-updates)), so the Tauri apps install Mac updates in place as the Kotlin apps do. The Kotlin part uses the JDK's own Ed25519 and needs nothing. The plan is [Rust signed updates](plan-rust-signed-update.md).
 

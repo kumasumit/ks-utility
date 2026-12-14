@@ -16,6 +16,11 @@ test("playback-engine and playback-ui changes notify only playback apps", () => 
   assert.deepEqual(affectedApps([".github/workflows/playback-engine.yml", "specs/log.md"]), PLAYBACK_APPS);
 });
 
+test("media-core changes notify the playback apps, which take it through the playback engine", () => {
+  assert.deepEqual(affectedApps(["kotlin/media-core/src/main/kotlin/com/ks/utility/media/MediaProbe.kt"]), PLAYBACK_APPS);
+  assert.deepEqual(affectedApps([".github/workflows/media-core.yml", "specs/log.md"]), PLAYBACK_APPS);
+});
+
 test("archive-engine changes notify only archive apps", () => {
   assert.deepEqual(affectedApps(["kotlin/archive-engine/build.gradle.kts"]), ARCHIVE_APPS);
   assert.deepEqual(affectedApps([".github/workflows/archive-engine.yml", "specs/log.md"]), ARCHIVE_APPS);

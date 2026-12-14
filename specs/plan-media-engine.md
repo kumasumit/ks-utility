@@ -3,12 +3,12 @@ type: Plan
 title: FFmpeg-free media engine
 description: Draft plan to drop FFmpeg and libVLC from every KS-Suite app with a clean-room media engine (own containers, parsers, subtitles and small audio decoders, each OS's own codecs), controlled by file-engine, with the codec gaps and how each is covered.
 tags: [plan, media, playback, file-engine, ffmpeg, libvlc, codecs, containers, clean-room]
-status: draft, awaiting owner approval
+status: approved (D42, 2026-12-14); phase 0 in progress
 ---
 
 # FFmpeg-free media engine
 
-**Status:** draft, awaiting owner approval (written 2026-12-14). Nothing here is built; no code, build or dependency changes until the owner approves it and answers the [owner questions](#9-owner-questions).
+**Status:** approved by the owner on 2026-12-14 (D42: option B, strict clean-room, FFmpeg as a test oracle only, patented codecs only through OS decoders); **phase 0 in progress** (see [Phase 0 status](#phase-0-status-2026-12-14)).
 
 **Owner's decision (2026-12-14):** "I don't want to use the bundled FFmpeg." "We are going to drop the use of FFmpeg." A clean-room audio/video engine, with a plan for the codecs left as a gap; FFmpeg may serve as a reference; "our file-engine utility, which in turn will use the playback engine utility, should control it." This replaces the FFmpeg exception approved in D20 to D24 (FFmpeg inside `playback-engine`) once the phases below land.
 
@@ -221,6 +221,14 @@ Smallest risk first. Each phase is its own DEV cycle in the apps it touches, wit
 | **5. Gap decoders and subtitles** | FLAC, Vorbis decoders; ASS renderer; PGS/VobSub overlay; capability-report wording and `unsupportedCodec` messages (English, Hindi) | ks-utility, apps | Fixtures and device suite; every gap row has its message | desktop libVLC | none | Q10 | 12–16 |
 | **6a. macOS desktop player** | `NativePlayerEngine` on macOS (demuxer → `AVSampleBufferDisplayLayer`/`AudioRenderer`, overlay subtitles, HLS, pinned streams, encrypted sources) beside `VlcPlayerEngine`, chosen by a flag | ks-utility, JaiPlayer, StreamFlix client | Parity list (formats of the fixture corpus, seek accuracy, A/V sync within 40 ms, chapters, tracks, PiP, HDR, start time and CPU no worse than libVLC) on the Mac; then libVLC removed from the Mac build | Windows libVLC | about −50 MB on disk for the Mac apps; libVLC LGPL notices gone on macOS | Q7 | 15–20 |
 | **6b. Windows desktop player** | MF decoders → existing frame shader; WASAPI; then D3D11 zero-copy; HEVC decision per Q6 | ks-utility, JaiPlayer, StreamFlix client | Same parity list on the Windows laptop, with HEVC covered as Q6 decides | nothing | about −50 MB on disk; JNA stays (our helper library) | Q6, Q7 | 15–25 (+12–20 for D3D11 HEVC) |
+
+### Phase 0 status (2026-12-14)
+
+On ks-utility's `dev`, untagged:
+
+- **Done:** the [clean-room rule](clean-room.md) and the `ks-suite-check` artifact scan; the [fixture generator and ffprobe baselines](media-fixtures.md); the module `kotlin/media-core` (`com.ks:media-core`, package `com.ks.utility.media`, Kotlin stdlib only, public API check, its own workflow `media-core.yml`, in `scripts/prepush.sh`; sources in its `SOURCES.md`). It has byte sources (memory, file, ranged with a block cache), an EBML reader (RFC 8794), an ISO BMFF box reader, the probe model (`MediaInfo`, `TrackInfo`, `VideoInfo` with colour, mastering display, light levels, Dolby Vision and an HDR summary, `AudioInfo`, `LayoutIssue`), typed errors and limits (`ProbeResult`, `MediaError`, `MediaLimits`; it never throws), and `MediaProbe.probe` for MP4, MOV, M4A/M4B, 3GP, Matroska and WebM. Colour falls back to the H.264/H.265 SPS VUI when the container states none. `SeekHeads`, `CuesSearch` and `TracksLayout` moved here from `playback-engine` with their tests (KU-009, KU-042), and `MatroskaLayout.tracksLayout` serves any byte source.
+- **Exit criterion met on the corpus:** `FixtureBaselineTest` compares the probe with every ffprobe baseline (container, brand, durations, tracks, codecs, codec tags, languages, titles, flags, sample counts and bytes, sizes, frame rates, sample rates, channels, HDR flags); it passes on the committed core corpus and on the extended local corpus. Cover art and Matroska attachments are not tracks in `MediaInfo`, and uncompressed audio counts PCM frames where ffprobe counts packets; MPEG-TS, Ogg, FLAC, MP3, ADTS, WAV, AVI, ASF and FLV are recognised and refused as `UNSUPPORTED_CONTAINER`.
+- **Next:** `playback-engine` takes `SeekHeads` from `media-core` (`includeBuild("../media-core")`) and its own copy is deleted; StreamFlix's `MatroskaLayout` uses `media-core`'s; chapters, song tags and cover art; AAC channel layout from the AudioSpecificConfig; the Rust `media` feature (phase 1).
 
 **Total:** about 90 to 140 session-days, plus 12 to 20 if Windows HEVC is decoded through D3D11 ourselves. Phases 1 to 3 (about 30 to 40 session-days) remove FFmpeg from Download Manager and Android and most of the server's FFmpeg use; phase 4 removes the rest of FFmpeg; phase 6 removes libVLC.
 

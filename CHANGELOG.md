@@ -4,6 +4,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [0.29.1] - Unreleased
 
+### Added
+
+- **Clean-room media core (`kotlin/media-core/`), phase 0 of the FFmpeg-free media engine:** new standalone Kotlin/JVM module `com.ks:media-core` (package `com.ks.utility.media`, Kotlin standard library only, public API check, workflow `media-core.yml`). `ByteSource` (memory, file, ranged with a block cache), an EBML reader and an ISO BMFF box reader, and `MediaProbe.probe` for MP4, MOV, M4A/M4B, 3GP, Matroska and WebM: container and brand, duration, size, title, tracks with codec, codec tag, language, name, default and forced flags, duration, bytes, bit rate, sample count, encryption, video size, display size, frame rate, bit depth, colour (also from the H.264/H.265 SPS), mastering display, light levels, Dolby Vision and an HDR summary, audio rate, channels and bit depth, and layout issues (tracks after clusters, chained SeekHeads, no Cues, moov at the end, fragmented, encrypted). Never throws: `ProbeResult.Failure` with a typed `MediaError` under `MediaLimits`. Matches the ffprobe baselines of the fixture corpus (`FixtureBaselineTest`). `SeekHeads`, `CuesSearch` and `TracksLayout` (KU-009, KU-042) now live here, with `MatroskaLayout.tracksLayout` for any byte source. Written from free public specifications only (`kotlin/media-core/SOURCES.md`).
+
 ### Fixed
 
 - **ZIP Unix modes written correctly (`KU-043`, `kotlin/archive-engine/`):** the central directory carried `0x40755`/`0x80644` (octal digits written as hex), which the 32-bit field truncated, so macOS `unzip` extracted files as `---x---r--`. Now 040755 (`0x41ED`, plus the MS-DOS directory bit) for directories and 0100644 (`0x81A4`) for files, made-by host Unix.

@@ -19,6 +19,7 @@ test("this repository's checks run for dev and pull requests only, and a newer p
     ["playback-ui.yml", "playback-ui"],
     ["archive-engine.yml", "archive-engine"],
     ["file-engine.yml", "file-engine"],
+    ["media-core.yml", "media-core"],
   ]) {
     const text = read(name);
     const on = text.slice(text.indexOf("\non:\n") + 1, text.indexOf("\npermissions:"));

@@ -68,6 +68,10 @@ export function appsForPath(rawPath) {
       p === ".github/workflows/playback-engine.yml" || p === ".github/workflows/playback-ui.yml") {
     return PLAYBACK_APPS;
   }
+  // Media core: the playback engine's lower layer (specs/plan-media-engine.md), so the playback apps.
+  if (p.startsWith("kotlin/media-core/") || p === ".github/workflows/media-core.yml") {
+    return PLAYBACK_APPS;
+  }
   // Archive engine: only apps that include it.
   if (p.startsWith("kotlin/archive-engine/") || p === ".github/workflows/archive-engine.yml") {
     return ARCHIVE_APPS;

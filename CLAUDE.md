@@ -11,6 +11,7 @@ Common, generic utility functions for the KS-Suite apps. Part of KS-Suite; the s
 ## Layout
 - `kotlin/playback-engine/`: the playback engine (`com.ks:playback-engine`, packages `com.ks.utility.playbackengine`; `ffmpeg/` is an internal part), a Gradle build of its own with sample hosts and a public API check (`specs/playback-module.md`). Used by `ks-jaiplayer` and `ks-streamflix`; every engine fix is made here.
 - `kotlin/archive-engine/`: the archive engine (`com.ks:archive-engine`, packages `com.ks.utility.archive`), a standalone plain Kotlin/JVM Gradle build with a public API check (`specs/archive-engine.md`). Used by `ks-zipextractor` and future shared file tools; handles ZIP/ZIP64/ZipCrypto/WinZip-AES, 7z, TAR/TAR.GZ/TAR.BZ2/TAR.XZ, `.gz`/`.bz2`/`.xz`, security guards, and smart extraction planning.
+- `kotlin/media-core/`: the clean-room media core (`com.ks:media-core`, package `com.ks.utility.media`), a standalone plain Kotlin/JVM Gradle build with a public API check and no dependency beyond the Kotlin standard library (`specs/plan-media-engine.md`, `specs/clean-room.md`). Byte sources, EBML and ISO BMFF readers, `MediaProbe` for MP4/MOV/M4A and Matroska/WebM, and the Matroska `SeekHeads`/`TracksLayout` helpers. Written only from free public specifications, recorded in its `SOURCES.md`; never open FFmpeg, libav, libVLC or Media3 extractor source for it.
 - `kotlin/`: Gradle build of plain Kotlin/JVM libraries, one module per helper (`utility-app-update`, `utility-lang`, the internal `utility-json`) and the `com.ks:utility` wrapper over them (package `com.ks.utility`, no Android SDK; `specs/plan-modules.md`). Each module records its public API in `api/` (`updateKotlinAbi`). Kotlin version in `kotlin/gradle/libs.versions.toml`, kept in step with the apps.
 - `typescript/`: TypeScript source, exported through the root `package.json`: all of it from `typescript/src/index.ts`, and a subpath per helper.
 - `rust/`: crate `ks-utility`, no dependencies.
@@ -47,6 +48,7 @@ npm run check:lang                             # language files: shared catalogu
 (cd kotlin/playback-engine && ./gradlew apiCheck desktopTest assemble)  # the playback engine
 (cd kotlin/archive-engine && ./gradlew apiCheck test assemble)          # the archive engine
 (cd kotlin/file-engine && ./gradlew apiCheck test assemble)             # the file engine (PDF renders for real on macOS/Windows)
+(cd kotlin/media-core && ./gradlew apiCheck test assemble)              # the clean-room media core (probe; stdlib only)
 (cd kotlin/file-engine-android && ./gradlew assemble lint)              # its Android PDF renderer (needs the Android SDK)
 ./gradlew -p ks-utility/kotlin test            # Kotlin, from a Kotlin app that has this repo as a submodule
 ```
