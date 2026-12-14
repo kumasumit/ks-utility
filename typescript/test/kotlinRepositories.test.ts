@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 const root = new URL("../../", import.meta.url).pathname;
 const settings = execFileSync("git", ["ls-files", "kotlin/settings.gradle.kts", "kotlin/**/settings.gradle.kts"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
 
-// issue: KU-065
+// issue: KU-068
 test("every Kotlin build takes plugins from Maven Central, then its mirror, and JetBrains' never from the Plugin Portal", () => {
   assert.ok(settings.length >= 8, settings.join(" "));
   for (const f of settings) {
@@ -22,7 +22,7 @@ test("every Kotlin build takes plugins from Maven Central, then its mirror, and 
   }
 });
 
-// issue: KU-067
+// issue: KU-070
 test("no workflow saves a Gradle home from a failed job", () => {
   const workflows = execFileSync("git", ["ls-files", ".github/workflows/*.yml"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
   let n = 0;

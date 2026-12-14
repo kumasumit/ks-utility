@@ -82,3 +82,12 @@ test("a failed build's evidence upload is not its first installable file", () =>
   const t = timings({ jobs: [{ name: "release / Android and Google TV", created_at: t0, started_at: "2026-12-14T17:41:37Z", completed_at: "2026-12-14T17:42:50Z", conclusion: "failure", steps }] }, t0)!;
   assert.equal(t.firstArtifact.android, undefined);
 });
+
+test("a macOS job no runner took is 'no runner', not a failure: a DEV build's other platforms stand", () => {
+  const needs = { mac: { result: "cancelled", outputs: {} }, windows: { result: "success" }, android: { result: "success" }, "mac-runner": { result: "success" } };
+  const r = platforms(needs);
+  assert.equal(r.macOS, "no runner");
+  assert.match(remaining({ mode: "dev", results: r }), /^Re-run the macOS job when hosted Mac runners are free \(no runner took it; nothing failed\)/);
+  assert.match(remaining({ mode: "release", results: r }), /a release needs every platform/);
+  assert.equal(platforms({ mac: { result: "failure", outputs: { started: "true" } } }).macOS, "failure", "a Mac that ran and failed is a failure");
+});

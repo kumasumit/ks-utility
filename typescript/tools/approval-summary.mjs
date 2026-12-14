@@ -83,6 +83,8 @@ export function platforms(needs) {
   for (const [job, label] of [["android", "Android and Google TV"], ["mac", "macOS"], ["windows", "Windows"], ["verify-android", "Android emulator"], ["verify-release", "Release files"], ["verify-mac", "macOS install and start"], ["verify-windows", "Windows install and start"], ["mac-runner", "macOS runner"], ["sizes", "Size budgets"], ["draft", "Draft"]]) {
     if (needs?.[job]) out[label] = needs[job].result;
   }
+  // A macOS job that never started was cancelled by GitHub for want of a runner, not by a fault.
+  if (needs?.mac && needs.mac.result !== "success" && needs.mac.result !== "skipped" && needs.mac.outputs?.started !== "true") out.macOS = "no runner";
   return out;
 }
 
@@ -90,6 +92,7 @@ export function platforms(needs) {
 export function remaining({ mode, results, runUrl }) {
   const failed = Object.entries(results).filter(([, r]) => r === "failure" || r === "cancelled").map(([n]) => n);
   if (failed.length) return `Fix: ${failed.join(", ")} did not pass. Nothing is ready for approval.`;
+  if (results.macOS === "no runner") return mode === "dev" ? `Re-run the macOS job when hosted Mac runners are free (no runner took it; nothing failed). The other platforms passed${runUrl ? ` (${runUrl})` : ""}.` : "Re-run the macOS job when hosted Mac runners are free: a release needs every platform.";
   if (mode === "release") return `Owner: approve the environment "production" for the Publish job${runUrl ? ` (${runUrl})` : ""}. Nothing else is needed; the files are verified.`;
   if (mode === "production") return "None: the production rehearsal passed; its draft is deleted and nothing was published.";
   return "Owner: accept this DEV build for release (the release pull request dev → main records the approval).";

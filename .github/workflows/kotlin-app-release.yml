@@ -213,6 +213,13 @@ on:
 
 # Read-only by default. Only the draft, publish and discard jobs ask for write access, which the
 # caller must grant.
+# The D45 transition switch. false: an app without gradle/verification-metadata.xml gets a
+# warning, in production too; an app with the file is verified strictly everywhere. true: a
+# production build without the file fails. Set true (in its own commit, before a tag) once every
+# active Kotlin app has committed its reviewed file (KS StreamFlix AST-051, KS ZipExtractor AST-057).
+env:
+  KS_REQUIRE_VERIFICATION_METADATA: "false"
+
 permissions:
   contents: read
 
@@ -235,6 +242,7 @@ jobs:
       mac: ${{ steps.ver.outputs.mac }}
       windows: ${{ steps.ver.outputs.windows }}
       ks_utility: ${{ steps.suite.outputs.ks_utility }}
+      suite_args: ${{ steps.suite.outputs.suite_args }}
       variant: ${{ steps.variant.outputs.variant }}
       dev_name: ${{ steps.variant.outputs.dev_name }}
       # release: a tag. prod: a release or a production rehearsal (production build, strict checks).
@@ -256,8 +264,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          # ks-suite-check reads the ks-utility submodule (--require-submodule, AST-023).
-          submodules: true
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
 
@@ -556,7 +562,10 @@ jobs:
           fi
           git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$RUNNER_TEMP/ks-utility-newest"
           echo "ref=$from" >> "$GITHUB_OUTPUT"
-          node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" --require-submodule "${extra[@]}"
+          node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
+          # The build jobs check out the submodule anyway: they run the check again, requiring
+          # it (AST-023), so this job stays a quick checkout without submodules.
+          echo "suite_args=--newest $newest --newest-commit $newest_commit ${extra[*]}" >> "$GITHUB_OUTPUT"
           # Package the verified release tools once so downstream jobs download ~150 KB instead of cloning ks-utility repeatedly.
           mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
           cp -R "$RUNNER_TEMP/ks-utility-newest/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
@@ -589,6 +598,14 @@ jobs:
           PROD: ${{ steps.variant.outputs.prod }}
         run: |
           tool="$RUNNER_TEMP/ks-tools-bundle/typescript/tools/verification-metadata.mjs"
+          # Gradle verifies strictly whenever the app has the file (every Gradle call runs with
+          # org.gradle.dependency.verification=strict). A missing file stops a production build
+          # only once KS_REQUIRE_VERIFICATION_METADATA is true (the D45 transition, see the top).
+          if [ ! -f gradle/verification-metadata.xml ] && [ "$KS_REQUIRE_VERIFICATION_METADATA" != true ]; then
+            echo "::warning::no gradle/verification-metadata.xml: dependencies are not verified by checksum. Production builds will require it (D45); generate it with a DEV build and write-verification-metadata, review it and commit it."
+            echo "Dependency verification: **not yet** (no gradle/verification-metadata.xml; required in production once the D45 transition ends)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ ! -f "$tool" ]; then
             [ "$PROD" != true ] || { echo "::error::this ks-utility has no dependency verification check; a production build needs it (D45)."; exit 1; }
             echo "::notice::no dependency verification check in this ks-utility"; exit 0
@@ -946,6 +963,14 @@ jobs:
       # the build files or the ks-utility pin changed, and read it everywhere: writing it on every
       # commit cost 16 to 38 s at the end of each job and most of the cache quota. A production
       # build and its rehearsal use none of it (D45) and compile cleanly from source.
+      - name: ks-suite-check with the ks-utility submodule (AST-023)
+        env:
+          SUITE_ARGS: ${{ needs.version.outputs.suite_args }}
+        run: |
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/suite-check.mjs"
+          if ! grep -q -- --require-submodule "$tool" 2>/dev/null; then echo "::notice::this ks-utility's ks-suite-check has no --require-submodule"; exit 0; fi
+          # shellcheck disable=SC2086 # the arguments are words the version job wrote
+          node "$tool" . $SUITE_ARGS --require-submodule
       - name: Gradle inputs
         id: gradle-inputs
         run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
@@ -959,7 +984,9 @@ jobs:
           lookup-only: true
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' }}
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
       # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
       # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
@@ -1431,6 +1458,14 @@ jobs:
       # the build files or the ks-utility pin changed, and read it everywhere: writing it on every
       # commit cost 16 to 38 s at the end of each job and most of the cache quota. A production
       # build and its rehearsal use none of it (D45) and compile cleanly from source.
+      - name: ks-suite-check with the ks-utility submodule (AST-023)
+        env:
+          SUITE_ARGS: ${{ needs.version.outputs.suite_args }}
+        run: |
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/suite-check.mjs"
+          if ! grep -q -- --require-submodule "$tool" 2>/dev/null; then echo "::notice::this ks-utility's ks-suite-check has no --require-submodule"; exit 0; fi
+          # shellcheck disable=SC2086 # the arguments are words the version job wrote
+          node "$tool" . $SUITE_ARGS --require-submodule
       - name: Gradle inputs
         id: gradle-inputs
         run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
@@ -1444,7 +1479,9 @@ jobs:
           lookup-only: true
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' }}
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
       # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
       # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
@@ -1695,12 +1732,16 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
+      # A DEV build reports it and lets the other platforms finish (their files and checks stand;
+      # macOS is simply not built). A release or production rehearsal fails: it needs every platform.
       - name: No macOS runner took the job
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
         run: |
-          message="No macOS runner took the job: GitHub gave up waiting (hosted macOS capacity, about 15 minutes). Nothing ran and no test failed. Use 'Re-run failed jobs' when runners are free."
-          echo "::error::$message"
+          message="No macOS runner took the job: GitHub gave up waiting (hosted macOS capacity, about 15 minutes). Nothing ran on a Mac and no test failed. Use 'Re-run failed jobs' when runners are free."
           echo "$message" >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+          if [ "$PROD" = true ]; then echo "::error::$message"; exit 1; fi
+          echo "::warning::$message (DEV build: the other platforms are not affected)"
 
   windows:
     name: Windows
@@ -1778,6 +1819,14 @@ jobs:
       # the build files or the ks-utility pin changed, and read it everywhere: writing it on every
       # commit cost 16 to 38 s at the end of each job and most of the cache quota. A production
       # build and its rehearsal use none of it (D45) and compile cleanly from source.
+      - name: ks-suite-check with the ks-utility submodule (AST-023)
+        env:
+          SUITE_ARGS: ${{ needs.version.outputs.suite_args }}
+        run: |
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/suite-check.mjs"
+          if ! grep -q -- --require-submodule "$tool" 2>/dev/null; then echo "::notice::this ks-utility's ks-suite-check has no --require-submodule"; exit 0; fi
+          # shellcheck disable=SC2086 # the arguments are words the version job wrote
+          node "$tool" . $SUITE_ARGS --require-submodule
       - name: Gradle inputs
         id: gradle-inputs
         run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
@@ -1791,7 +1840,9 @@ jobs:
           lookup-only: true
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' }}
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
       # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
       # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
@@ -2494,8 +2545,9 @@ jobs:
   # result), so the owner sees it before approving.
   ready:
     name: Ready for approval
-    needs: [version, android, mac, windows, draft, sizes, verify-release, verify-android]
-    if: ${{ !cancelled() && needs.version.result == 'success' }}
+    needs: [version, android, mac, mac-runner, windows, draft, sizes, verify-release, verify-android]
+    # always(): a macOS job GitHub cancelled for want of a runner must not cancel the summary.
+    if: ${{ always() && needs.version.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -2580,8 +2632,8 @@ jobs:
           mapfile -t files < <(find "$RUNNER_TEMP/per-system" -name verification-metadata.xml | sort)
           [ "${#files[@]}" -gt 0 ] || { echo "::error::no system wrote a verification file"; exit 1; }
           node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/verification-metadata.mjs" merge "$RUNNER_TEMP/merged/gradle/verification-metadata.xml" "${files[@]}"
-          # Plugin markers: Maven Central's and the Gradle Plugin Portal's bytes differ; trust both (KU-061).
-          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/verification-metadata.mjs" markers "$RUNNER_TEMP/merged/gradle/verification-metadata.xml"
+          # Plugin files: Maven Central and the Gradle Plugin Portal serve some with different bytes; trust both (KU-061).
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/verification-metadata.mjs" markers "$RUNNER_TEMP/merged/gradle/verification-metadata.xml" --all
           echo "Merged ${#files[@]} system file(s) into dev-verification-metadata: review the diff, then commit gradle/verification-metadata.xml." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -12,13 +12,16 @@
 //       Compose Desktop and others resolve per-system artifacts), for the app's writer to review
 //       and commit. Two files that give one artifact different checksums stop the merge, except a
 //       plugin marker POM (below), whose checksums are kept together.
-//   node verification-metadata.mjs markers <file.xml>
-//       Plugin marker POMs (<id>.gradle.plugin-<version>.pom) are published to Maven Central and the
-//       Gradle Plugin Portal with different bytes (seen 2026-12-14 for kotlin.jvm, kotlin.multiplatform,
-//       kotlin.plugin.compose and compose, JaiPlayer JP-040): Gradle records only the one it fetched,
-//       and a build that resolves from the other source, or restores a cache that did, is refused.
-//       This fetches each marker from both and records the other's SHA-256 as <also-trust>. Run by
-//       the DEV job that writes the file; the app's writer reviews it like the rest.
+//   node verification-metadata.mjs markers <file.xml> [--all]
+//       Gradle plugins are published to Maven Central and the Gradle Plugin Portal, and some files
+//       differ in bytes between the two (2026-12-14, JaiPlayer JP-040: the plugin marker POMs of
+//       kotlin.jvm, kotlin.multiplatform, kotlin.plugin.compose and compose, compose-gradle-plugin's
+//       .module, hot-reload-gradle-plugin's .jar and .module). Gradle records only the copy it
+//       fetched, and a build that resolves from the other source, or restores a cache that did, is
+//       refused. This fetches each plugin file (markers and every module named *gradle-plugin*;
+//       with --all, every artifact in the file) from both and records the other's SHA-256 as
+//       <also-trust>. Run by the DEV job that writes the file (with --all); the app's writer
+//       reviews it like the rest.
 //
 // The workflow also runs Gradle with org.gradle.dependency.verification=strict, so a cached or
 // downloaded artifact whose checksum does not match fails the build.
@@ -114,6 +117,8 @@ export function check(root) {
 }
 
 const MARKER = /\.gradle\.plugin-[^/]+\.pom$/;
+/** A file the Portal may serve itself: a plugin marker or a file of a *gradle-plugin* module. */
+const PLUGIN_FILE = (key, name) => MARKER.test(name) || /gradle[-.]plugin/.test(key.split(":")[1] ?? "");
 export const SOURCES = ["https://repo.maven.apache.org/maven2", "https://plugins.gradle.org/m2"];
 
 /** An artifact block with these SHA-256 values trusted too (as Gradle writes <also-trust>). */
@@ -136,25 +141,41 @@ export function artifactUrl(base, key, name) {
   return `${base}/${group.replaceAll(".", "/")}/${module}/${version}/${name}`;
 }
 
-/** Records, for every plugin marker POM, the SHA-256 of both sources. Returns {text, changed: [..], failed: [..]}. */
-export async function markers(text, fetchSha = fetchSha256) {
+/**
+ * Records, for every plugin file (every artifact with all), the SHA-256 of both sources.
+ * Returns {text, changed: [..], failed: [..], checked}.
+ */
+export async function markers(text, fetchSha = fetchSha256, { all = false, parallel = 16 } = {}) {
   const changed = [], failed = [];
-  let out = text;
-  for (const c of parse(text)) {
-    for (const [name, inner] of c.artifacts) {
-      if (!MARKER.test(name)) continue;
+  const work = [];
+  for (const c of parse(text)) for (const [name, inner] of c.artifacts) if (all || PLUGIN_FILE(c.key, name)) work.push({ key: c.key, name, inner });
+  const results = new Array(work.length);
+  let next = 0;
+  const one = async () => {
+    for (let i; (i = next++) < work.length; ) {
+      const { key, name } = work[i];
       const found = [];
       for (const base of SOURCES) {
-        try { const sha = await fetchSha(artifactUrl(base, c.key, name)); if (sha) found.push(sha); } catch (e) { failed.push(`${c.key} ${name} from ${base}: ${e.message}`); }
+        try { const sha = await fetchSha(artifactUrl(base, key, name)); if (sha) found.push(sha); } catch (e) { failed.push(`${key} ${name} from ${base}: ${e.message}`); }
       }
-      const next = withAlsoTrust(inner, found);
-      if (next !== inner) {
-        changed.push(`${c.key} ${name}`);
-        out = out.replace(`<artifact name="${name}">${inner}</artifact>`, `<artifact name="${name}">${next}</artifact>`);
-      }
+      results[i] = found;
     }
-  }
-  return { text: out, changed, failed };
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(parallel, work.length)) }, one));
+  let out = text;
+  work.forEach(({ key, name, inner }, i) => {
+    const updated = withAlsoTrust(inner, results[i] ?? []);
+    if (updated === inner) return;
+    changed.push(`${key} ${name}`);
+    // The artifact inside its own component (two components may have a file of the same name).
+    const [group, module, version] = key.split(":");
+    const head = `<component group="${group}" name="${module}" version="${version}"`;
+    const at = out.indexOf(head);
+    const end = out.indexOf("</component>", at);
+    const block = out.slice(at, end);
+    out = out.slice(0, at) + block.replace(`<artifact name="${name}">${inner}</artifact>`, `<artifact name="${name}">${updated}</artifact>`) + out.slice(end);
+  });
+  return { text: out, changed, failed, checked: work.length };
 }
 
 async function fetchSha256(url) {
@@ -180,7 +201,7 @@ export function merge(texts) {
           const same = (x, y) => x.length === 0 || y.length === 0 || x.some((v) => y.includes(v));
           if (!same(a.sha256, b.sha256) || !same(a.sha512, b.sha512)) {
             // A plugin marker differs by source, not by system: keep both (see markers).
-            if (MARKER.test(name) && b.sha256.length) into.artifacts.set(name, withAlsoTrust(had, b.sha256));
+            if (PLUGIN_FILE(c.key, name) && b.sha256.length) into.artifacts.set(name, withAlsoTrust(had, b.sha256));
             else conflicts.push(`${c.key} ${name}`);
           }
           continue;
@@ -222,13 +243,13 @@ async function main(argv) {
     return 0;
   }
   if (cmd === "markers" && rest[0]) {
-    const r = await markers(readFileSync(rest[0], "utf8"));
+    const r = await markers(readFileSync(rest[0], "utf8"), undefined, { all: rest.includes("--all") });
     writeFileSync(rest[0], r.text);
     for (const f of r.failed) console.log(`::warning::plugin marker not fetched: ${f}`);
-    console.log(`plugin markers: ${r.changed.length} recorded with both sources' SHA-256${r.changed.length ? `: ${r.changed.join(", ")}` : ""}`);
+    console.log(`plugin files: ${r.checked} checked on Maven Central and the Gradle Plugin Portal, ${r.changed.length} recorded with both sources' SHA-256${r.changed.length ? `: ${r.changed.join(", ")}` : ""}`);
     return r.failed.length ? 1 : 0;
   }
-  console.error("usage: verification-metadata.mjs check <app root> [--dev] | merge <out> <in.xml>... | markers <file.xml>");
+  console.error("usage: verification-metadata.mjs check <app root> [--dev] | merge <out> <in.xml>... | markers <file.xml> [--all]");
   return 2;
 }
 

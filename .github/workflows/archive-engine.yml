@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 
-# Concurrency per job, not per run (KU-066): a newer push cancels the Linux, Windows and Android
+# Concurrency per job, not per run (KU-069): a newer push cancels the Linux, Windows and Android
 # jobs it replaces, but never a macOS job already queued or running (hosted Macs are scarce: a
 # cancelled Mac job loses its place in the queue). A newer Mac job waits for the one before.
 
@@ -41,7 +41,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
-          # no Gradle home (KU-067).
+          # no Gradle home (KU-070).
           cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -52,7 +52,7 @@ jobs:
           ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
         run: ./gradlew apiCheck test assemble
 
-  # Whether this change needs the Mac (KU-066): native code, build files, this workflow, or a
+  # Whether this change needs the Mac (KU-069): native code, build files, this workflow, or a
   # changed line that names a system or native code (.github/mac-needed.sh). Portable Kotlin is
   # tested on Linux and Windows; a run by hand always takes the Mac.
   mac-needed:
@@ -113,7 +113,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
-          # no Gradle home (KU-067).
+          # no Gradle home (KU-070).
           cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -171,7 +171,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
-          # no Gradle home (KU-067).
+          # no Gradle home (KU-070).
           cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

@@ -89,8 +89,11 @@ test("dependency verification: production fails without the checker; DEV warns; 
   assert.match(v, /- name: Dependency verification[\s\S]*if \[ "\$PROD" = true \]; then node "\$tool" check \.; else node "\$tool" check \. --dev; fi/);
   assert.match(v, /\[ "\$PROD" != true \] \|\| \{ echo "::error::this ks-utility has no dependency verification check/);
   assert.match(v, /write-verification-metadata is for DEV builds only/);
-  assert.match(v, /submodules: true/);
-  assert.match(v, /--require-submodule/);
+  assert.doesNotMatch(v, /submodules: true|--require-submodule/, "the version job stays a quick shallow checkout");
+  assert.equal(text.match(/node "\$tool" \. \$SUITE_ARGS --require-submodule/g)?.length, 3, "each build job checks the submodule it checked out");
+  // The D45 transition: a missing file warns until the switch is true; a file present is checked.
+  assert.match(text, /^env:\n  KS_REQUIRE_VERIFICATION_METADATA: "false"\n/m);
+  assert.match(v, /if \[ ! -f gradle\/verification-metadata\.xml \] && \[ "\$KS_REQUIRE_VERIFICATION_METADATA" != true \]; then/);
   assert.match(job("verification-metadata"), /if: \$\{\{ !cancelled\(\) && inputs\.write-verification-metadata && needs\.version\.outputs\.prod != 'true' \}\}/);
   assert.equal(text.match(/name: dev-verification-metadata-\$\{\{ github\.job \}\}/g)?.length, 3);
 });
@@ -119,8 +122,8 @@ test("build evidence after each upload, kept even after a failure; the ready sum
   }
   assert.match(text, /forbidden-modules:\n/);
   const r = job("ready");
-  assert.match(r, /needs: \[version, android, mac, windows, draft, sizes, verify-release, verify-android\]/);
-  assert.match(r, /if: \$\{\{ !cancelled\(\) && needs\.version\.result == 'success' \}\}/);
+  assert.match(r, /needs: \[version, android, mac, mac-runner, windows, draft, sizes, verify-release, verify-android\]/);
+  assert.match(r, /if: \$\{\{ always\(\) && needs\.version\.result == .success. \}\}/);
   assert.match(r, /approval-summary\.mjs/);
   assert.doesNotMatch(r, /: write\b|environment:/);
 });

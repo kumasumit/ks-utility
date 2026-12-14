@@ -29,7 +29,7 @@ test("this repository's checks run for dev and pull requests only, and a newer p
     assert.match(on, /  push:\n    branches: \[dev\]\n/, name);
     assert.doesNotMatch(on, /tags|\bmain\b(?! \*\*)/, `${name}: no run for a tag or for main`);
     if (name === "archive-engine.yml" || name === "file-engine.yml") {
-      // Per job (KU-066): a newer push cancels the Linux, Windows and Android jobs, never a Mac job.
+      // Per job (KU-069): a newer push cancels the Linux, Windows and Android jobs, never a Mac job.
       assert.doesNotMatch(text, /^concurrency:/m, name);
       for (const [job, body] of jobs(name)) {
         if (job === "mac-needed" || job === "macos-runner") continue;
@@ -40,7 +40,7 @@ test("this repository's checks run for dev and pull requests only, and a newer p
   }
 });
 
-// issue: KU-066
+// issue: KU-069
 test("the engines' Mac job runs only for a change that can differ on a Mac", { skip: process.platform === "win32" }, () => {
   for (const name of ["archive-engine.yml", "file-engine.yml"]) {
     const mac = jobs(name).get("macos")!;
