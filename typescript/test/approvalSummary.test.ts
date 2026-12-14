@@ -71,3 +71,14 @@ test("a Tauri app's own build jobs and the Tauri verify jobs are found too", () 
   assert.equal(t.verify["publish / Verify Windows"], 30);
   assert.deepEqual(platforms({ "verify-windows": { result: "success" }, "mac-runner": { result: "skipped" } }), { "Windows install and start": "success", "macOS runner": "skipped" });
 });
+
+test("a failed build's evidence upload is not its first installable file", () => {
+  const t0 = "2026-12-14T17:40:53Z";
+  const steps = [
+    { name: "Build release APK", conclusion: "failure", started_at: "2026-12-14T17:42:04Z", completed_at: "2026-12-14T17:42:45Z" },
+    { name: "Run actions/upload-artifact@cf43", conclusion: "skipped", started_at: "2026-12-14T17:42:45Z", completed_at: "2026-12-14T17:42:45Z" },
+    { name: "Run actions/upload-artifact@cf43", conclusion: "success", started_at: "2026-12-14T17:42:45Z", completed_at: "2026-12-14T17:42:47Z" },
+  ];
+  const t = timings({ jobs: [{ name: "release / Android and Google TV", created_at: t0, started_at: "2026-12-14T17:41:37Z", completed_at: "2026-12-14T17:42:50Z", conclusion: "failure", steps }] }, t0)!;
+  assert.equal(t.firstArtifact.android, undefined);
+});

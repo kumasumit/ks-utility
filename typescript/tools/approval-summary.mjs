@@ -51,7 +51,10 @@ export function timings(jobsAnswer, createdAt) {
   const firstArtifact = {};
   for (const [platform, re] of Object.entries(BUILD_JOBS)) {
     const j = jobs.find((x) => re.test(x.name));
-    const up = j?.steps?.find((s) => /upload-artifact/.test(s.name) && s.conclusion === "success");
+    // The job's first upload is its installable files; a later one (the evidence, kept after a
+    // failure too) is not.
+    const up = j?.steps?.find((s) => /upload-artifact/.test(s.name));
+    if (up?.conclusion !== "success") continue;
     if (up) firstArtifact[platform] = secs(created, up.completed_at);
   }
   const verifySteps = {};
