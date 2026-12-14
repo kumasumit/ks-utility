@@ -79,12 +79,14 @@ Each OS's own PDF renderer, no PDF library (owner-approved HomeHub plan: "PDF us
        packaging {
            resources {
                excludes += "natives/macos-arm64/**"
+               // Optional, 8 KB: the Windows script is not used on Android either.
+               excludes += "com/ks/utility/file/pdf/ks-pdf-windows.ps1"
            }
        }
    }
    ```
 
-   The path is the resource path inside the JAR (checked with `unzip -l` on `kotlin/file-engine/build/libs/file-engine.jar`: `natives/macos-arm64/ks_pdf_mac`, `natives/macos-arm64/ks_pdf_mac.sha256`, and `natives/` directories). Builds on Windows and Linux carry no helper, so the exclude is harmless there. Owner goals for the Windows renderer: stability, low start time, a pleasant UI (a fast first page, no hang).
+   The path is the resource path inside the JAR (checked with `unzip -l` on `kotlin/file-engine/build/libs/file-engine.jar`: `natives/macos-arm64/ks_pdf_mac`, `natives/macos-arm64/ks_pdf_mac.sha256`, and `natives/` directories). Verified with a real APK: a throwaway Android app depending on `com.ks:file-engine-android` built on a Mac (AGP 9.5.2) held `natives/macos-arm64/ks_pdf_mac`, its `.sha256`, `natives/macos-arm64/libks_unrar.dylib` (archive-engine's macOS RAR library, also unused on Android) and the script; with the first exclude line none of the `natives/` entries was left. Builds on Windows and Linux carry no helper, so the exclude is harmless there. Owner goals for the Windows renderer: stability, low start time, a pleasant UI (a fast first page, no hang).
 
 ## PDF status (2026-12-14)
 
