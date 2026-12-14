@@ -14,6 +14,7 @@ internal object SeekHeads {
     const val SEEK_POSITION = 0x53ACL
     const val CUES = 0x1C53BB6BL
     private const val CLUSTER = 0x1F43B675L
+    const val TRACKS = 0x1654AE6BL
 
     /** How much of the file's start is looked at; the first SeekHead stands right at its front. */
     const val HEAD_BYTES = 64 * 1024
@@ -56,6 +57,37 @@ internal object SeekHeads {
             at = end
         }
         return if (found) Head(segment.dataStart.toLong(), Entries(cues, seekHeads)) else null
+    }
+
+    /** Where a file's Tracks stand, as far as its first bytes show (KU-042). */
+    enum class TracksLayout {
+        /** Tracks come before the first Cluster, as players expect. */
+        BeforeClusters,
+
+        /** The first Cluster comes with no Tracks before it: the Tracks stand later (a second SeekHead names them), or are missing. */
+        AfterClusters,
+
+        /** Not a Matroska file, or its start does not reach a Cluster within [bytes]: nothing is claimed. */
+        Unknown,
+    }
+
+    /**
+     * Where the Tracks stand in the file whose first [length] bytes are [bytes]. Media3's Matroska
+     * extractor reads Clusters as they come and drops the samples of tracks it has not heard of,
+     * so a file whose Tracks stand after its Clusters (old Lavf 58.29 muxes) never gets a decoder
+     * and never errors. Only the top-level elements up to the first Cluster are walked.
+     */
+    fun tracksLayout(bytes: ByteArray, length: Int = bytes.size): TracksLayout {
+        val ebml = element(bytes, 0, length)?.takeIf { it.id == EBML } ?: return TracksLayout.Unknown
+        val segment = element(bytes, ebml.end(length) ?: return TracksLayout.Unknown, length)
+            ?.takeIf { it.id == SEGMENT } ?: return TracksLayout.Unknown
+        var at = segment.dataStart
+        while (true) {
+            val child = element(bytes, at, length) ?: return TracksLayout.Unknown
+            if (child.id == TRACKS) return TracksLayout.BeforeClusters
+            if (child.id == CLUSTER) return TracksLayout.AfterClusters
+            at = child.end(length) ?: return TracksLayout.Unknown
+        }
     }
 
     /** The entries of the SeekHead at the start of [bytes]; null when something else stands there. */

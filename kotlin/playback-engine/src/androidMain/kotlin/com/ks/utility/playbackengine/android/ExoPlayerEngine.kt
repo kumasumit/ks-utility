@@ -266,7 +266,7 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             override fun onPlayerError(error: PlaybackException) {
                 if (recoverFromAudioError(error)) return
                 _state.update {
-                    it.copy(status = PlaybackStatus.Error, error = playerErrorOf(error, everPlayed))
+                    it.copy(status = PlaybackStatus.Error, error = playerErrorOf(error, everPlayed), unsupportedLayout = isUnsupportedLayout(error))
                 }
             }
         })

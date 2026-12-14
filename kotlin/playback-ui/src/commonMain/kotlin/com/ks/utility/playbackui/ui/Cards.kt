@@ -192,9 +192,10 @@ internal fun Notice(modifier: Modifier, content: @Composable () -> Unit) {
     Box(modifier.clip(RoundedCornerShape(12.px)).background(Overlay.panel).padding(horizontal = 20.px, vertical = 12.px)) { content() }
 }
 
-/** The sentence for each error; a stream that took too long has its own. */
-internal fun errorMessage(error: PlayerError, timedOut: Boolean): StringResource = when {
+/** The sentence for each error; a stream that took too long, and a file layout that cannot be played, have their own. */
+internal fun errorMessage(error: PlayerError, timedOut: Boolean, unsupportedLayout: Boolean = false): StringResource = when {
     timedOut -> Res.string.error_timed_out
+    unsupportedLayout && error == PlayerError.Unsupported -> Res.string.error_unsupported_layout
     else -> when (error) {
         PlayerError.EngineMissing -> Res.string.error_vlc_missing_title
         PlayerError.CannotOpen -> Res.string.error_cannot_open
@@ -212,7 +213,7 @@ internal fun errorMessage(error: PlayerError, timedOut: Boolean): StringResource
 internal fun BoxScope.ErrorView(state: PlaybackState, error: PlayerError, send: (PlayerEvent) -> Unit, focus: FocusRequester) {
     Notice(Modifier.align(Alignment.Center).padding(horizontal = 16.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.px)) {
-            Text(stringResource(errorMessage(error, state.timedOut), state.media?.title.orEmpty()), color = MaterialTheme.colorScheme.error, fontSize = 20.text, textAlign = TextAlign.Center)
+            Text(stringResource(errorMessage(error, state.timedOut, state.unsupportedLayout), state.media?.title.orEmpty()), color = MaterialTheme.colorScheme.error, fontSize = 20.text, textAlign = TextAlign.Center)
             Row(horizontalArrangement = Arrangement.spacedBy(14.px)) {
                 // A missing engine does not come back by trying again.
                 val retry = error != PlayerError.EngineMissing

@@ -52,6 +52,7 @@
   "player.nextNow": "अभी चलाएं",
   "player.watchCredits": "क्रेडिट देखें",
   "player.stillWatching": "क्या आप अभी भी देख रहे हैं?",
+  "error.unsupportedLayout": "यह फ़ाइल इस डिवाइस पर चलाई नहीं जा सकती।",
   "error.timedOut": "इसे शुरू होने में बहुत समय लग रहा है। दोबारा कोशिश करें।",
   "player.resumeFrom": "{time} से फिर शुरू करें",
   "player.startOver": "शुरू से चलाएं",

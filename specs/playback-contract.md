@@ -60,6 +60,7 @@ headers can be set: use signed links.
 | `Untrusted` | The server's key or certificate is not accepted, or pins cannot be enforced | pair again; never retry unpinned |
 | `Decoder` | Android: a decoder failed or the format exceeds the device | ask the server for a transcode |
 | `Unsupported` | The container or codec cannot be played | ask the server for a transcode |
+| `Unsupported` + `unsupportedLayout` | Android: a Matroska/WebM file whose Tracks stand after its first Cluster (old Lavf58.29 muxes), which Media3 cannot play | say "This file can't be played on this device." (`error.unsupportedLayout` in `playback-ui`'s language files, English and Hindi); a transcode or a remux (`ffmpeg -c copy`) fixes it |
 | `CannotOpen` | Any other failure to open (a missing file or page) | show the message |
 | `Playback` | Any other failure after playback began | retry from the position |
 
@@ -74,6 +75,27 @@ libVLC can otherwise stay opening for ever with no error. Local files have no li
 engine sets none of its own (`timedOut` stays false there).
 
 An audio failure alone is not an error: see `audioNotice`.
+
+## Tracks after the clusters (KU-042)
+
+Media3's Matroska extractor reads Clusters as they come and drops the samples of any track it has not
+heard of, so a file whose Tracks element stands after its first Cluster (found through a second
+SeekHead; old Lavf58.29 muxes) never gets a decoder and never raises an error: the host would show the
+audio-only placeholder for ever. On Android the engine looks at the first 64 KB of a Matroska file as
+the extractor opens it (the same peek that finds chained SeekHeads, so any `file:`, `content:` or
+http(s) source that can be read from its start; nothing more is read) and walks only the top-level
+elements up to the first Cluster. A Cluster with no Tracks before it ends playback at once with
+`PlayerError.Unsupported` and `PlaybackState.unsupportedLayout = true`, as `timedOut` refines `Network`;
+no new `PlayerError` value, so no host breaks. A start that does not reach a Cluster inside those
+64 KB (a long Void or attachments first) claims nothing and plays as before. Desktop is not affected
+(libVLC plays such files). Playing them instead (the Tracks bytes served before the first Cluster by a
+`DataSource` wrapper) was not built: every position after that point shifts by the Tracks' size, and
+Cues, SeekHead and the Segment's declared size all use file positions, so seeks and the end of the
+segment would be wrong, and the real Tracks element would be met again at the end of the file. A
+host that wants these files played remuxes them (`ffmpeg -c copy`) or asks its server for a transcode.
+No timeout watchdog for "no track after N seconds" was added: Android's engine sets no timeouts of its
+own (slow networks), and the "data flowing but no track" state could not be told from a slow start
+without a device to measure on; the layout check covers the known defect.
 
 ## Seeking
 

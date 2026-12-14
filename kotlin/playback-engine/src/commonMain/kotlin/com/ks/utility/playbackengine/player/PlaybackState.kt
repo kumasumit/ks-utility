@@ -80,6 +80,12 @@ data class PlaybackState(
      * then, instead of a black screen. True where there is no such wait (audio, desktop).
      */
     val pictureReady: Boolean = true,
+    /**
+     * With [error] `Unsupported` (Android): a Matroska/WebM file whose Tracks stand after its first
+     * Cluster, which Media3 cannot play (it never creates a decoder), so a host may say the file
+     * can't be played on this device (KU-042; specs/playback-contract.md).
+     */
+    val unsupportedLayout: Boolean = false,
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.Playing
     val canSeek: Boolean get() = durationMs > 0 && seekable

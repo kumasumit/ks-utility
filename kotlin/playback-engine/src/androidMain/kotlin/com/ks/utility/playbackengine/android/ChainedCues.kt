@@ -96,7 +96,13 @@ private class ChainedCuesExtractor(private val matroska: CuesMatroskaExtractor) 
         if (current == null) {
             if (input.position != 0L) return seek(seekPosition, 0)
             val length = input.length
-            val head = if (length == C.LENGTH_UNSET.toLong()) null else peek(input, SeekHeads.HEAD_BYTES) { bytes, read -> SeekHeads.head(bytes, read) }
+            // One look at the file's start: where its Tracks stand, and what its SeekHeads list.
+            val (layout, head) = peek(input, SeekHeads.HEAD_BYTES) { bytes, read ->
+                SeekHeads.tracksLayout(bytes, read) to
+                    if (length == C.LENGTH_UNSET.toLong()) null else SeekHeads.head(bytes, read)
+            }
+            // Media3 would read every Cluster, drop its samples and never make a decoder (KU-042).
+            if (layout == SeekHeads.TracksLayout.AfterClusters) throw UnsupportedLayoutException()
             val started = CuesSearch(head, length)
             search = started
             val next = started.next

@@ -1,5 +1,7 @@
 package com.ks.utility.playbackengine.android
 
+import androidx.media3.common.C
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
@@ -12,6 +14,7 @@ internal fun playerErrorOf(error: PlaybackException, played: Boolean): PlayerErr
     val status = generateSequence<Throwable>(error) { it.cause }.take(10)
         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
     return when {
+        isUnsupportedLayout(error) -> PlayerError.Unsupported
         isUntrusted(error) -> PlayerError.Untrusted
         status == 401 || status == 403 -> PlayerError.Unauthorized
         else -> when (error.errorCode) {
@@ -33,3 +36,15 @@ internal fun playerErrorOf(error: PlaybackException, played: Boolean): PlayerErr
         }
     }
 }
+
+/**
+ * Raised by the Matroska extractor when a file's Tracks stand after its first Cluster (KU-042).
+ * A [ParserException], so Media3 gives up at once (no retries) with a container-unsupported error.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class UnsupportedLayoutException :
+    ParserException("Matroska Tracks stand after the first Cluster", null, false, C.DATA_TYPE_MEDIA)
+
+/** True when [error] came from an [UnsupportedLayoutException]. */
+internal fun isUnsupportedLayout(error: Throwable): Boolean =
+    generateSequence(error) { it.cause }.take(10).any { it is UnsupportedLayoutException }

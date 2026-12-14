@@ -52,6 +52,7 @@
   "player.nextNow": "Play now",
   "player.watchCredits": "Watch credits",
   "player.stillWatching": "Are you still watching?",
+  "error.unsupportedLayout": "This file can't be played on this device.",
   "error.timedOut": "This is taking too long to start. Try again.",
   "player.resumeFrom": "Resume from {time}",
   "player.startOver": "Start over",
