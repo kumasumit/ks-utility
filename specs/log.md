@@ -1,5 +1,6 @@
 # 2026-12-14
 
+* **Update**: `scripts/prepush.config.sh` (on `dev`, untagged): the local pre-push round now also runs `apiCheck test assemble` of `kotlin/file-engine` and `kotlin/archive-engine`, as their own workflows (`file-engine.yml`, `archive-engine.yml`) already do in CI; CI already ran them, so no workflow change.
 * **Update**: [File engine](file-engine.md), [Dependencies](dependencies.md) and [Issues](issues.md) (on `dev`, untagged): fixed `KU-041` (downstream ks-streamflix `SF-073`): `kotlin/file-engine` reads DOCX/XLSX with hardened SAX instead of StAX (`javax.xml.stream` is missing on Android), streams worksheets with row/column/cell caps, refuses `<!DOCTYPE`/`<!ENTITY` byte-level (now also UTF-16) before parsing; regression tests in `NoStaxTest.kt` (no main class or source references `javax.xml.stream`).
 * **Update**: [Progress](progress.md) (on `dev`, untagged, on top of `84cad49`):
   - Hardened `typescript/tools/dev-loop.sh` (`$HOME/Applications/aiDevTest` default, refusing `/Applications*`/`/System*`, `safe_rm_rf` guard).

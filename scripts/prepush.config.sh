@@ -1,7 +1,11 @@
 # ks-utility's own settings for scripts/prepush.sh: what ci.yml runs, for what a round touched.
-KOTLIN_PATHS='^kotlin/(utility|utility-[a-z]+)/|^kotlin/(settings|build)|^kotlin/gradle/|^lang/'
+# The standalone engine builds (own gradlew, outside kotlin/settings.gradle.kts) run as their
+# workflows do (file-engine.yml, archive-engine.yml); file-engine includes archive-engine.
+KOTLIN_PATHS='^kotlin/(utility|utility-[a-z]+|file-engine|archive-engine)/|^kotlin/(settings|build)|^kotlin/gradle/|^lang/'
 KOTLIN_CMDS=(
   "kotlin/playback-engine/gradlew -p kotlin -q --console=plain build checkKotlinAbi"
+  "cd kotlin/file-engine && ./gradlew -q --console=plain apiCheck test assemble"
+  "cd kotlin/archive-engine && ./gradlew -q --console=plain apiCheck test assemble"
 )
 TAURI_PATHS='^rust/'
 TAURI_CMDS=(
