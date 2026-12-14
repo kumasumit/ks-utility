@@ -6,6 +6,7 @@ import com.ks.utility.archive.ArchiveEngine
 import com.ks.utility.archive.ArchiveListing
 import com.ks.utility.archive.ArchiveResult
 import com.ks.utility.archive.ArchiveSource
+import com.ks.utility.archive.BoundedZipReader
 import com.ks.utility.archive.CancellationToken
 import com.ks.utility.archive.CreateInput
 import com.ks.utility.archive.CreateOptions
@@ -61,14 +62,32 @@ object FileEngine {
 
     /**
      * Decrypts a `KSENC1` encrypted document strictly in memory (zero plaintext ever touches disk)
-     * and parses it according to [fileNameHint] or magic-byte detection.
+     * and parses it according to [fileNameHint] or magic-byte detection. A document read whole
+     * (DOCX, XLSX) is limited to [EncryptedDocumentLimits.defaultMaxInMemoryBytes] for this
+     * platform as well as to `options.maxBytes`.
      */
     fun readEncryptedDocument(
         encryptedPath: Path,
         key: SecretKey,
         fileNameHint: String? = null,
         options: DocumentReadOptions = DocumentReadOptions(),
+    ): DocumentResult<ParsedDocument> =
+        readEncryptedDocument(encryptedPath, key, fileNameHint, options, EncryptedDocumentLimits.defaultMaxInMemoryBytes)
+
+    /**
+     * As [readEncryptedDocument], with an explicit limit [maxInMemoryBytes] for a document read
+     * whole: both its decrypted bytes and the parts decompressed from it stay within the smaller
+     * of [maxInMemoryBytes] and `options.maxBytes`. Larger documents fail with
+     * [FileEngineError.SizeLimitExceeded] before anything is buffered.
+     */
+    fun readEncryptedDocument(
+        encryptedPath: Path,
+        key: SecretKey,
+        fileNameHint: String?,
+        options: DocumentReadOptions,
+        maxInMemoryBytes: Long,
     ): DocumentResult<ParsedDocument> {
+        require(maxInMemoryBytes > 0L) { "maxInMemoryBytes must be positive" }
         val channel = when (val opened = ChunkedAesGcm.openDecryptedChannel(encryptedPath, key)) {
             is FileResult.Success -> opened.value
             is FileResult.Failure -> return DocumentResult.Failure(opened.error)
@@ -89,14 +108,19 @@ object FileEngine {
                     DocumentReader.readStream(stream, type, title = fileNameHint, options = options)
                 }
             } else {
-                // DOCX/XLSX or unknown type: read bounded decrypted bytes strictly in memory.
+                // DOCX/XLSX or unknown type: read bounded decrypted bytes strictly in memory. The
+                // platform's in-memory limit bounds the buffer and the decompressed parts alike.
+                val limit = minOf(options.maxBytes, maxInMemoryBytes, BoundedZipReader.MAX_ARRAY_BYTES)
+                if (total > limit) {
+                    return@use DocumentResult.Failure(FileEngineError.SizeLimitExceeded(total, limit))
+                }
                 ch.position(0L)
                 val bytes = ByteArray(total.toInt())
                 val buf = java.nio.ByteBuffer.wrap(bytes)
                 while (buf.hasRemaining()) {
                     if (ch.read(buf) < 0) break
                 }
-                DocumentReader.read(bytes, fileNameHint, options)
+                DocumentReader.read(bytes, fileNameHint, if (limit < options.maxBytes) options.copy(maxBytes = limit) else options)
             }
         }
     }

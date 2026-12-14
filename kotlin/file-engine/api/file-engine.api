@@ -11,6 +11,13 @@ public final class com/ks/utility/file/CryptoErrorReason : java/lang/Enum {
 	public static fun values ()[Lcom/ks/utility/file/CryptoErrorReason;
 }
 
+public final class com/ks/utility/file/EncryptedDocumentLimits {
+	public static final field ANDROID_MAX_IN_MEMORY_BYTES J
+	public static final field DESKTOP_MAX_IN_MEMORY_BYTES J
+	public static final field INSTANCE Lcom/ks/utility/file/EncryptedDocumentLimits;
+	public final fun getDefaultMaxInMemoryBytes ()J
+}
+
 public final class com/ks/utility/file/FileDetection {
 	public fun <init> (Lcom/ks/utility/file/FileType;ZLcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;)V
 	public synthetic fun <init> (Lcom/ks/utility/file/FileType;ZLcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -54,6 +61,7 @@ public final class com/ks/utility/file/FileEngine {
 	public static synthetic fun readDocument$default (Lcom/ks/utility/file/FileEngine;Ljava/nio/file/Path;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult;
 	public static synthetic fun readDocument$default (Lcom/ks/utility/file/FileEngine;[BLjava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult;
 	public final fun readEncryptedDocument (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;Ljava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/doc/DocumentResult;
+	public final fun readEncryptedDocument (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;Ljava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;J)Lcom/ks/utility/file/doc/DocumentResult;
 	public static synthetic fun readEncryptedDocument$default (Lcom/ks/utility/file/FileEngine;Ljava/nio/file/Path;Ljavax/crypto/SecretKey;Ljava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult;
 	public final fun testArchive (Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun testArchive$default (Lcom/ks/utility/file/FileEngine;Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
