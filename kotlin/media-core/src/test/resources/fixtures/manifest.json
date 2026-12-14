@@ -7,6 +7,50 @@
   },
   "fixtures": [
     {
+      "file": "dash-aac-audio.m4a",
+      "tier": "core",
+      "category": "dash",
+      "kind": "valid",
+      "description": "Audio-only fragmented MP4 (AAC), as DASH sites serve it",
+      "size": 5039,
+      "sha256": "7a2e73e13b871081ca481437af83c2f6df3c0307eb47f23286419ef05967540a",
+      "madeBy": "ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=44100:duration=1[l];sine=frequency=660:sample_rate=44100:duration=1[r];[l][r]join=inputs=2:channel_layout=stereo' -c:a aac -b:a 24k -vn -movflags frag_keyframe+empty_moov+default_base_moof -frag_duration 250000 -f mp4 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact -map_metadata -1 -map_chapters -1 dash-aac-audio.m4a",
+      "baseline": "dash-aac-audio.m4a.baseline.json"
+    },
+    {
+      "file": "dash-h264-video.mp4",
+      "tier": "core",
+      "category": "dash",
+      "kind": "valid",
+      "description": "Video-only fragmented MP4 (H.264), as DASH sites serve it",
+      "size": 7646,
+      "sha256": "b0e94651a3880bc5f5385ecec621e76f57194c6e3d7c783dbfb6b707c841e2c5",
+      "madeBy": "ffmpeg -f lavfi -i testsrc2=size=128x96:rate=12:duration=1 -c:v libx264 -preset veryfast -crf 34 -pix_fmt yuv420p -g 6 -bf 0 -threads 1 -an -movflags frag_keyframe+empty_moov+default_base_moof -fflags +bitexact -flags:v +bitexact -flags:a +bitexact -map_metadata -1 -map_chapters -1 dash-h264-video.mp4",
+      "baseline": "dash-h264-video.mp4.baseline.json"
+    },
+    {
+      "file": "dash-opus-audio.webm",
+      "tier": "core",
+      "category": "dash",
+      "kind": "valid",
+      "description": "Audio-only WebM (Opus)",
+      "size": 4732,
+      "sha256": "e32d89add434967a9d0ab4d7c6c80e509c57f8a795da2519fa678f3cc07b1210",
+      "madeBy": "ffmpeg -f lavfi -i 'sine=frequency=220:sample_rate=48000:duration=1[c0];sine=frequency=440:sample_rate=48000:duration=1[c1];[c0][c1]join=inputs=2:channel_layout=stereo' -c:a libopus -b:a 24k -vn -f webm -fflags +bitexact -flags:v +bitexact -flags:a +bitexact -map_metadata -1 -map_chapters -1 dash-opus-audio.webm",
+      "baseline": "dash-opus-audio.webm.baseline.json"
+    },
+    {
+      "file": "dash-vp9-video.webm",
+      "tier": "core",
+      "category": "dash",
+      "kind": "valid",
+      "description": "Video-only WebM (VP9)",
+      "size": 8920,
+      "sha256": "d25ce1f6c2d22bb444e205c17dc510cd77371f16f89dd9b7580b55a620964698",
+      "madeBy": "ffmpeg -f lavfi -i testsrc2=size=128x96:rate=12:duration=1 -c:v libvpx-vp9 -crf 48 -b:v 0 -g 6 -deadline realtime -cpu-used 8 -threads 1 -an -fflags +bitexact -flags:v +bitexact -flags:a +bitexact -map_metadata -1 -map_chapters -1 dash-vp9-video.webm",
+      "baseline": "dash-vp9-video.webm.baseline.json"
+    },
+    {
       "file": "empty.mp4",
       "tier": "core",
       "category": "hostile",
@@ -313,6 +357,17 @@
       "sha256": "64a8a953139a75c2dd5d516105e7662ecfba4b99a543864f0a15f9d5569cb3f3",
       "madeBy": "own byte mutation of mp4-h264-aac-faststart.mp4",
       "baseline": "truncated-mp4-faststart-60pct.mp4.baseline.json"
+    },
+    {
+      "file": "ts-h264-aac.ts",
+      "tier": "core",
+      "category": "ts",
+      "kind": "valid",
+      "description": "MPEG transport stream: H.264 + AAC (ADTS), as HLS segments carry them",
+      "size": 15040,
+      "sha256": "b7676f4c494d82acd5749e158518bffe08b74272c7ce69a40fe3ad5fa25559b0",
+      "madeBy": "ffmpeg -f lavfi -i testsrc2=size=128x96:rate=12:duration=1 -f lavfi -i 'sine=frequency=440:sample_rate=44100:duration=1[l];sine=frequency=660:sample_rate=44100:duration=1[r];[l][r]join=inputs=2:channel_layout=stereo' -c:v libx264 -preset veryfast -crf 34 -pix_fmt yuv420p -g 6 -bf 0 -threads 1 -c:a aac -b:a 24k -f mpegts -fflags +bitexact -flags:v +bitexact -flags:a +bitexact -map_metadata -1 -map_chapters -1 ts-h264-aac.ts",
+      "baseline": "ts-h264-aac.ts.baseline.json"
     },
     {
       "file": "webm-av1-opus.webm",

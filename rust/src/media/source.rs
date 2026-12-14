@@ -17,6 +17,26 @@ pub trait ByteSource {
     fn read_at(&mut self, position: u64, buf: &mut [u8]) -> io::Result<usize>;
 }
 
+impl<T: ByteSource + ?Sized> ByteSource for &mut T {
+    fn size(&self) -> Option<u64> {
+        (**self).size()
+    }
+
+    fn read_at(&mut self, position: u64, buf: &mut [u8]) -> io::Result<usize> {
+        (**self).read_at(position, buf)
+    }
+}
+
+impl<T: ByteSource + ?Sized> ByteSource for Box<T> {
+    fn size(&self) -> Option<u64> {
+        (**self).size()
+    }
+
+    fn read_at(&mut self, position: u64, buf: &mut [u8]) -> io::Result<usize> {
+        (**self).read_at(position, buf)
+    }
+}
+
 /// A local file.
 pub struct FileSource {
     file: File,
@@ -80,7 +100,7 @@ const WINDOW: usize = 64 * 1024;
 /// Reads ranges of a source for the parsers, keeping one window of recent bytes so the many small
 /// header reads of a walk cost one read each. Counts visited structures against the limits.
 pub(crate) struct SourceReader<'a> {
-    source: &'a mut dyn ByteSource,
+    source: Box<dyn ByteSource + 'a>,
     pub limits: MediaLimits,
     pub size: Option<u64>,
     window_start: u64,
@@ -89,7 +109,7 @@ pub(crate) struct SourceReader<'a> {
 }
 
 impl<'a> SourceReader<'a> {
-    pub fn new(source: &'a mut dyn ByteSource, limits: MediaLimits) -> Self {
+    pub fn new(source: Box<dyn ByteSource + 'a>, limits: MediaLimits) -> Self {
         let size = source.size();
         SourceReader { source, limits, size, window_start: 0, window: Vec::new(), visited: 0 }
     }

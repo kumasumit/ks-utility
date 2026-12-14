@@ -138,6 +138,15 @@ export const FIXTURES = [
   f('mp3-id3.mp3', 'core', 'audio', 'MP3 with ID3v2 tags (title, artist, album, track)', [
     ...sine(440, 44100), '-c:a', 'libmp3lame', '-b:a', '32k', '-ac', '1', '-metadata', 'title=MP3 tone', '-metadata', 'artist=KS Test Artist', '-metadata', 'album=Fixtures', '-metadata', 'track=1', '-id3v2_version', '3']),
 
+  // ===== Separate video and audio, as a downloader fetches them (the Rust merge, plan phase 1) =====
+  f('dash-h264-video.mp4', 'core', 'dash', 'Video-only fragmented MP4 (H.264), as DASH sites serve it', [
+    ...video(), ...H264, '-an', '-movflags', 'frag_keyframe+empty_moov+default_base_moof']),
+  f('dash-aac-audio.m4a', 'core', 'dash', 'Audio-only fragmented MP4 (AAC), as DASH sites serve it', [
+    ...sine(440, 44100), ...AAC, '-vn', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '250000', '-f', 'mp4']),
+  f('dash-vp9-video.webm', 'core', 'dash', 'Video-only WebM (VP9)', [...video(), ...VP9, '-an']),
+  f('dash-opus-audio.webm', 'core', 'dash', 'Audio-only WebM (Opus)', [...tones('stereo', 48000), ...OPUS, '-vn', '-f', 'webm']),
+  f('ts-h264-aac.ts', 'core', 'ts', 'MPEG transport stream: H.264 + AAC (ADTS), as HLS segments carry them', [
+    ...video(), ...sine(440), ...H264, ...AAC, '-f', 'mpegts']),
   // ===== Hostile (our own byte mutations of the core files) =====
   hostile('truncated-mp4-60pct.mp4', 'mp4-h264-aac.mp4', 'Default-muxed MP4 cut at 60 percent: moov (at the end) is missing', (b) => b.subarray(0, Math.floor(b.length * 0.6))),
   hostile('truncated-mp4-faststart-60pct.mp4', 'mp4-h264-aac-faststart.mp4', 'Faststart MP4 cut at 60 percent: headers are there, the sample data is cut', (b) => b.subarray(0, Math.floor(b.length * 0.6))),
