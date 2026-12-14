@@ -37,6 +37,13 @@ enum class CryptoErrorReason {
     CHUNK_REORDER_OR_SWAP,
     INVALID_OFFSET_OR_LENGTH,
     KEY_WRAP_FAILED,
+
+    /**
+     * A resumed download produced different bytes for a chunk that was already partly on disk
+     * (the source changed): writing it would reuse a GCM nonce with other plaintext, so the writer
+     * refuses. Discard the partial file and start again with a fresh key.
+     */
+    RESUME_MISMATCH,
 }
 
 /** Typed, UI-agnostic error hierarchy returned by `file-engine` operations. */

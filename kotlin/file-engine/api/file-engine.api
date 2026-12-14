@@ -3,6 +3,7 @@ public final class com/ks/utility/file/CryptoErrorReason : java/lang/Enum {
 	public static final field INVALID_HEADER Lcom/ks/utility/file/CryptoErrorReason;
 	public static final field INVALID_OFFSET_OR_LENGTH Lcom/ks/utility/file/CryptoErrorReason;
 	public static final field KEY_WRAP_FAILED Lcom/ks/utility/file/CryptoErrorReason;
+	public static final field RESUME_MISMATCH Lcom/ks/utility/file/CryptoErrorReason;
 	public static final field TRUNCATED Lcom/ks/utility/file/CryptoErrorReason;
 	public static final field WRONG_KEY_OR_TAMPERED Lcom/ks/utility/file/CryptoErrorReason;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
@@ -293,7 +294,9 @@ public final class com/ks/utility/file/crypto/ChunkedAesGcm {
 	public static final field TAG_SIZE_BYTES I
 	public static final field VERSION I
 	public final fun decryptToBytes (Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;J)Lcom/ks/utility/file/FileResult;
+	public final fun decryptToBytes (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;J)Lcom/ks/utility/file/FileResult;
 	public static synthetic fun decryptToBytes$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;JILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun decryptToBytes$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;Ljava/nio/file/Path;Ljavax/crypto/SecretKey;JILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
 	public final fun encrypt (Ljava/io/InputStream;Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;I)Lcom/ks/utility/file/FileResult;
 	public final fun encrypt (Ljava/io/InputStream;Ljava/nio/file/Path;Ljavax/crypto/SecretKey;I)Lcom/ks/utility/file/FileResult;
 	public static synthetic fun encrypt$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;Ljava/io/InputStream;Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;IILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
@@ -307,10 +310,27 @@ public final class com/ks/utility/file/crypto/ChunkedAesGcm {
 	public final fun openDecryptedChannel (Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;Z)Lcom/ks/utility/file/FileResult;
 	public final fun openDecryptedChannel (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;)Lcom/ks/utility/file/FileResult;
 	public static synthetic fun openDecryptedChannel$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;ZILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public final fun openDecryptedInputStream (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;)Lcom/ks/utility/file/FileResult;
 	public final fun readRange (Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;JI)Lcom/ks/utility/file/FileResult;
 	public final fun readRange (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;JI)Lcom/ks/utility/file/FileResult;
 	public final fun unwrapKey ([BLcom/ks/utility/file/crypto/KeyWrapper;)Lcom/ks/utility/file/FileResult;
+	public final fun verify (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;)Lcom/ks/utility/file/FileResult;
 	public final fun wrapKey (Ljavax/crypto/SecretKey;Lcom/ks/utility/file/crypto/KeyWrapper;)Lcom/ks/utility/file/FileResult;
+}
+
+public final class com/ks/utility/file/crypto/DeviceMasterKey {
+	public static final field INSTANCE Lcom/ks/utility/file/crypto/DeviceMasterKey;
+	public final fun destroy (Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;)V
+	public final fun loadOrCreate (Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;)Ljavax/crypto/SecretKey;
+}
+
+public final class com/ks/utility/file/crypto/DpapiSecretStore : com/ks/utility/file/crypto/OsSecretStore {
+	public fun <init> ()V
+	public fun <init> (Lcom/ks/utility/file/crypto/SecretToolRunner;)V
+	public synthetic fun <init> (Lcom/ks/utility/file/crypto/SecretToolRunner;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun forget (Ljava/lang/String;)V
+	public fun protect ([B)Ljava/lang/String;
+	public fun reveal (Ljava/lang/String;)[B
 }
 
 public final class com/ks/utility/file/crypto/EncryptedFileInfo {
@@ -332,6 +352,29 @@ public final class com/ks/utility/file/crypto/EncryptedFileInfo {
 	public final fun getPlaintextSize ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/crypto/EncryptedFileWriter : java/lang/AutoCloseable {
+	public static final field Companion Lcom/ks/utility/file/crypto/EncryptedFileWriter$Companion;
+	public synthetic fun <init> (Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/channels/FileChannel;Ljavax/crypto/SecretKey;Lcom/ks/utility/file/crypto/EncryptedHeader;J[BLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun finish ()Lcom/ks/utility/file/FileResult;
+	public final fun flush ()V
+	public final fun getBytesWritten ()J
+	public final fun getPartPath ()Ljava/nio/file/Path;
+	public final fun getResumeOffset ()J
+	public final fun getTarget ()Ljava/nio/file/Path;
+	public final fun write (Ljava/io/InputStream;)J
+	public final fun write ([BII)V
+	public static synthetic fun write$default (Lcom/ks/utility/file/crypto/EncryptedFileWriter;[BIIILjava/lang/Object;)V
+}
+
+public final class com/ks/utility/file/crypto/EncryptedFileWriter$Companion {
+	public final fun create (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;I)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun create$default (Lcom/ks/utility/file/crypto/EncryptedFileWriter$Companion;Ljava/nio/file/Path;Ljavax/crypto/SecretKey;IILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public final fun discard (Ljava/nio/file/Path;)Z
+	public final fun partPathFor (Ljava/nio/file/Path;)Ljava/nio/file/Path;
+	public final fun resume (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;)Lcom/ks/utility/file/FileResult;
 }
 
 public final class com/ks/utility/file/crypto/EncryptedHeader {
@@ -358,6 +401,58 @@ public final class com/ks/utility/file/crypto/EncryptedHeader {
 public abstract interface class com/ks/utility/file/crypto/KeyWrapper {
 	public abstract fun unwrap ([B)[B
 	public abstract fun wrap ([B)[B
+}
+
+public final class com/ks/utility/file/crypto/KeychainSecretStore : com/ks/utility/file/crypto/OsSecretStore {
+	public static final field MAX_VALUE I
+	public static final field TOOL Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Lcom/ks/utility/file/crypto/SecretToolRunner;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcom/ks/utility/file/crypto/SecretToolRunner;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun forget (Ljava/lang/String;)V
+	public fun protect ([B)Ljava/lang/String;
+	public fun reveal (Ljava/lang/String;)[B
+}
+
+public final class com/ks/utility/file/crypto/MasterKeyWrapper : com/ks/utility/file/crypto/KeyWrapper {
+	public static final field FORMAT B
+	public static final field NONCE_BYTES I
+	public static final field TAG_BITS I
+	public fun <init> (Ljavax/crypto/SecretKey;[B)V
+	public synthetic fun <init> (Ljavax/crypto/SecretKey;[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun unwrap ([B)[B
+	public fun wrap ([B)[B
+}
+
+public final class com/ks/utility/file/crypto/NoSecretStore : com/ks/utility/file/crypto/OsSecretStore {
+	public static final field INSTANCE Lcom/ks/utility/file/crypto/NoSecretStore;
+	public fun forget (Ljava/lang/String;)V
+	public fun protect ([B)Ljava/lang/String;
+	public fun reveal (Ljava/lang/String;)[B
+}
+
+public abstract interface class com/ks/utility/file/crypto/OsSecretStore {
+	public static final field Companion Lcom/ks/utility/file/crypto/OsSecretStore$Companion;
+	public abstract fun forget (Ljava/lang/String;)V
+	public abstract fun protect ([B)Ljava/lang/String;
+	public abstract fun reveal (Ljava/lang/String;)[B
+}
+
+public final class com/ks/utility/file/crypto/OsSecretStore$Companion {
+	public final fun system (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/file/crypto/OsSecretStore;
+	public static synthetic fun system$default (Lcom/ks/utility/file/crypto/OsSecretStore$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/crypto/OsSecretStore;
+}
+
+public final class com/ks/utility/file/crypto/SecretStoreException : java/io/IOException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class com/ks/utility/file/crypto/SecretToolRunner {
+	public static final field Companion Lcom/ks/utility/file/crypto/SecretToolRunner$Companion;
+	public abstract fun run (Ljava/util/List;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/crypto/SecretToolRunner$Companion {
+	public final fun getSystem ()Lcom/ks/utility/file/crypto/SecretToolRunner;
 }
 
 public abstract interface class com/ks/utility/file/doc/DocumentBlock {

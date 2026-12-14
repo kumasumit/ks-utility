@@ -390,6 +390,61 @@ object ChunkedAesGcm {
             is FileResult.Success -> opened.value.use { ch -> readChannelRange(ch, offset, length) }
         }
 
+    /**
+     * Opens a decrypting [InputStream] over [path] (for viewers that read a stream, such as an image
+     * decoder). Chunks are decrypted in memory as they are read; a tampered chunk fails the read
+     * with [ChunkCryptoException].
+     */
+    fun openDecryptedInputStream(path: Path, key: SecretKey): FileResult<InputStream> =
+        when (val opened = openDecryptedChannel(path, key)) {
+            is FileResult.Failure -> opened
+            is FileResult.Success -> FileResult.Success(java.nio.channels.Channels.newInputStream(opened.value))
+        }
+
+    /**
+     * Decrypts every chunk of [path] in memory and throws the plaintext away: checks a finished
+     * download end to end (key, every tag, length) without writing or keeping anything.
+     */
+    fun verify(path: Path, key: SecretKey): FileResult<Long> =
+        when (val opened = openDecryptedChannel(path, key)) {
+            is FileResult.Failure -> opened
+            is FileResult.Success -> opened.value.use { ch ->
+                val buf = ByteBuffer.allocate(DEFAULT_CHUNK_SIZE)
+                var total = 0L
+                try {
+                    while (true) {
+                        buf.clear()
+                        val n = ch.read(buf)
+                        if (n < 0) break
+                        total += n
+                    }
+                    FileResult.Success(total)
+                } catch (e: ChunkCryptoException) {
+                    FileResult.Failure(e.error)
+                } catch (e: IOException) {
+                    FileResult.Failure(FileEngineError.IoError(e.message ?: "Failed verifying encrypted file", path))
+                } finally {
+                    buf.array().fill(0)
+                }
+            }
+        }
+
+    /** Decrypts a small encrypted file (a thumbnail, a photo) at [path] into memory, up to [maxBytes]. */
+    fun decryptToBytes(
+        path: Path,
+        key: SecretKey,
+        maxBytes: Long = DocumentReadOptions.DEFAULT_MAX_BYTES,
+    ): FileResult<ByteArray> {
+        if (!Files.isRegularFile(path)) {
+            return FileResult.Failure(FileEngineError.IoError("Encrypted file not found", path))
+        }
+        return try {
+            Files.newByteChannel(path, StandardOpenOption.READ).use { decryptToBytes(it, key, maxBytes) }
+        } catch (e: IOException) {
+            FileResult.Failure(FileEngineError.IoError(e.message ?: "Failed reading encrypted file", path))
+        }
+    }
+
     /** Decrypts the full plaintext into memory up to [maxBytes]. */
     fun decryptToBytes(
         channel: SeekableByteChannel,
@@ -477,7 +532,7 @@ object ChunkedAesGcm {
         return buf.array()
     }
 
-    private fun encodeHeader(header: EncryptedHeader): ByteArray {
+    internal fun encodeHeader(header: EncryptedHeader): ByteArray {
         val buf = ByteBuffer.allocate(HEADER_SIZE)
         buf.put(MAGIC_BYTES)
         buf.putShort(header.version.toShort())
@@ -491,6 +546,35 @@ object ChunkedAesGcm {
     }
 
     private fun decodeAndValidateHeader(bytes: ByteArray, fileSize: Long): FileResult<EncryptedHeader> {
+        val header = when (val fields = decodeHeaderFields(bytes)) {
+            is FileResult.Failure -> return fields
+            is FileResult.Success -> fields.value
+        }
+        val plaintextSize = header.plaintextSize
+        val chunkSize = header.chunkSize
+        val chunkCount = chunkCountFor(plaintextSize, chunkSize)
+        val expectedFileSize = HEADER_SIZE.toLong() + plaintextSize + chunkCount * TAG_SIZE_BYTES
+        if (fileSize < expectedFileSize) {
+            return FileResult.Failure(
+                FileEngineError.CryptoError(
+                    CryptoErrorReason.TRUNCATED,
+                    "Encrypted container truncated: expected $expectedFileSize bytes, got $fileSize",
+                ),
+            )
+        }
+        if (fileSize > expectedFileSize) {
+            return FileResult.Failure(
+                FileEngineError.CryptoError(
+                    CryptoErrorReason.WRONG_KEY_OR_TAMPERED,
+                    "Encrypted container has unexpected trailing bytes: expected $expectedFileSize, got $fileSize",
+                ),
+            )
+        }
+        return FileResult.Success(header)
+    }
+
+    /** Parses and checks the fixed header fields, without comparing against the file's size. */
+    internal fun decodeHeaderFields(bytes: ByteArray): FileResult<EncryptedHeader> {
         val buf = ByteBuffer.wrap(bytes)
         val magic = ByteArray(6)
         buf.get(magic)
@@ -519,26 +603,6 @@ object ChunkedAesGcm {
         if (reserved.any { it != 0.toByte() }) {
             return FileResult.Failure(FileEngineError.CryptoError(CryptoErrorReason.INVALID_HEADER, "Non-zero reserved header bytes"))
         }
-
-        val chunkCount = chunkCountFor(plaintextSize, chunkSize)
-        val expectedFileSize = HEADER_SIZE.toLong() + plaintextSize + chunkCount * TAG_SIZE_BYTES
-        if (fileSize < expectedFileSize) {
-            return FileResult.Failure(
-                FileEngineError.CryptoError(
-                    CryptoErrorReason.TRUNCATED,
-                    "Encrypted container truncated: expected $expectedFileSize bytes, got $fileSize",
-                ),
-            )
-        }
-        if (fileSize > expectedFileSize) {
-            return FileResult.Failure(
-                FileEngineError.CryptoError(
-                    CryptoErrorReason.WRONG_KEY_OR_TAMPERED,
-                    "Encrypted container has unexpected trailing bytes: expected $expectedFileSize, got $fileSize",
-                ),
-            )
-        }
-
         return FileResult.Success(EncryptedHeader(version, chunkSize, flags, plaintextSize, fileId, baseNonce))
     }
 
