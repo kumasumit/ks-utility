@@ -57,6 +57,16 @@ tags: [archive, api, module, security, zip, 7z, tar]
 2. Add `implementation("com.ks:archive-engine")` to dependencies (Gradle substitutes the local included build).
 3. Match JDK 17 and Kotlin `2.4.21` (`kotlin/archive-engine/gradle/libs.versions.toml`).
 
+### Without RAR: the no-UnRAR variant (AST-040, 2026-12-14)
+
+`com.ks:archive-engine` is unchanged: every format, with the UnRAR library in its jar (what ZipExtractor ships and its `BundledNativesTest` checks). An app that needs no RAR (ZIP, 7z, TAR and the single-file compressors only) asks for the capability `com.ks:archive-engine-no-unrar`:
+
+```kotlin
+implementation("com.ks:archive-engine") { capabilities { requireCapability("com.ks:archive-engine-no-unrar") } }
+```
+
+It gets the same classes in `archive-engine-no-unrar.jar`, with no `natives/` folder, and its build never runs `compileUnrarNative` (no C++ toolchain, no UnRAR sources compiled). RAR then gives an explicit result: `capabilities()` reports RAR as not extractable and `list`/`extract`/`test` of a RAR return `ArchiveError.NativeLibraryUnavailable`; nothing is written. Its dependency graph is the engine's own (Kotlin, coroutines, Commons Compress, XZ), so 7z, TAR and the extended ZIP methods keep working. A ZIP compression method the engine lacks is `ArchiveError.UnsupportedFeature` (no half-written entry is left). Never take both variants in one app: the classes would be on the classpath twice. Checked by `NoUnrarVariantTest` on the files a consumer resolves (`noUnrarConsumer`), loaded in a class loader of their own. Measured on an Apple silicon Mac: 422,734 bytes against 576,340 for the full jar (the UnRAR library is 326,592 bytes uncompressed per desktop OS). Nothing uses it yet: moving file-engine (and so StreamFlix) to it drops RAR from file-engine's archive delegates and needs the owner's decision; splitting 7z, TAR and writers waits for graph and size data (AST-040).
+
 ## Building and testing here
 
 ```bash

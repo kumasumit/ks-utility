@@ -198,4 +198,34 @@ class BoundedZipReaderTest {
             assertIs<ArchiveError.CorruptArchive>(res.error())
         }
     }
+
+    // AST-040: a compression method the engine does not have is an explicit result, never a
+    // silent partial one, in memory and when extracting.
+    @Test
+    fun anUnsupportedMethodIsAnExplicitResultNotPartialOutput() {
+        val data = zip("first.txt" to "fine".toByteArray(), "second.bin" to "zstd?".toByteArray(), stored = true)
+        // Mark the second entry as method 93 (Zstandard), in its local header and the central directory.
+        val lfh2 = 30 + u16(data, 26) + u16(data, 28) + 4
+        check(u32(data, lfh2) == 0x04034b50L)
+        data[lfh2 + 8] = 93
+        val eocd = data.size - 22
+        var cd = u32(data, eocd + 16).toInt()
+        cd += 46 + u16(data, cd + 28) + u16(data, cd + 30) + u16(data, cd + 32)
+        check(u32(data, cd) == 0x02014b50L)
+        data[cd + 10] = 93
+        open(data).use { r ->
+            assertEquals("Method-93", r.entries[1].compressionMethod)
+            val err = r.readBytes { true }.error()
+            assertIs<ArchiveError.UnsupportedFeature>(err)
+            assertEquals(ArchiveFormat.ZIP, err.format)
+        }
+        val out = tmp.resolve("out")
+        val res = kotlinx.coroutines.runBlocking { ArchiveEngine.extract(ArchiveSource.Bytes(data, "m.zip"), out) }
+        assertIs<ArchiveError.UnsupportedFeature>(res.error())
+        // Nothing half-written is left behind under a final or temporary name.
+        val left = Files.walk(out).use { s -> s.filter { Files.isRegularFile(it) }.map { out.relativize(it).toString() }.toList() }
+        assertTrue(left.none { it.startsWith("second") || it.endsWith(".tmp") }, "$left")
+    }
+
+    private fun u32(b: ByteArray, at: Int): Long = (u16(b, at) or (u16(b, at + 2) shl 16)).toLong() and 0xFFFFFFFFL
 }

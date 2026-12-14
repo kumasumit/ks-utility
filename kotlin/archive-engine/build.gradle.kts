@@ -10,6 +10,14 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.api.attributes.AttributeContainer
+import org.gradle.api.attributes.Bundling
+import org.gradle.api.attributes.Category
+import org.gradle.api.attributes.LibraryElements
+import org.gradle.api.attributes.Usage
+import org.gradle.api.attributes.java.TargetJvmEnvironment
+import org.gradle.api.attributes.java.TargetJvmVersion
+import org.gradle.process.CommandLineArgumentProvider
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -53,11 +61,75 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
+// ---- AST-040: a variant without the native UnRAR backend --------------------------------------
+// com.ks:archive-engine itself is unchanged (every format, the UnRAR library in its jar, as
+// ZipExtractor takes it). A consumer that needs only ZIP, 7z and TAR asks for the capability
+// archive-engine-no-unrar of group com.ks instead (specs/archive-engine.md, "Without RAR")
+// and gets the same classes in a jar with no natives/ folder, built without compileUnrarNative;
+// RAR then answers ArchiveError.NativeLibraryUnavailable (capabilities() says it cannot extract
+// RAR). Never take both in one app: the classes would be on the classpath twice.
+val noUnrarCapability = "$group:archive-engine-no-unrar"
+val noUnrarJar = tasks.register<Jar>("noUnrarJar") {
+    group = "build"
+    description = "The archive engine's classes without the native UnRAR library ($noUnrarCapability)."
+    archiveClassifier.set("no-unrar")
+    from(sourceSets.main.map { it.output.classesDirs })
+}
+
+fun AttributeContainer.jvmLibrary(usage: String) {
+    attribute(Usage.USAGE_ATTRIBUTE, objects.named(usage))
+    attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+    attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+    attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
+    attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.STANDARD_JVM))
+    attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17)
+}
+
+configurations.create("noUnrarApiElements") {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+    extendsFrom(configurations.api.get())
+    attributes { jvmLibrary(Usage.JAVA_API) }
+    outgoing {
+        capability(noUnrarCapability + ":" + project.version)
+        artifact(noUnrarJar)
+    }
+}
+configurations.create("noUnrarRuntimeElements") {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+    extendsFrom(configurations.api.get(), configurations.implementation.get(), configurations.runtimeOnly.get())
+    attributes { jvmLibrary(Usage.JAVA_RUNTIME) }
+    outgoing {
+        capability(noUnrarCapability + ":" + project.version)
+        artifact(noUnrarJar)
+    }
+}
+
+// A ZIP-only consumer of that variant, resolved the way an app would: its files are what such an
+// app packages (NoUnrarVariantTest checks them).
+val noUnrarConsumer = configurations.create("noUnrarConsumer") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes { jvmLibrary(Usage.JAVA_RUNTIME) }
+}
+dependencies {
+    add(noUnrarConsumer.name, project(":")) {
+        capabilities { requireCapability(noUnrarCapability) }
+    }
+}
+
 tasks.test {
     useJUnitPlatform()
     // The resource-name test (KU-046) looks inside the built jar, the file an app really packages.
     dependsOn(tasks.jar)
     systemProperty("ks.archiveEngine.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
+    // The no-UnRAR variant as a consumer resolves it (AST-040).
+    val noUnrarFiles = noUnrarConsumer.incoming.files
+    inputs.files(noUnrarFiles).withPropertyName("noUnrarFiles")
+    jvmArgumentProviders += CommandLineArgumentProvider {
+        listOf("-Dks.archiveEngine.noUnrarClasspath=" + noUnrarFiles.files.joinToString(File.pathSeparator) { it.absolutePath })
+    }
 }
 
 @CacheableTask
