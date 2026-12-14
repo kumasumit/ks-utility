@@ -129,6 +129,26 @@ internal object PlayerIcons {
         moveTo(4f, 15f); lineTo(9f, 15f); lineTo(9f, 20f)
     })
 
+    /** A phone with an arrow turning round it. */
+    val Rotate = icon("rotate", stroked = {
+        moveTo(4f, 11f); lineTo(14f, 11f); lineTo(14f, 21f); lineTo(4f, 21f); close()
+        moveTo(8f, 6f); curveTo(10f, 3.5f, 14f, 3.5f, 17f, 5f); curveTo(19.5f, 6.5f, 20.5f, 9f, 20.5f, 11f)
+        moveTo(17.5f, 7.5f); lineTo(17f, 5f); lineTo(14.5f, 4.5f)
+        moveTo(20.5f, 11f); lineTo(19f, 8.5f); moveTo(20.5f, 11f); lineTo(22f, 8.5f)
+    })
+
+    /** A closed padlock: the orientation is held. */
+    val RotationLocked = icon("rotationlocked", stroked = {
+        moveTo(5f, 11f); lineTo(19f, 11f); lineTo(19f, 21f); lineTo(5f, 21f); close()
+        moveTo(8f, 11f); lineTo(8f, 8f); curveTo(8f, 2.5f, 16f, 2.5f, 16f, 8f); lineTo(16f, 11f)
+    })
+
+    /** An open padlock: the orientation is free. */
+    val RotationUnlocked = icon("rotationunlocked", stroked = {
+        moveTo(5f, 11f); lineTo(19f, 11f); lineTo(19f, 21f); lineTo(5f, 21f); close()
+        moveTo(8f, 11f); lineTo(8f, 8f); curveTo(8f, 2.5f, 16f, 2.5f, 16f, 7f)
+    })
+
     val PictureInPicture = icon("pictureinpicture", filled = {
         moveTo(12.5f, 12.5f); lineTo(19f, 12.5f); lineTo(19f, 17f); lineTo(12.5f, 17f); close()
     }, stroked = {

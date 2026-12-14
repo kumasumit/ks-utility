@@ -13,6 +13,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -184,15 +192,62 @@ internal fun ThemedPlayer(
 ) {
     CompositionLocalProvider(LocalFormFactor provides config.formFactor) {
         MaterialTheme(colorScheme = theme.colors, typography = theme.typography) {
-            Player(state, onEvent, config, slots, theme.logo, modifier, initialMenu, initialHelp, initialEqualizer)
+            if (config.rotation == null || config.formFactor != PlayerFormFactor.Phone) {
+                Player(state, onEvent, config, slots, theme.logo, modifier, initialMenu, initialHelp, initialEqualizer, inline = false)
+            } else {
+                // Phone that turns: upright, the picture stands on top in 16:9 with the details below;
+                // sideways it fills the screen. One tree for both, so the player (its panels, its
+                // video surface) is the same one when the phone turns.
+                val window = LocalWindowInfo.current.containerSize
+                val split = window.height > window.width && !config.inPictureInPicture && state.song == null
+                Column(modifier.fillMaxSize().background(if (split) MaterialTheme.colorScheme.background else Color.Black)) {
+                    Box(
+                        if (split) Modifier.fillMaxWidth().background(Color.Black).windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                        else Modifier.fillMaxSize(),
+                    ) {
+                        Box(
+                            // The window's insets belong to the whole screen, not to this part of it.
+                            if (split) Modifier.fillMaxWidth().aspectRatio(PORTRAIT_PICTURE_RATIO).consumeWindowInsets(WindowInsets.safeDrawing)
+                            else Modifier.fillMaxSize(),
+                        ) {
+                            Player(state, onEvent, config, slots, theme.logo, Modifier.fillMaxSize(), initialMenu, initialHelp, initialEqualizer, inline = split)
+                        }
+                    }
+                    if (split) {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            val details = slots.details
+                            if (details != null) details(state) else DefaultDetails(state)
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+/** The picture's shape when the phone is upright (the owner's mockup, 2026-12-14). */
+internal const val PORTRAIT_PICTURE_RATIO = 16f / 9f
+
+/** What stands below the upright picture when the app gives nothing: the title and its line. */
+@Composable
+private fun DefaultDetails(state: PlayerUiState) {
+    val current = state.episodes?.current
+    val title = current?.title ?: state.playback.media?.title.orEmpty()
+    Text(title, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.titleLarge)
+    current?.detail?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
 }
 
 @Composable
 private fun Player(
     state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config: PlayerConfig, slots: PlayerSlots,
     logo: (@Composable () -> Unit)?, modifier: Modifier, initialMenu: Menu?, initialHelp: Boolean, initialEqualizer: Boolean,
+    /** Upright on a phone that turns: the picture is a 16:9 part of the screen, with small controls. */
+    inline: Boolean = false,
 ) {
     val playback = state.playback
     val form = config.formFactor
@@ -460,7 +515,7 @@ private fun Player(
         val small = form == PlayerFormFactor.Tv && card != null
         if (small) Box(Modifier.fillMaxSize().background(Color(0xFF151A21)))
         // Subtitles stand clear of the control bar while it shows.
-        val upright = form == PlayerFormFactor.Phone && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < UPRIGHT_BELOW
+        val upright = form == PlayerFormFactor.Phone && !inline && isUpright(config, LocalWindowInfo.current.containerSize.let { it.width to it.height }, LocalDensity.current)
         // As laid out; the figures stand in only until the controls have been measured once.
         val laidOut = if (upright) maxOf(barMeasured, buttonsMeasured) else barMeasured
         // The controls keep clear of a system bar or cutout below them; the picture does not.
@@ -511,6 +566,7 @@ private fun Player(
                     barHeight = { barMeasured = it }, buttonsHeight = { buttonsMeasured = it },
                     // The badge names the new state for a moment, as after a pinch.
                     fill = fill, setFill = { fill = it; hint = GestureHint.Fill(it); scrollHintAt++; poke() },
+                    inline = inline,
                 ).Controls()
             }
         }

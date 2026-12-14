@@ -1,6 +1,7 @@
 package com.ks.utility.playbackui
 
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Typography
@@ -13,6 +14,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ks.utility.playbackengine.player.PlaybackState
+import com.ks.utility.playbackui.rotation.PlayerRotation
 
 /*
  * The player screen's public API (specs/playback-ui.md): the screen takes an immutable
@@ -66,6 +68,14 @@ public class PlayerConfig(
      * Sound panel does not pause: its modes are judged by ear.
      */
     public val pauseWhilePanelOpen: Boolean = true,
+    /**
+     * Phone only: the player turns (specs/playback-ui.md, "Phone rotation"). Upright, the picture
+     * stands on top in 16:9 with [PlayerSlots.details] below it and a Rotate and a Full screen
+     * button; sideways it fills the screen with a lock button and Exit full screen. The app keeps
+     * the state, feeds every event to [PlayerRotation.handle] and holds the orientation it asks
+     * for. Null: the player is as before (the picture fills the screen, held either way).
+     */
+    public val rotation: PlayerRotation? = null,
 )
 
 /**
@@ -90,6 +100,11 @@ public class PlayerSlots(
     public val artwork: (@Composable (episode: EpisodeItem, modifier: Modifier) -> Unit)? = null,
     /** A key the screen does not use; true when the app handled it. */
     public val onKey: (Key) -> Boolean = { false },
+    /**
+     * Phone, upright ([PlayerConfig.rotation]): what stands below the picture. Without it the screen
+     * writes the title and its line.
+     */
+    public val details: (@Composable ColumnScope.(PlayerUiState) -> Unit)? = null,
 )
 
 /** The app's own look; the screen has none of any app's built in. */
@@ -205,5 +220,9 @@ public sealed interface PlayerEvent {
     public data object UserInput : PlayerEvent
     public data object Close : PlayerEvent
     public data object ToggleFullScreen : PlayerEvent
+    /** Phone: the Rotate button. The app gives it to [PlayerRotation.handle]. */
+    public data object Rotate : PlayerEvent
+    /** Phone, sideways: the lock button. The app gives it to [PlayerRotation.handle]. */
+    public data object ToggleRotationLock : PlayerEvent
     public data object AddSubtitle : PlayerEvent
 }

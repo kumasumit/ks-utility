@@ -125,6 +125,8 @@ internal class ControlsScope(
     /** Whether the picture fills the screen (edges cut off) or shows whole; [setFill] changes it. */
     val fill: Boolean = false,
     val setFill: (Boolean) -> Unit = {},
+    /** Upright on a phone that turns: the controls stand in a 16:9 picture on top of the screen. */
+    val inline: Boolean = false,
 ) {
     fun opener(menu: Menu): Modifier = if (opened == menu) Modifier.focusRequester(openerFocus) else Modifier
 
@@ -338,6 +340,10 @@ private fun ControlsScope.Transport(
 /** A phone narrower than this is held upright. */
 internal val UPRIGHT_BELOW = 600.dp
 
+/** Whether a phone's screen of [size] (pixels, width and height) is held upright: by its shape where the screen turns, else by its width. */
+internal fun isUpright(config: PlayerConfig, size: Pair<Int, Int>, density: androidx.compose.ui.unit.Density): Boolean =
+    if (config.rotation != null) size.second > size.first else with(density) { size.first.toDp() } < UPRIGHT_BELOW
+
 /** Upright: where the play buttons stand above the seek bar, and how much of the bottom the controls then take. */
 private val UPRIGHT_BUTTONS_BOTTOM = 100.dp
 internal val UPRIGHT_CONTROLS_HEIGHT = 180.dp
@@ -354,10 +360,11 @@ private const val CATCH_UP_WAIT_MS = 3_000L
 
 @Composable
 private fun ControlsScope.PhoneControls() {
+    if (inline) return InlineControls()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Held upright, the title has a line of its own under the buttons and the play buttons sit closer.
         val wide = maxWidth
-        val upright = wide < UPRIGHT_BELOW
+        val upright = if (config.rotation != null) maxHeight > maxWidth else wide < UPRIGHT_BELOW
         val name: @Composable (Modifier) -> Unit = { m ->
             Column(m) {
                 if (cover) return@Column
@@ -372,6 +379,8 @@ private fun ControlsScope.PhoneControls() {
             if (upright) Spacer(Modifier.weight(1f)) else name(Modifier.weight(1f).padding(start = 4.dp))
             slots.top(this, state)
             slots.extras(this, state)
+            // Sideways on a phone that turns: keep it sideways until unlocked.
+            if (!upright && config.rotation != null) LockButton()
             // Held upright they have a line of their own below the title.
             if (!upright) PhoneChoices(Modifier.widthIn(max = wide * 0.6f), Alignment.End)
             if (config.speedMenu) {
@@ -397,9 +406,66 @@ private fun ControlsScope.PhoneControls() {
         )
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
             SeekBar(trackHeight = 6, thumb = 18)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 13.text)
-                Text(remainingText(), color = Overlay.soft, fontSize = 13.text)
+                Spacer(Modifier.weight(1f))
+                Text(remainingText(), Modifier.weight(1f, fill = false), color = Overlay.soft, fontSize = 13.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Sideways on a phone that turns: back to the upright screen with the details.
+                if (!upright && config.rotation != null) {
+                    PlayerControlButton(PlayerIcons.ExitFullScreen, stringResource(Res.string.player_exit_full_screen), { send(PlayerEvent.ToggleFullScreen) }, Modifier.probe("exitFullScreen"))
+                }
+            }
+        }
+    }
+}
+
+/** The lock button: keeps the screen sideways (or as it is) until pressed again. */
+@Composable
+private fun ControlsScope.LockButton() {
+    val locked = config.rotation?.locked == true
+    PlayerControlButton(
+        if (locked) PlayerIcons.RotationLocked else PlayerIcons.RotationUnlocked,
+        stringResource(if (locked) Res.string.player_rotation_unlock else Res.string.player_rotation_lock),
+        { send(PlayerEvent.ToggleRotationLock) },
+        Modifier.probe("lock"),
+    )
+}
+
+/**
+ * The controls of the picture on top of an upright phone (16:9, [inline]): back and the title and
+ * the choices at the top, play in the middle, the seek bar below with the Rotate and Full screen buttons.
+ * Every part wraps or shrinks (the title) so nothing is cut off at a large text size.
+ */
+@Composable
+private fun ControlsScope.InlineControls() {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_back), { send(PlayerEvent.Close) })
+            Text(
+                title, Modifier.weight(1f).padding(horizontal = 4.dp), color = Color.White, fontSize = 15.text,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            )
+            slots.top(this, state)
+            slots.extras(this, state)
+            if (config.trackMenus && playback.audioTracks.size > 1) PlayerControlButton(PlayerIcons.Audio, stringResource(Res.string.player_audio), { open(Menu.Audio) })
+            if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })
+            if (config.speedMenu) PlayerControlButton(PlayerIcons.Settings, stringResource(Res.string.player_speed), { open(Menu.Speed) })
+        }
+        Transport(
+            Modifier.align(Alignment.Center), small = 44, smallIcon = 22, large = 52, largeIcon = 26, gap = 14,
+            largeFilled = true, ends = Color.Transparent, seconds = null,
+        )
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(start = 16.dp, end = 4.dp, bottom = 0.dp)) {
+            Box(Modifier.padding(end = 12.dp)) { SeekBar(trackHeight = 5, thumb = 16) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 12.text, maxLines = 1)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "−" + formatPlaybackTime((playback.durationMs - playback.positionMs).coerceAtLeast(0)),
+                    Modifier.weight(1f, fill = false), color = Overlay.soft, fontSize = 12.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                PlayerControlButton(PlayerIcons.Rotate, stringResource(Res.string.player_rotate), { send(PlayerEvent.Rotate) }, Modifier.probe("rotate"))
+                PlayerControlButton(PlayerIcons.FullScreen, stringResource(Res.string.player_full_screen), { send(PlayerEvent.ToggleFullScreen) }, Modifier.probe("fullScreen"))
             }
         }
     }
