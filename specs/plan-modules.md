@@ -99,7 +99,7 @@ The decisions M1 to M7, the rules, and the timing.
 
 - The root project is named `ks-utility-kotlin`, so it does not clash with the `:utility` module's coordinates.
 - The API check is the one built into Kotlin's Gradle plugin (`abiValidation`; `checkKotlinAbi`, `updateKotlinAbi`, files in each module's `api/`), so apps load no further plugin.
-- `.github/workflows/ci.yml` tests what a change touches (`.github/ci-changes.sh`).
+- `.github/workflows/ci.yml` tests what a change touches (`.github/ci-changes.sh`, whose rules are `typescript/tools/ci-changes.mjs`). The dependencies between modules are read from their build files by `typescript/tools/module-graph.mjs`, by edge kind: production (`implementation`/`api` of `project(":x")` or `com.ks:x`, or an `includeBuild` nobody uses otherwise), test (a test configuration or source set, and everything in a `sample-host` folder) and build-tool (`classpath`, an `includeBuild` inside `pluginManagement`). A change runs its own tests and those of every module that needs it by any kind; the standalone builds (playback-engine, playback-ui, media-core, archive-engine, file-engine, file-engine-android) run their own workflows, whose path filters a test keeps equal to the resolved graph (`typescript/test/ciChanges.test.ts`). Documents and scripts run nothing; a path nobody named runs everything (AST-044, `KU-051`).
 
 ## Version history
 

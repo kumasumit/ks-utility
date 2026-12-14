@@ -8,10 +8,10 @@
 //
 // Empty input (e.g. first tag or unknown diff) falls back to ALL_APPS so no app is ever missed.
 
-import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { dependantsOf, edgesAt, edgesAtRev, graphOf, SHIPPED } from "./module-graph.mjs";
 
 export const KOTLIN_APPS = [
   "ks-beam",
@@ -73,55 +73,27 @@ export const MODULE_APPS = {
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/** The graph of the modules `names`, from `read(module, file)` (the text of a build file, or "" when it has none). */
-function buildGraph(names, read) {
-  const graph = new Map();
-  for (const m of names) {
-    const deps = new Set();
-    const text = ["settings.gradle.kts", "build.gradle.kts"]
-      .map((f) => read(m, f))
-      .join("\n")
-      .replace(/^\s*\/\/.*$/gm, ""); // comments name modules too
-    for (const x of text.matchAll(/includeBuild\(\s*"\.\.\/([\w.-]+)"\s*\)/g)) if (names.includes(x[1])) deps.add(x[1]);
-    for (const x of text.matchAll(/"com\.ks:([\w.-]+)"/g)) if (names.includes(x[1])) deps.add(x[1]);
-    deps.delete(m);
-    graph.set(m, deps);
-  }
-  return graph;
-}
-
 /**
- * The dependencies between the standalone Kotlin builds under `root`/kotlin, read from their build
- * files: `includeBuild("../name")` in a settings.gradle.kts and `"com.ks:name"` in a build.gradle.kts.
- * Returns a Map from each module to the set of modules it depends on.
+ * The dependencies between the standalone Kotlin builds under `root`/kotlin (those an app includes), read
+ * from their build files by typescript/tools/module-graph.mjs: what one ships through another, as
+ * production and build-tool edges. A module needed only by another's tests does not carry a change to the
+ * apps. Returns a Map from each module to the set of standalone modules it needs.
  */
-export function moduleGraph(root = REPO_ROOT) {
-  const base = join(root, "kotlin");
-  if (!existsSync(base)) return new Map();
-  const names = readdirSync(base, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && existsSync(join(base, d.name, "settings.gradle.kts")))
-    .map((d) => d.name);
-  return buildGraph(names, (m, f) => (existsSync(join(base, m, f)) ? readFileSync(join(base, m, f), "utf8") : ""));
+export function moduleGraph(root = REPO_ROOT, kinds = SHIPPED) {
+  return standaloneGraph(edgesAt(root), kinds);
 }
 
-/** The same graph as it stands at a git revision (a tag), read with git, so a historical tag is judged by its own build files. */
-export function moduleGraphAtRev(cwd, rev) {
-  const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 1 << 26 });
-  const files = git("ls-tree", "-r", "--name-only", rev, "--", "kotlin").stdout.split("\n").filter(Boolean);
-  const names = files.map((f) => /^kotlin\/([\w.-]+)\/settings\.gradle\.kts$/.exec(f)?.[1]).filter(Boolean);
-  return buildGraph(names, (m, f) => (files.includes(`kotlin/${m}/${f}`) ? git("show", `${rev}:kotlin/${m}/${f}`).stdout : ""));
+/** The same graph as it stands at a git revision (a tag), so a historical tag is judged by its own build files. */
+export function moduleGraphAtRev(cwd, rev, kinds = SHIPPED) {
+  return standaloneGraph(edgesAtRev(cwd, rev), kinds);
 }
 
-/** Every module that depends on `module`, directly or through others. */
-export function dependants(module, graph) {
-  const found = new Set();
-  const queue = [module];
-  while (queue.length) {
-    const cur = queue.pop();
-    for (const [m, deps] of graph) if (deps.has(cur) && !found.has(m)) { found.add(m); queue.push(m); }
-  }
-  return found;
+function standaloneGraph(edges, kinds) {
+  const only = edges.standalone;
+  return new Map([...graphOf(edges, kinds)].filter(([m]) => only.has(m)).map(([m, deps]) => [m, new Set([...deps].filter((d) => only.has(d)))]));
 }
+
+export const dependants = dependantsOf;
 
 /** The apps a change in one standalone module affects: its own and those of every module that needs it. */
 export function appsForModule(module, graph) {
