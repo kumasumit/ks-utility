@@ -15,6 +15,7 @@
 //! - [`app_update`]: is a newer version of the app out, and which file installs it (no network).
 //! - [`sha256`]: SHA-256, to check a download against its published checksum.
 //! - [`theme`]: the System, Light and Dark choice (mode only).
+//! - `media` (feature `media`): probe a media file, merge video and audio, TS to MP4 (clean room).
 
 #![forbid(unsafe_code)]
 
@@ -25,6 +26,8 @@ pub mod content_disposition;
 pub mod content_range;
 pub mod file_name;
 pub mod http_date;
+#[cfg(feature = "media")]
+pub mod media;
 pub mod media_type;
 pub mod message;
 pub mod ranges;

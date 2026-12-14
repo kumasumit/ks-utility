@@ -16,3 +16,6 @@ ed25519-dalek = { version = "=2.2.0", default-features = false, optional = true 
 [features]
 default = []
 signed-update = ["dep:ed25519-dalek"]
+# The clean-room media module (specs/plan-media-engine.md, phase 1): probe, merge, TS to MP4.
+# Standard library only: the feature adds no dependency.
+media = []
