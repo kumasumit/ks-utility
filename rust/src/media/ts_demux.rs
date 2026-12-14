@@ -202,9 +202,20 @@ impl Packets {
         let pitch = self.framing.pitch;
         let sync_at = self.framing.sync_at as usize;
         loop {
-            let unit = r.peek(self.pos, pitch as usize)?;
+            // The unit and the next unit's sync byte: a sync byte must repeat at the pitch (or
+            // the source end there), so a stray 0x47 in garbage is not taken for a packet.
+            let unit = r.peek(self.pos, pitch as usize + sync_at + 1)?;
             if (unit.len() as u64) < pitch {
                 return Ok(None);
+            }
+            let next_ok = unit.get(pitch as usize + sync_at).is_none_or(|&b| b == SYNC);
+            // With nothing valid after it, an unconfirmed packet is taken: it is the last.
+            if unit.get(sync_at) == Some(&SYNC)
+                && !next_ok
+                && let Some(p) = self.resync(r)?
+            {
+                self.pos = p;
+                continue;
             }
             if unit.get(sync_at) == Some(&SYNC) {
                 let mut p = [0u8; PACKET];
@@ -1721,3 +1732,899 @@ impl Demuxer for TsDemuxer {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    use super::*;
+    use crate::media::demux::MuxedTrack;
+    use crate::media::mp4_demux::tests::{Json, Rng, VecSource, all_packets, baseline, fixtures, open_fixture, open_path};
+    use crate::media::mp4_mux;
+
+    const FIXTURE: &str = "ts-h264-aac.ts";
+
+    fn fixture(name: &str) -> Vec<u8> {
+        fs::read(fixtures().join(name)).unwrap()
+    }
+
+    fn open_bytes(bytes: Vec<u8>) -> MResult<TsDemuxer> {
+        TsDemuxer::open(Box::new(VecSource(bytes)), MediaLimits::DEFAULT)
+    }
+
+    fn read_all(bytes: Vec<u8>) -> (Vec<DemuxTrack>, Vec<Packet>) {
+        let mut d = open_bytes(bytes).unwrap_or_else(|e| panic!("{e}"));
+        let packets = all_packets(&mut d).unwrap();
+        (d.tracks().to_vec(), packets)
+    }
+
+    fn of_track(packets: &[Packet], track: usize) -> Vec<&Packet> {
+        packets.iter().filter(|p| p.track == track).collect()
+    }
+
+    /// A file under the temporary folder, removed when dropped (also when a test fails).
+    struct Temp(PathBuf);
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    impl AsRef<Path> for Temp {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl std::ops::Deref for Temp {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    fn scratch(name: &str) -> Temp {
+        Temp(std::env::temp_dir().join(format!("ks-ts-demux-{}-{name}", std::process::id())))
+    }
+
+    // ----- A small transport stream writer for the synthetic inputs (our own code) -----
+
+    #[derive(Default)]
+    struct TsWriter {
+        out: Vec<u8>,
+        cc: HashMap<u16, u8>,
+    }
+
+    fn ts_field(t: i64, prefix: u8) -> [u8; 5] {
+        let t = t.rem_euclid(WRAP);
+        [
+            (prefix << 4) | (((t >> 29) & 0x0E) as u8) | 1,
+            (t >> 22) as u8,
+            (((t >> 14) & 0xFE) as u8) | 1,
+            (t >> 7) as u8,
+            (((t << 1) & 0xFE) as u8) | 1,
+        ]
+    }
+
+    impl TsWriter {
+        /// `data` in packets of `pid`, the first with payload_unit_start_indicator, the last
+        /// filled with adaptation-field stuffing.
+        fn packets(&mut self, pid: u16, data: &[u8]) {
+            let mut at = 0;
+            let mut first = true;
+            while at < data.len() || first {
+                let n = (data.len() - at).min(184);
+                let cc = self.cc.entry(pid).or_insert(0);
+                let c = *cc;
+                *cc = (c + 1) & 15;
+                let mut p = vec![SYNC, (if first { 0x40 } else { 0 }) | (pid >> 8) as u8, pid as u8];
+                if n == 184 {
+                    p.push(0x10 | c);
+                } else {
+                    p.push(0x30 | c);
+                    let af = 183 - n;
+                    p.push(af as u8);
+                    if af > 0 {
+                        p.push(0);
+                        p.extend(std::iter::repeat_n(0xFF, af - 1));
+                    }
+                }
+                p.extend_from_slice(&data[at..at + n]);
+                assert_eq!(p.len(), PACKET);
+                self.out.extend(p);
+                at += n;
+                first = false;
+            }
+        }
+
+        fn section(&mut self, pid: u16, body: &[u8]) {
+            let mut s = body.to_vec();
+            let crc = crc32(&s);
+            s.extend(crc.to_be_bytes());
+            let mut d = vec![0u8];
+            d.extend(s);
+            self.packets(pid, &d);
+        }
+
+        fn pat(&mut self, pmt_pid: u16) {
+            self.section(0, &[0x00, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xE0 | (pmt_pid >> 8) as u8, pmt_pid as u8]);
+        }
+
+        /// (stream_type, PID, ES descriptors).
+        fn pmt(&mut self, pmt_pid: u16, streams: &[(u8, u16, Vec<u8>)]) {
+            let mut loops = Vec::new();
+            for (st, pid, desc) in streams {
+                loops.extend([*st, 0xE0 | (pid >> 8) as u8, *pid as u8, 0xF0 | (desc.len() >> 8) as u8, desc.len() as u8]);
+                loops.extend(desc);
+            }
+            let len = 9 + loops.len() + 4;
+            let pcr = streams.first().map_or(0x1FFF, |s| s.1);
+            let mut body = vec![0x02, 0xB0 | (len >> 8) as u8, len as u8, 0, 1, 0xC1, 0, 0, 0xE0 | (pcr >> 8) as u8, pcr as u8, 0xF0, 0];
+            body.extend(loops);
+            self.section(pmt_pid, &body);
+        }
+
+        fn pes(&mut self, pid: u16, stream_id: u8, pts: Option<i64>, dts: Option<i64>, data: &[u8], bounded: bool) {
+            let mut header = Vec::new();
+            match (pts, dts) {
+                (Some(p), Some(d)) => {
+                    header.extend(ts_field(p, 3));
+                    header.extend(ts_field(d, 1));
+                }
+                (Some(p), None) => header.extend(ts_field(p, 2)),
+                _ => {}
+            }
+            let flags = match (pts, dts) {
+                (Some(_), Some(_)) => 0xC0,
+                (Some(_), None) => 0x80,
+                _ => 0,
+            };
+            let len = if bounded { 3 + header.len() + data.len() } else { 0 };
+            let mut pes = vec![0, 0, 1, stream_id, (len >> 8) as u8, len as u8, 0x80, flags, header.len() as u8];
+            pes.extend(header);
+            pes.extend_from_slice(data);
+            self.packets(pid, &pes);
+        }
+    }
+
+    fn adts_header(asc: &[u8], payload: usize) -> [u8; 7] {
+        let aot = asc[0] >> 3;
+        let sf = ((asc[0] & 7) << 1) | (asc[1] >> 7);
+        let ch = (asc[1] >> 3) & 0x0F;
+        let len = payload + 7;
+        [
+            0xFF,
+            0xF1,
+            ((aot - 1) << 6) | (sf << 2) | (ch >> 2),
+            ((ch & 3) << 6) | ((len >> 11) & 3) as u8,
+            (len >> 3) as u8,
+            (((len & 7) << 5) as u8) | 0x1F,
+            0xFC,
+        ]
+    }
+
+    /// The parameter sets in an `avcC` or `hvcC` record (layout as SOURCES-ts.md records).
+    fn record_sets(config: &CodecConfig) -> Vec<(u8, Vec<u8>)> {
+        let mut out = Vec::new();
+        match config {
+            CodecConfig::Avc(b) => {
+                let mut at = 6;
+                for count in [b[5] & 31] {
+                    for _ in 0..count {
+                        let n = u16::from_be_bytes([b[at], b[at + 1]]) as usize;
+                        out.push((7, b[at + 2..at + 2 + n].to_vec()));
+                        at += 2 + n;
+                    }
+                }
+                let count = b[at];
+                at += 1;
+                for _ in 0..count {
+                    let n = u16::from_be_bytes([b[at], b[at + 1]]) as usize;
+                    out.push((8, b[at + 2..at + 2 + n].to_vec()));
+                    at += 2 + n;
+                }
+            }
+            CodecConfig::Hevc(b) => {
+                let mut at = 23;
+                for _ in 0..b[22] {
+                    let kind = b[at] & 0x3F;
+                    let count = u16::from_be_bytes([b[at + 1], b[at + 2]]);
+                    at += 3;
+                    for _ in 0..count {
+                        let n = u16::from_be_bytes([b[at], b[at + 1]]) as usize;
+                        out.push((kind, b[at + 2..at + 2 + n].to_vec()));
+                        at += 2 + n;
+                    }
+                }
+            }
+            other => panic!("not a video record: {other:?}"),
+        }
+        out
+    }
+
+    /// An MP4 fixture's H.264 or H.265 video and AAC audio rewritten as a transport stream the
+    /// way a segmenter writes it (AUD, parameter sets before keyframes, ADTS), times moved by
+    /// `offset` (90 kHz).
+    fn ts_from_mp4(name: &str, offset: i64) -> Vec<u8> {
+        let mut d = open_fixture(name);
+        let tracks = d.tracks().to_vec();
+        let packets = all_packets(&mut d).unwrap();
+        let mut w = TsWriter::default();
+        let mut streams = Vec::new();
+        for (i, t) in tracks.iter().enumerate() {
+            let pid = 0x100 + i as u16;
+            match &t.config {
+                CodecConfig::Avc(_) => streams.push((0x1B, pid, Vec::new())),
+                CodecConfig::Hevc(_) => streams.push((0x24, pid, Vec::new())),
+                CodecConfig::Aac(_) => streams.push((0x0F, pid, vec![0x0A, 4, b'h', b'i', b'n', 0])),
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+        w.pat(0x1000);
+        w.pmt(0x1000, &streams);
+        /// (sort key, track, pts, dts, elementary stream bytes).
+        type Unit = (i64, usize, Option<i64>, Option<i64>, Vec<u8>);
+        let mut units: Vec<Unit> = Vec::new();
+        for p in &packets {
+            let t = &tracks[p.track];
+            let to90 = |v: i64| offset + v * CLOCK / t.timescale as i64;
+            match &t.config {
+                CodecConfig::Avc(_) | CodecConfig::Hevc(_) => {
+                    let hevc = matches!(t.config, CodecConfig::Hevc(_));
+                    let mut es: Vec<u8> = if hevc { vec![0, 0, 0, 1, 0x46, 0x01, 0x50] } else { vec![0, 0, 0, 1, 0x09, 0xF0] };
+                    if p.keyframe {
+                        for (_, n) in record_sets(&t.config).into_iter().filter(|(k, _)| matches!(k, 7 | 8 | 32..=34)) {
+                            es.extend([0, 0, 0, 1]);
+                            es.extend(n);
+                        }
+                    }
+                    let mut at = 0;
+                    while at + 4 <= p.data.len() {
+                        let n = u32::from_be_bytes(p.data[at..at + 4].try_into().unwrap()) as usize;
+                        es.extend([0, 0, 1]);
+                        es.extend(&p.data[at + 4..at + 4 + n]);
+                        at += 4 + n;
+                    }
+                    let (pts, dts) = (to90(p.pts), to90(p.dts));
+                    units.push((dts, p.track, Some(pts), (dts != pts).then_some(dts), es));
+                }
+                CodecConfig::Aac(asc) => {
+                    let mut es = adts_header(asc, p.data.len()).to_vec();
+                    es.extend(&p.data);
+                    units.push((to90(p.pts), p.track, Some(to90(p.pts)), None, es));
+                }
+                _ => unreachable!(),
+            }
+        }
+        units.sort_by_key(|u| u.0);
+        for (_, track, pts, dts, es) in units {
+            let video = tracks[track].kind == TrackType::Video;
+            w.pes(0x100 + track as u16, if video { 0xE0 } else { 0xC0 }, pts, dts, &es, !video);
+        }
+        w.out
+    }
+
+    // ----- (a) The committed fixture against its baseline and its MP4 twin -----
+
+    #[test]
+    fn reads_the_fixture_like_its_baseline() {
+        let (tracks, packets) = read_all(fixture(FIXTURE));
+        let base = baseline(FIXTURE);
+        let expected = base.get("tracks").unwrap().arr();
+        assert_eq!(tracks.len(), expected.len());
+        let video = &tracks[0];
+        assert_eq!((video.kind, video.codec, video.timescale), (TrackType::Video, CodecId::H264, 90_000));
+        assert_eq!((video.width, video.height), (128, 96));
+        let audio = &tracks[1];
+        assert_eq!((audio.kind, audio.codec, audio.sample_rate, audio.channels), (TrackType::Audio, CodecId::Aac, 44_100, 2));
+        assert_eq!(audio.timescale, 44_100);
+        for (k, e) in expected.iter().enumerate() {
+            let got = of_track(&packets, k);
+            let count = e.get("packetCount").and_then(Json::num).unwrap() as usize;
+            let keys = e.get("keyframeCount").and_then(Json::num).unwrap() as usize;
+            assert_eq!(got.len(), count, "track {k}: packets");
+            assert_eq!(got.iter().filter(|p| p.keyframe).count(), keys, "track {k}: keyframes");
+        }
+        // ffprobe counts the ADTS headers in the audio payload; we strip them (7 octets each).
+        let aac_bytes: usize = of_track(&packets, 1).iter().map(|p| p.data.len() + 7).sum();
+        assert_eq!(aac_bytes as f64, expected[1].get("payloadBytes").and_then(Json::num).unwrap());
+        // Start alignment: the baseline's per-track start times, relative to the earliest.
+        let start = |k: usize| expected[k].get("startTimeUs").and_then(Json::num).unwrap() as i64;
+        let first = |k: usize| of_track(&packets, k)[0].pts * 1_000_000 / tracks[k].timescale as i64;
+        assert_eq!(first(1), 0);
+        assert!((first(0) - (start(0) - start(1))).abs() <= 12, "video starts {} us after audio", first(0));
+        for k in 0..2 {
+            let t = of_track(&packets, k);
+            assert!(t.windows(2).all(|w| w[1].dts > w[0].dts), "track {k}: dts increase");
+        }
+        let audio_packets = of_track(&packets, 1);
+        assert!(audio_packets.windows(2).all(|w| w[1].pts - w[0].pts == 1024));
+        assert!(audio_packets.iter().all(|p| p.duration == Some(1024)));
+    }
+
+    #[test]
+    fn configs_and_samples_equal_the_mp4_twin() {
+        let (tracks, packets) = read_all(fixture(FIXTURE));
+        let mut twin = open_fixture("mp4-h264-aac-faststart.mp4");
+        let twin_tracks = twin.tracks().to_vec();
+        let twin_packets = all_packets(&mut twin).unwrap();
+        let tv = twin_tracks.iter().position(|t| t.kind == TrackType::Video).unwrap();
+        let ta = twin_tracks.iter().position(|t| t.kind == TrackType::Audio).unwrap();
+        // The avcC built from the in-band SPS and PPS is the encoder's own, byte for byte.
+        assert_eq!(tracks[0].config, twin_tracks[tv].config);
+        // The AudioSpecificConfig: the MP4's has 3 more octets (sync extension 0x2B7, SBR not
+        // present), which ADTS cannot carry; the 2 octets ADTS gives are equal.
+        let (CodecConfig::Aac(ours), CodecConfig::Aac(theirs)) = (&tracks[1].config, &twin_tracks[ta].config) else { panic!() };
+        assert_eq!(ours.as_slice(), &[0x12, 0x10]);
+        assert_eq!(ours.as_slice(), &theirs[..2]);
+        // Same encoder: the access units equal the MP4's samples once AUDs and the repeated
+        // SPS/PPS are left out; the AAC frames equal its samples too.
+        for (k, t) in [(0, tv), (1, ta)] {
+            let ours = of_track(&packets, k);
+            let theirs = of_track(&twin_packets, t);
+            assert_eq!(ours.len(), theirs.len());
+            for (a, b) in ours.iter().zip(&theirs) {
+                assert_eq!(a.data, b.data, "track {k}");
+                assert_eq!(a.keyframe, b.keyframe, "track {k}");
+            }
+        }
+    }
+
+    // ----- (b) End to end with the MP4 writer, and the ffprobe/ffmpeg oracle -----
+
+    fn remux(bytes: Vec<u8>, name: &str) -> (Temp, Vec<MuxedTrack>) {
+        let d = open_bytes(bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mut inputs: Vec<Box<dyn Demuxer>> = vec![Box::new(d)];
+        let out = scratch(name);
+        let muxed = mp4_mux::write(&mut inputs, &out, &MediaLimits::DEFAULT).unwrap_or_else(|e| panic!("{name}: {e}"));
+        (out, muxed)
+    }
+
+    fn have(tool: &str) -> bool {
+        Command::new(tool).arg("-version").output().is_ok_and(|o| o.status.success())
+    }
+
+    /// ffprobe and ffmpeg run as programs, when installed: the streams, their frame counts, and
+    /// a full decode with no error.
+    fn oracle(out: &Path, muxed: &[MuxedTrack], names: &[&str]) {
+        if !have("ffprobe") || !have("ffmpeg") {
+            eprintln!("ffprobe/ffmpeg not found: oracle skipped");
+            return;
+        }
+        let probe = Command::new("ffprobe").args(["-v", "error", "-show_streams", "-of", "json"]).arg(out).output().unwrap();
+        assert!(probe.status.success() && probe.stderr.is_empty(), "ffprobe: {}", String::from_utf8_lossy(&probe.stderr));
+        let json = Json::parse(&String::from_utf8_lossy(&probe.stdout));
+        let streams = json.get("streams").unwrap().arr();
+        assert_eq!(streams.len(), muxed.len());
+        for ((s, m), name) in streams.iter().zip(muxed).zip(names) {
+            assert_eq!(s.get("codec_name").and_then(Json::str), Some(*name));
+            let frames: u64 = s.get("nb_frames").and_then(Json::str).unwrap().parse().unwrap();
+            assert_eq!(frames, m.packets, "{name}: nb_frames");
+        }
+        let decode = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(out).args(["-f", "null", "-"]).output().unwrap();
+        assert!(decode.status.success() && decode.stderr.is_empty(), "ffmpeg: {}", String::from_utf8_lossy(&decode.stderr));
+    }
+
+    /// The first presentation time of each track of an MP4 we wrote, in seconds.
+    fn starts(path: &Path) -> Vec<f64> {
+        let mut d = open_path(path).unwrap();
+        let tracks = d.tracks().to_vec();
+        let packets = all_packets(&mut d).unwrap();
+        (0..tracks.len())
+            .map(|k| {
+                let first = of_track(&packets, k).iter().map(|p| p.pts).min().unwrap();
+                first as f64 / tracks[k].timescale as f64
+            })
+            .collect()
+    }
+
+    #[test]
+    fn remuxes_the_fixture_to_mp4() {
+        let (tracks, packets) = read_all(fixture(FIXTURE));
+        let (out, muxed) = remux(fixture(FIXTURE), "fixture.mp4");
+        assert_eq!(muxed.len(), 2);
+        let mut d = open_path(&out).unwrap();
+        let back = all_packets(&mut d).unwrap();
+        assert_eq!(d.tracks().len(), 2);
+        for k in 0..2 {
+            let (a, b) = (of_track(&packets, k), of_track(&back, k));
+            assert_eq!(a.len(), b.len());
+            assert_eq!(muxed[k].packets as usize, a.len());
+            for (x, y) in a.iter().zip(&b) {
+                assert_eq!((&x.data, x.keyframe), (&y.data, y.keyframe));
+            }
+            assert_eq!(d.tracks()[k].config, tracks[k].config);
+        }
+        // A/V start alignment survives: video starts 1024 samples (the AAC priming in the TS
+        // timeline) after audio.
+        let s = starts(&out);
+        assert!(s[1].abs() < 1e-6, "audio starts at {}", s[1]);
+        assert!((s[0] - 1024.0 / 44_100.0).abs() < 0.001, "video starts at {}", s[0]);
+        oracle(&out, &muxed, &["h264", "aac"]);
+    }
+
+    #[test]
+    fn hevc_with_bframes_and_hvcc() {
+        // H.265 from our MP4 fixture, written as TS by our own test writer.
+        let ts = ts_from_mp4("mp4-hevc-aac.mp4", 900_000);
+        let (tracks, packets) = read_all(ts.clone());
+        let mut twin = open_fixture("mp4-hevc-aac.mp4");
+        let twin_tracks = twin.tracks().to_vec();
+        let twin_packets = all_packets(&mut twin).unwrap();
+        assert_eq!(tracks[0].codec, CodecId::Hevc);
+        assert_eq!((tracks[0].width, tracks[0].height), (twin_tracks[0].width, twin_tracks[0].height));
+        assert_eq!(tracks[1].language.as_deref(), Some("hin"));
+        let (CodecConfig::Hevc(ours), CodecConfig::Hevc(theirs)) = (&tracks[0].config, &twin_tracks[0].config) else { panic!() };
+        // The record's fixed part equals the encoder's; its arrays hold the same VPS, SPS and
+        // PPS (the encoder's record also carries an SEI array, which TS carries in-band).
+        assert_eq!(ours[..22], theirs[..22]);
+        let sets = |c: &CodecConfig| record_sets(c).into_iter().filter(|(t, _)| (32..=34).contains(t)).collect::<Vec<_>>();
+        assert_eq!(record_sets(&tracks[0].config), sets(&twin_tracks[0].config));
+        assert_eq!(ours[22], 3);
+        for k in 0..2 {
+            let (a, b) = (of_track(&packets, k), of_track(&twin_packets, k));
+            assert_eq!(a.len(), b.len(), "track {k}");
+            for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+                assert!(x.data == y.data, "track {k} packet {i}: {} against {} octets", x.data.len(), y.data.len());
+                assert_eq!(x.keyframe, y.keyframe, "track {k}");
+            }
+        }
+        let (out, muxed) = remux(ts, "hevc.mp4");
+        oracle(&out, &muxed, &["hevc", "aac"]);
+    }
+
+    #[test]
+    fn h264_bframes_keep_their_composition_offsets() {
+        let name = "mp4-h264-bframes-editlist.mp4";
+        let (tracks, packets) = read_all(ts_from_mp4(name, 0));
+        let mut twin = open_fixture(name);
+        let twin_tracks = twin.tracks().to_vec();
+        let twin_packets = all_packets(&mut twin).unwrap();
+        let tv = twin_tracks.iter().position(|t| t.kind == TrackType::Video).unwrap();
+        let ours = of_track(&packets, 0);
+        let theirs = of_track(&twin_packets, tv);
+        assert_eq!(ours.len(), theirs.len());
+        let scale = twin_tracks[tv].timescale as f64;
+        for (a, b) in ours.iter().zip(&theirs) {
+            assert_eq!(a.data, b.data);
+            let ours_offset = (a.pts - a.dts) as f64 / 90_000.0;
+            let theirs_offset = (b.pts - b.dts) as f64 / scale;
+            assert!((ours_offset - theirs_offset).abs() < 2.0 / 90_000.0);
+        }
+        assert!(ours.iter().any(|p| p.pts != p.dts));
+        assert_eq!(tracks[0].config, twin_tracks[tv].config);
+        let (out, muxed) = remux(ts_from_mp4(name, 0), "bframes.mp4");
+        oracle(&out, &muxed, &["h264", "aac"]);
+    }
+
+    // ----- (c) The 33-bit wrap -----
+
+    /// The fixture with every PTS and DTS moved by `shift` (mod 2^33).
+    fn shift_times(bytes: &[u8], shift: i64) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        for p in out.as_chunks_mut::<PACKET>().0 {
+            if p[1] & 0x40 == 0 || p[3] & 0x10 == 0 {
+                continue;
+            }
+            let off = if p[3] & 0x20 != 0 { 5 + p[4] as usize } else { 4 };
+            let pes = &mut p[off..];
+            if pes.len() < 19 || pes[0..3] != [0, 0, 1] || pes[3] < 0xBD {
+                continue;
+            }
+            let flags = pes[7] >> 6;
+            if flags & 2 != 0 {
+                let t = timestamp(&pes[9..14]) + shift;
+                pes[9..14].copy_from_slice(&ts_field(t, if flags == 3 { 3 } else { 2 }));
+            }
+            if flags == 3 {
+                let t = timestamp(&pes[14..19]) + shift;
+                pes[14..19].copy_from_slice(&ts_field(t, 1));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn timestamps_cross_the_33_bit_wrap() {
+        let original = fixture(FIXTURE);
+        let (_, want) = read_all(original.clone());
+        // The first audio PTS is 1.4 s (126000); put it half a second before the wrap.
+        let shifted = shift_times(&original, WRAP - 126_000 - 45_000);
+        assert_ne!(shifted, original);
+        let (_, got) = read_all(shifted);
+        assert_eq!(got, want);
+        for k in 0..2 {
+            assert!(of_track(&got, k).windows(2).all(|w| w[1].dts > w[0].dts));
+        }
+        // And on a longer synthetic stream that starts 0.2 s before the wrap.
+        let (_, wrapped) = read_all(ts_from_mp4("mp4-h264-aac-faststart.mp4", WRAP - 18_000));
+        let (_, plain) = read_all(ts_from_mp4("mp4-h264-aac-faststart.mp4", 0));
+        assert_eq!(wrapped, plain);
+    }
+
+    // ----- AC-3 and E-AC-3 (synthetic sync frames; only headers matter to a remux) -----
+
+    fn ac3_frame(fscod: u8, code: usize, acmod: u8, lfe: bool, mark: u8) -> Vec<u8> {
+        let words = AC3_WORDS[code][2 - fscod as usize] as usize;
+        let mut f = vec![0u8; words * 2];
+        let mut w = BitWriter::default();
+        w.put(0x0B77, 16);
+        w.put(0, 16);
+        w.put(fscod as u32, 2);
+        w.put(code as u32, 6);
+        w.put(8, 5); // bsid
+        w.put(0, 3); // bsmod
+        w.put(acmod as u32, 3);
+        if acmod & 1 != 0 && acmod != 1 {
+            w.put(0, 2);
+        }
+        if acmod & 4 != 0 {
+            w.put(0, 2);
+        }
+        if acmod == 2 {
+            w.put(0, 2);
+        }
+        w.put(lfe as u32, 1);
+        let head = w.finish();
+        f[..head.len()].copy_from_slice(&head);
+        f[20] = mark;
+        f
+    }
+
+    fn eac3_frame(strmtyp: u8, frmsiz: u32, acmod: u8, lfe: bool, chanmap: Option<u16>, bsmod: u8) -> Vec<u8> {
+        let mut w = BitWriter::default();
+        w.put(0x0B77, 16);
+        w.put(strmtyp as u32, 2);
+        w.put(0, 3); // substreamid
+        w.put(frmsiz, 11);
+        w.put(0, 2); // fscod: 48 kHz
+        w.put(3, 2); // numblkscod: 6 blocks
+        w.put(acmod as u32, 3);
+        w.put(lfe as u32, 1);
+        w.put(16, 5); // bsid
+        w.put(31, 5); // dialnorm
+        w.put(0, 1); // compre
+        if strmtyp == 1 {
+            w.put(chanmap.is_some() as u32, 1);
+            if let Some(m) = chanmap {
+                w.put(m as u32, 16);
+            }
+        }
+        w.put(0, 1); // mixmdate
+        w.put(1, 1); // infomdate
+        w.put(bsmod as u32, 3);
+        let mut f = w.finish();
+        f.resize((frmsiz as usize + 1) * 2, 0);
+        f
+    }
+
+    /// One audio stream: the frames' bytes cut into PES of `chunk` octets, each PES with the
+    /// time of the first frame that starts in it (none when no frame starts in it).
+    fn audio_ts(stream_type: u8, descriptors: Vec<u8>, frames: &[Vec<u8>], samples: i64, chunk: usize) -> Vec<u8> {
+        let mut w = TsWriter::default();
+        w.pat(0x1000);
+        w.pmt(0x1000, &[(stream_type, 0x101, descriptors)]);
+        let mut starts = Vec::new();
+        let mut all = Vec::new();
+        for f in frames {
+            starts.push(all.len());
+            all.extend_from_slice(f);
+        }
+        for (k, piece) in all.chunks(chunk).enumerate() {
+            let (from, to) = (k * chunk, k * chunk + piece.len());
+            let pts = starts.iter().position(|&s| s >= from && s < to).map(|i| 90_000 + i as i64 * samples * 90_000 / 48_000);
+            w.pes(0x101, 0xBD, pts, None, piece, true);
+        }
+        w.out
+    }
+
+    #[test]
+    fn ac3_frames_split_across_pes() {
+        let frames: Vec<Vec<u8>> = (0..10).map(|i| ac3_frame(0, 18, 7, true, i)).collect(); // 160 kbit/s, 5.1
+        for (st, desc) in [(0x81, Vec::new()), (0x06, vec![0x05, 4, b'A', b'C', b'-', b'3']), (0x06, vec![0x6A, 1, 0])] {
+            let (tracks, packets) = read_all(audio_ts(st, desc, &frames, 1536, 1000));
+            assert_eq!(tracks.len(), 1);
+            let t = &tracks[0];
+            assert_eq!((t.codec, &t.config, t.sample_rate, t.channels, t.timescale), (CodecId::Ac3, &CodecConfig::Ac3(None), 48_000, 6, 48_000));
+            assert_eq!(packets.len(), 10);
+            for (i, p) in packets.iter().enumerate() {
+                assert_eq!(p.data, frames[i]);
+                assert_eq!((p.pts, p.dts, p.duration, p.keyframe), (i as i64 * 1536, i as i64 * 1536, Some(1536), true));
+            }
+        }
+        // The frame size table at the other rates (Table 4.13): 44.1 kHz pads odd codes.
+        assert_eq!(sync_frame(&ac3_frame(1, 19, 2, false, 0)).unwrap().length, 349 * 2);
+        assert_eq!(sync_frame(&ac3_frame(2, 37, 1, false, 0)).unwrap().length, 1920 * 2);
+        let (out, muxed) = remux(audio_ts(0x81, Vec::new(), &frames, 1536, 1000), "ac3.mp4");
+        let back = open_path(&out).unwrap();
+        assert!(matches!(&back.tracks()[0].config, CodecConfig::Ac3(Some(d)) if d.len() == 3));
+        assert_eq!(muxed[0].packets, 10);
+    }
+
+    #[test]
+    fn eac3_access_units_and_dec3() {
+        // 5.1 independent substream plus a dependent one carrying Lrs/Rrs: 7.1.
+        let mut frames = Vec::new();
+        let mut units = Vec::new();
+        for _ in 0..6 {
+            let ind = eac3_frame(0, 767, 7, true, None, 2);
+            let dep = eac3_frame(1, 255, 2, false, Some(0x0200), 0);
+            units.push([ind.clone(), dep.clone()].concat());
+            frames.push(ind);
+            frames.push(dep);
+        }
+        for (st, desc) in [(0x87, Vec::new()), (0x06, vec![0x7A, 1, 0])] {
+            let mut w = TsWriter::default();
+            w.pat(0x1000);
+            w.pmt(0x1000, &[(st, 0x101, desc)]);
+            for (i, u) in units.iter().enumerate() {
+                w.pes(0x101, 0xBD, Some(90_000 + i as i64 * 2880), None, u, true);
+            }
+            let (tracks, packets) = read_all(w.out);
+            let t = &tracks[0];
+            // data_rate 512, one independent substream: fscod 0, bsid 16, bsmod 2, acmod 7,
+            // lfeon 1, one dependent substream with chan_loc Lrs/Rrs (bit 1).
+            assert_eq!(t.config, CodecConfig::Eac3(Some(vec![0x10, 0x00, 0x20, 0x2F, 0x02, 0x02])));
+            assert_eq!((t.codec, t.channels, t.sample_rate), (CodecId::Eac3, 8, 48_000));
+            assert_eq!(packets.len(), 6);
+            for (i, p) in packets.iter().enumerate() {
+                assert_eq!(p.data, units[i]);
+                assert_eq!((p.pts, p.duration), (i as i64 * 1536, Some(1536)));
+            }
+        }
+        let plain = eac3_frame(0, 383, 2, false, None, 0);
+        let (tracks, _) = read_all(audio_ts(0x87, Vec::new(), &[plain.clone(), plain.clone(), plain], 1536, 768));
+        assert_eq!(tracks[0].config, CodecConfig::Eac3(Some(vec![0x06, 0x00, 0x20, 0x04, 0x00])));
+        assert_eq!(tracks[0].channels, 2);
+    }
+
+    // ----- (d) Hostile input -----
+
+    fn read_everything(bytes: Vec<u8>) -> Option<usize> {
+        let mut d = open_bytes(bytes).ok()?;
+        let mut n = 0;
+        while let Ok(Some(_)) = d.next_packet() {
+            n += 1;
+            assert!(n < 1_000_000, "runaway");
+        }
+        Some(n)
+    }
+
+    fn counts(packets: &[Packet]) -> (usize, usize) {
+        (of_track(packets, 0).len(), of_track(packets, 1).len())
+    }
+
+    #[test]
+    fn truncated_streams_fail_or_end_cleanly() {
+        let original = fixture(FIXTURE);
+        assert!(open_bytes(Vec::new()).is_err_and(|e| e.reason == Reason::UnknownFormat));
+        // SDT and PAT only: the PMT is missing.
+        let e = open_bytes(original[..2 * PACKET].to_vec()).err().unwrap();
+        assert_eq!(e.reason, Reason::Malformed);
+        assert_eq!(e.container, ContainerFormat::MpegTs);
+        for cut in [3 * PACKET, 5 * PACKET + 77, original.len() / 2, original.len() - 100] {
+            let n = read_everything(original[..cut].to_vec());
+            assert!(n.is_none_or(|n| n < 57), "cut {cut}: {n:?}");
+        }
+        assert_eq!(read_everything(original.clone()), Some(57));
+    }
+
+    #[test]
+    fn garbage_between_packets_is_skipped() {
+        let original = fixture(FIXTURE);
+        let mut bytes = Vec::new();
+        for (i, p) in original.chunks(PACKET).enumerate() {
+            bytes.extend_from_slice(p);
+            if i % 7 == 3 {
+                // Garbage, with stray sync bytes that do not repeat at the packet pitch.
+                bytes.extend((0..61u8).map(|b| if b % 20 == 0 { SYNC } else { b.wrapping_mul(13) | 1 }));
+            }
+        }
+        let (tracks, packets) = read_all(bytes);
+        let (_, want) = read_all(original.clone());
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(packets, want);
+        // Garbage at the start too.
+        let mut lead = vec![0xA5u8; 1000];
+        lead.extend(&original);
+        assert_eq!(read_all(lead).1, want);
+    }
+
+    #[test]
+    fn m2ts_192_octet_packets() {
+        let original = fixture(FIXTURE);
+        let mut bytes = Vec::new();
+        for (i, p) in original.chunks(PACKET).enumerate() {
+            bytes.extend((i as u32 * 1000).to_be_bytes());
+            bytes.extend_from_slice(p);
+        }
+        let d = open_bytes(bytes.clone()).unwrap();
+        assert_eq!(d.container(), ContainerFormat::M2ts);
+        assert_eq!(read_all(bytes).1, read_all(original).1);
+    }
+
+    #[test]
+    fn continuity_errors_drop_only_the_damaged_pes() {
+        let original = fixture(FIXTURE);
+        let (_, want) = read_all(original.clone());
+        // Leave out one video packet in the middle of a PES (not its first).
+        let packets: Vec<&[u8]> = original.chunks(PACKET).collect();
+        let pid = |p: &[u8]| (((p[1] & 0x1F) as u16) << 8) | p[2] as u16;
+        let victim = packets
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| pid(p) == 0x100 && p[1] & 0x40 == 0)
+            .map(|(i, _)| i)
+            .nth(20)
+            .unwrap();
+        let bytes: Vec<u8> = packets.iter().enumerate().filter(|(i, _)| *i != victim).flat_map(|(_, p)| p.iter().copied()).collect();
+        let (_, got) = read_all(bytes);
+        assert_eq!(counts(&got), (counts(&want).0 - 1, counts(&want).1));
+        // A repeated packet (same continuity_counter) is a duplicate and is ignored.
+        let mut dup = Vec::new();
+        for (i, p) in packets.iter().enumerate() {
+            dup.extend_from_slice(p);
+            if i == victim {
+                dup.extend_from_slice(p);
+            }
+        }
+        assert_eq!(read_all(dup).1, want);
+    }
+
+    #[test]
+    fn program_tables_that_point_nowhere() {
+        // A PAT whose PMT never comes.
+        let mut w = TsWriter::default();
+        w.pat(0x200);
+        w.pes(0x101, 0xC0, Some(0), None, &[1, 2, 3], true);
+        assert_eq!(open_bytes(w.out).err().unwrap().reason, Reason::Malformed);
+        // A PMT whose video PID carries nothing: the stream is left out, the audio stays.
+        let frames: Vec<Vec<u8>> = (0..3).map(|i| ac3_frame(0, 8, 2, false, i)).collect();
+        let mut w = TsWriter::default();
+        w.pat(0x1000);
+        w.pmt(0x1000, &[(0x1B, 0x300, Vec::new()), (0x81, 0x101, Vec::new())]);
+        for (i, f) in frames.iter().enumerate() {
+            w.pes(0x101, 0xBD, Some(i as i64 * 2880), None, f, true);
+        }
+        let (tracks, packets) = read_all(w.out);
+        assert_eq!((tracks.len(), tracks[0].codec, packets.len()), (1, CodecId::Ac3, 3));
+        // Only streams that carry nothing.
+        let mut w = TsWriter::default();
+        w.pat(0x1000);
+        w.pmt(0x1000, &[(0x1B, 0x300, Vec::new())]);
+        assert_eq!(open_bytes(w.out).err().unwrap().reason, Reason::Malformed);
+        // A PMT with a bad CRC is not read.
+        let mut w = TsWriter::default();
+        w.pat(0x1000);
+        w.pmt(0x1000, &[(0x81, 0x101, Vec::new())]);
+        let last = w.out.len() - PACKET;
+        w.out[last + 5 + 12] ^= 0xFF;
+        assert_eq!(open_bytes(w.out).err().unwrap().reason, Reason::Malformed);
+        // Codecs we do not remux are refused, not dropped.
+        let mut w = TsWriter::default();
+        w.pat(0x1000);
+        w.pmt(0x1000, &[(0x03, 0x101, Vec::new())]);
+        assert_eq!(open_bytes(w.out).err().unwrap().reason, Reason::UnsupportedCodec);
+        // Not a transport stream at all.
+        assert_eq!(open_bytes(fixture("mp4-h264-aac.mp4")).err().unwrap().reason, Reason::UnknownFormat);
+    }
+
+    #[test]
+    fn oversized_pes_is_bounded() {
+        let limits = MediaLimits { max_element_bytes: 4096, ..MediaLimits::DEFAULT };
+        let d = TsDemuxer::open(Box::new(VecSource(fixture(FIXTURE))), limits);
+        // The 1765-octet keyframes fit; nothing grows past the bound or panics.
+        let mut d = d.unwrap();
+        assert!(all_packets(&mut d).is_ok());
+        let limits = MediaLimits { max_element_bytes: 1000, ..MediaLimits::DEFAULT };
+        if let Ok(mut d) = TsDemuxer::open(Box::new(VecSource(fixture(FIXTURE))), limits) {
+            let p = all_packets(&mut d).unwrap();
+            assert!(p.iter().all(|p| p.data.len() <= 1000));
+        }
+    }
+
+    #[test]
+    fn truncations_and_bit_flips_never_panic() {
+        let inputs = [fixture(FIXTURE), ts_from_mp4("mp4-hevc-aac.mp4", 0)];
+        let rounds = std::env::var("KS_TS_FUZZ_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(300);
+        for original in inputs {
+            let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ original.len() as u64);
+            for i in 0..rounds {
+                let mut bytes = original.clone();
+                if i % 3 == 0 {
+                    bytes.truncate((rng.next() % original.len() as u64) as usize);
+                } else {
+                    let span = if i % 3 == 1 { (6 * PACKET).min(bytes.len()) } else { bytes.len() };
+                    for _ in 0..1 + rng.next() % 8 {
+                        let at = (rng.next() % span as u64) as usize;
+                        bytes[at] ^= 1 << (rng.next() % 8);
+                    }
+                }
+                read_everything(bytes);
+            }
+        }
+    }
+
+    #[test]
+    fn parameter_set_parsers_reject_garbage() {
+        for bad in [&[][..], &[0x67], &[0x67, 100, 0, 10, 0, 0, 0, 0], &[0x67, 100, 0, 10, 0xFF, 0xFF, 0xFF]] {
+            let _ = parse_avc_sps(bad);
+        }
+        assert!(parse_hevc_sps(&[0x42, 0x01, 0x01]).is_err());
+        assert_eq!(rbsp(&[0, 0, 3, 1, 0, 0, 3]), [0, 0, 1, 0, 0]);
+        assert_eq!(nal_units(&[0, 0, 0, 1, 9, 0xF0, 0, 0, 1, 0x65, 1, 0, 0, 0, 0, 1, 0x41]), [&[9, 0xF0][..], &[0x65, 1], &[0x41]]);
+        assert_eq!(crc32(&[]), 0xFFFF_FFFF);
+    }
+
+    // ----- Oracle-only: inputs encoded by the ffmpeg program, when installed -----
+
+    /// Runs ffmpeg to make a TS in the temporary folder; `None` when ffmpeg is absent or cannot
+    /// encode it (an encoder missing).
+    fn ffmpeg_ts(name: &str, args: &[&str]) -> Option<Temp> {
+        if !have("ffmpeg") {
+            return None;
+        }
+        let out = scratch(name);
+        let ok = Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).args(["-f", "mpegts"]).arg(&*out).output().ok()?;
+        if !ok.status.success() {
+            eprintln!("{name}: ffmpeg could not make it: {}", String::from_utf8_lossy(&ok.stderr));
+            return None;
+        }
+        Some(out)
+    }
+
+    /// ffprobe's packet count per stream of a file.
+    fn probe_counts(path: &Path) -> Vec<u64> {
+        let o = Command::new("ffprobe")
+            .args(["-v", "error", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "json"])
+            .arg(path)
+            .output()
+            .unwrap();
+        let json = Json::parse(&String::from_utf8_lossy(&o.stdout));
+        json.get("streams").unwrap().arr().iter().map(|s| s.get("nb_read_packets").and_then(Json::str).unwrap().parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn oracle_encoded_streams() {
+        let sine = |rate: u32| format!("sine=frequency=440:sample_rate={rate}:duration=1");
+        // AAC at every sampling frequency index ffmpeg's encoder takes: the rate table.
+        for rate in [8000u32, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000] {
+            let Some(ts) = ffmpeg_ts(&format!("aac-{rate}.ts"), &["-f", "lavfi", "-i", &sine(rate), "-c:a", "aac", "-b:a", "32k"]) else {
+                return;
+            };
+            let (tracks, packets) = read_all(fs::read(&ts).unwrap());
+            assert_eq!((tracks[0].sample_rate, tracks[0].channels), (rate, 1), "AAC at {rate}");
+            assert_eq!(vec![packets.len() as u64], probe_counts(&ts), "AAC at {rate}");
+        }
+        // AC-3 at the three rates and a 44.1 kHz bit rate that pads frames; E-AC-3.
+        for (codec, rate, bitrate, name) in
+            [("ac3", 48000, "192k", "ac3"), ("ac3", 44100, "160k", "ac3"), ("ac3", 32000, "96k", "ac3"), ("eac3", 48000, "192k", "eac3")]
+        {
+            let file = format!("{codec}-{rate}.ts");
+            let args = ["-f", "lavfi", "-i", &sine(rate), "-ac", "2", "-c:a", codec, "-b:a", bitrate];
+            let Some(ts) = ffmpeg_ts(&file, &args) else { continue };
+            let (tracks, packets) = read_all(fs::read(&ts).unwrap());
+            assert_eq!((tracks[0].sample_rate, tracks[0].channels), (rate, 2), "{file}");
+            assert_eq!(vec![packets.len() as u64], probe_counts(&ts), "{file}");
+            let (out, muxed) = remux(fs::read(&ts).unwrap(), &format!("{file}.mp4"));
+            oracle(&out, &muxed, &[name]);
+        }
+        // H.264 with B-frames and H.265, with AAC, as a segmenter would write them.
+        let video = ["-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=2"];
+        for (name, codec, extra) in [("h264-b.ts", "libx264", &["-bf", "2"][..]), ("hevc.ts", "libx265", &["-x265-params", "log-level=error"][..])] {
+            let mut args = video.to_vec();
+            let s = sine(48000);
+            args.extend(["-f", "lavfi", "-i", &s, "-c:v", codec, "-g", "12"]);
+            args.extend(extra);
+            args.extend(["-c:a", "aac", "-b:a", "48k"]);
+            let Some(ts) = ffmpeg_ts(name, &args) else { continue };
+            let (tracks, packets) = read_all(fs::read(&ts).unwrap());
+            assert_eq!((tracks[0].width, tracks[0].height), (160, 90), "{name}");
+            assert_eq!(vec![of_track(&packets, 0).len() as u64, of_track(&packets, 1).len() as u64], probe_counts(&ts), "{name}");
+            let (out, muxed) = remux(fs::read(&ts).unwrap(), &format!("{name}.mp4"));
+            oracle(&out, &muxed, &[if codec == "libx264" { "h264" } else { "hevc" }, "aac"]);
+        }
+    }
+}
