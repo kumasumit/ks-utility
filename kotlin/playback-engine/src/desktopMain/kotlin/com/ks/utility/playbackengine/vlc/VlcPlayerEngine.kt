@@ -75,6 +75,8 @@ class VlcPlayerEngine private constructor(
     @Volatile private var activeRead: StreamColour.Read? = null
     /** A stream's colour read the platform output will wait for in its format callback; null when none is outstanding. */
     @Volatile private var pendingNative: StreamColour.Read? = null
+    /** Every change of the platform output's colours and of [pendingNative] happens under this: the player thread and libVLC's video thread both make them. */
+    private val nativeLock = Any()
     /** The output waits in the format callback ([NativeVideoOutput.installGated]). */
     @Volatile private var nativeGated = false
 
@@ -250,22 +252,23 @@ class VlcPlayerEngine private constructor(
     private fun awaitNativeColour() {
         val read = pendingNative ?: return
         val colour = read.await()
-        synchronized(this) {
+        synchronized(nativeLock) {
+            // An open, a stop or another item took its place while this waited: its colours are not for the new item.
             if (pendingNative !== read) return
             pendingNative = null
+            prepareNative(colour)
         }
-        prepareNative(colour)
         timeline.mark(OpenTimeline.Stage.ColourKnown)
     }
 
-    private fun prepareNative(c: VideoColour) {
+    private fun prepareNative(c: VideoColour) = synchronized(nativeLock) {
         nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel)
     }
 
     /** Ends what an earlier open still runs: its colour read and the output's wait for it. */
     private fun dropOpen() {
         wantedOpen = -1
-        pendingNative = null
+        synchronized(nativeLock) { pendingNative = null }
         activeRead?.cancel()
         activeRead = null
     }
@@ -358,7 +361,15 @@ class VlcPlayerEngine private constructor(
                 if (wantedOpen != number) { read.cancel(); return@launch }
                 when {
                     nativeOutput == null -> frames.expectColour(VideoColour.Unknown, read)
-                    nativeGated -> { frames.expectColour(VideoColour.Unknown); pendingNative = read }
+                    nativeGated -> {
+                        frames.expectColour(VideoColour.Unknown)
+                        // Until this item's colours arrive the output holds none: the earlier item's
+                        // (an HDR10 one's mastering data) must not tag this item's first picture.
+                        synchronized(nativeLock) {
+                            prepareNative(VideoColour.Unknown)
+                            pendingNative = read
+                        }
+                    }
                     else -> {
                         // This output cannot wait for them: they are known before playback starts, as they were.
                         val colour = read.await()

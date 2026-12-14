@@ -183,6 +183,7 @@ right colours and playback no longer waits for them first. The macOS video layer
 format callback too (`NativeVideoOutput.installGated`, an addition; an output that does not
 implement it keeps the old order: colours first, then playback).
 
+- The output's colours are changed under one lock in the engine and one in the macOS layer, and an open starts the output with no colours before its own arrive, so an HDR10 item's metadata never tags the next item's first picture (`KU-071`, `KU-072`).
 - One open at a time: a new `open`, a `stop` or `release` cancels the earlier colour read (its
   connection is closed) at once, and an open that the libVLC thread had not yet begun is dropped, so
   nothing the old item found can reach the new one and nothing plays twice.
@@ -221,6 +222,47 @@ start overlaps. Where the read is the longer of the two (an MKV or an MP4 whose 
 requests) the picture still waits for it in the format callback, because it must not show a first
 picture with the wrong colours, so those gain little or nothing. The old order also showed a second
 mode (about 1.2 s against 0.5 s for the same file) that the new order does not.
+
+## Device gate before a tag
+
+Not run yet; the orchestrator assigns the slots. Each run compares the DEV build on the new ks-utility
+commit with the same app on its previous pin, same media (`tools/playback-fixtures.sh`), five runs
+each, median, `JAIPLAYER_PERF=1`, raw lines kept.
+
+**Mandatory before ks-utility is tagged**
+
+- **macOS, real window (`MacVideoLayer.installGated`).** A DEV harness app, not hand clicks: a
+  Compose Desktop `main` in `playback-engine/sample-host/desktop` (run with `JAIPLAYER_SCRIPT=<file>`),
+  with the engine over the real `MacVideoLayer`, a `VideoSurface` in a real window, a local server
+  that delays every answer, and a script of steps. Two additions make the verdict machine-readable:
+  `jvl_last_tag` in `JaiVideoLayer.m` (the code points and whether HDR data were on the last tagged
+  picture) and the first picture's `jaiplayer-open` line. Steps: delayed HDR10 stream, then SDR
+  stream, then three rapid switches including stream to local file, file to stream and `stop()` in
+  the middle of the colour read (the probe still running). Pass: the first tagged picture of every
+  item has that item's colours (PQ and mastering data only on the HDR10 items, none on any SDR
+  item), exactly one `play` per item, no second window or crash, `jaiplayer-open` lines in order,
+  and the layer's frame counts keep rising after each switch. Exit code is the verdict.
+- **Android, real Pixel (`ExoPlayerEngine`).** An instrumented test in `sample-host/android` plus
+  `adb`: (1) idle wake-ups: Perfetto `sched_waking` for the app's pid over 60 s with no media, paused,
+  and ended (auto-next off), before and after (expect none from the engine loop after); (2) a phone
+  call cannot be placed, so the test sets the audio mode as a call does (`AudioManager.setMode`
+  `MODE_RINGTONE`, `MODE_IN_COMMUNICATION`, then `MODE_NORMAL`) with the engine playing, asserts a
+  pause within 1 s, no resume when the mode returns to normal, and that the loop is awake while
+  playing; on an emulator `adb emu gsm call` / `gsm cancel` repeats it with the real telephony stack;
+  (3) the "next episode" countdown: a 3 s clip followed by an item, `uiautomator dump` once a second
+  reads the number (10 down to 1, then the next item, no shortened count after a pause), the screen
+  off (`input keyevent KEYCODE_SLEEP`) with background audio keeps saving progress every 10 s (the
+  saved position is read from the app's store or the `playback-engine` log), and Picture-in-Picture
+  (`input keyevent KEYCODE_HOME` on a playing PiP-enabled host) keeps both.
+- **Google TV (same engine and screen).** The same idle profile and countdown with the remote
+  (`input keyevent DPAD_*`): focus moves leave the count alone.
+
+**Before a Windows app ships on the tag**
+
+- **Windows laptop, Canvas path** via `node scripts/win-test.mjs run-ui-task`: the same harness as
+  the Mac step without the native layer: delayed HDR10 stream, SDR stream, three rapid switches
+  including `stop()` mid-read; pass when the first drawn picture of each item has its own colours
+  (`VideoFrames` layout) and `jaiplayer-open` lines are in order.
 
 ## Measuring (no device)
 

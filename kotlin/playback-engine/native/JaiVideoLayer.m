@@ -19,6 +19,7 @@
 #include <math.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <os/lock.h>
 
 typedef struct { CVPixelBufferRef buffer; int locked; } JvlPicture;
 
@@ -41,6 +42,10 @@ typedef struct {
     CVPixelBufferPoolRef pool;
     CMVideoFormatDescriptionRef desc;
     _Atomic int width, height;
+    // The colours of the picture being made: written by jvl_prepare (the player thread, or libVLC's
+    // video thread from its format callback) and read by libVLC's video thread when it tags a
+    // picture, so they change and are copied only under [colourLock].
+    os_unfair_lock colourLock;
     int primaries, transfer, matrix, fullRange;
     CFDataRef mastering, lightLevel;
     _Atomic long decoded, shown, skipped;
@@ -334,11 +339,51 @@ void jvl_show(void *h, int visible, int fill) {
 void jvl_prepare(void *h, int primaries, int transfer, int matrix, int fullRange,
                  const uint8_t *mastering, int masteringBytes, const uint8_t *lightLevel, int lightBytes) {
     JVL *v = h;
+    CFDataRef newMastering = masteringBytes == 24 ? CFDataCreate(NULL, mastering, 24) : NULL;
+    CFDataRef newLightLevel = lightBytes == 4 ? CFDataCreate(NULL, lightLevel, 4) : NULL;
+    os_unfair_lock_lock(&v->colourLock);
+    CFDataRef oldMastering = v->mastering, oldLightLevel = v->lightLevel;
     v->primaries = primaries; v->transfer = transfer; v->matrix = matrix; v->fullRange = fullRange;
-    if (v->mastering) CFRelease(v->mastering);
-    if (v->lightLevel) CFRelease(v->lightLevel);
-    v->mastering = masteringBytes == 24 ? CFDataCreate(NULL, mastering, 24) : NULL;
-    v->lightLevel = lightBytes == 4 ? CFDataCreate(NULL, lightLevel, 4) : NULL;
+    v->mastering = newMastering;
+    v->lightLevel = newLightLevel;
+    os_unfair_lock_unlock(&v->colourLock);
+    if (oldMastering) CFRelease(oldMastering);
+    if (oldLightLevel) CFRelease(oldLightLevel);
+}
+
+/** A consistent copy of the colours, taken under the lock; the data are retained: let them go with [releaseColour]. */
+typedef struct { int primaries, transfer, matrix, fullRange; CFDataRef mastering, lightLevel; } JvlColour;
+
+static JvlColour colourOf(JVL *v) {
+    os_unfair_lock_lock(&v->colourLock);
+    JvlColour c = { v->primaries, v->transfer, v->matrix, v->fullRange,
+        v->mastering ? CFRetain(v->mastering) : NULL, v->lightLevel ? CFRetain(v->lightLevel) : NULL };
+    os_unfair_lock_unlock(&v->colourLock);
+    return c;
+}
+
+static int fullRangeOf(JVL *v) {
+    os_unfair_lock_lock(&v->colourLock);
+    int r = v->fullRange;
+    os_unfair_lock_unlock(&v->colourLock);
+    return r;
+}
+
+static void releaseColour(JvlColour c) {
+    if (c.mastering) CFRelease(c.mastering);
+    if (c.lightLevel) CFRelease(c.lightLevel);
+}
+
+/**
+ * For the tests of the lock: the colours as a picture would be tagged with them. Returns the four
+ * code points in [out] and the first byte of each HDR block (-1 when there is none).
+ */
+void jvl_colour_probe(void *h, int *out) {
+    JvlColour c = colourOf(h);
+    out[0] = c.primaries; out[1] = c.transfer; out[2] = c.matrix; out[3] = c.fullRange;
+    out[4] = c.mastering ? CFDataGetBytePtr(c.mastering)[0] : -1;
+    out[5] = c.lightLevel ? CFDataGetBytePtr(c.lightLevel)[0] : -1;
+    releaseColour(c);
 }
 
 /** Frames decoded, shown, skipped (faster than the screen), video width and height, and whether the layer is attached (1 under Compose, 2 at the window root). */
@@ -368,9 +413,10 @@ unsigned jvl_format(void **opaque, char *chroma, unsigned *width, unsigned *heig
     int visibleW = visibleSize(w, (int)width[2], (int)width[4]);
     int visibleH = visibleSize(hgt, (int)height[2], (int)height[4]);
     int alignedLines = (hgt + 15) / 16 * 16;
+    int fullRange = fullRangeOf(v);
     OSType format = tenBit
-        ? (v->fullRange ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
-        : (v->fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+        ? (fullRange ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
+        : (fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
     NSDictionary *attrs = @{
         (id)kCVPixelBufferPixelFormatTypeKey: @(format),
         // The buffer is the picture; libVLC's padding rows and columns are extended pixels, which
@@ -451,7 +497,8 @@ void jvl_unlock(void *opaque, void *picture, void *const *planes) {
 
 /** Colours as stated, or as the frame path has always guessed them: 10-bit UHD is BT.2020, HD BT.709, SD BT.601. */
 static void tag(JVL *v, CVPixelBufferRef b) {
-    int prim = v->primaries, trc = v->transfer, mtx = v->matrix;
+    JvlColour c = colourOf(v);
+    int prim = c.primaries, trc = c.transfer, mtx = c.matrix;
     OSType f = CVPixelBufferGetPixelFormatType(b);
     BOOL tenBit = f == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || f == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
     BOOL uhd = tenBit && (v->width >= 3840 || v->height >= 2160);
@@ -465,8 +512,9 @@ static void tag(JVL *v, CVPixelBufferRef b) {
     if (ps) CVBufferSetAttachment(b, kCVImageBufferColorPrimariesKey, ps, kCVAttachmentMode_ShouldPropagate);
     if (ts) CVBufferSetAttachment(b, kCVImageBufferTransferFunctionKey, ts, kCVAttachmentMode_ShouldPropagate);
     if (ms) CVBufferSetAttachment(b, kCVImageBufferYCbCrMatrixKey, ms, kCVAttachmentMode_ShouldPropagate);
-    if (v->mastering) CVBufferSetAttachment(b, kCVImageBufferMasteringDisplayColorVolumeKey, v->mastering, kCVAttachmentMode_ShouldPropagate);
-    if (v->lightLevel) CVBufferSetAttachment(b, kCVImageBufferContentLightLevelInfoKey, v->lightLevel, kCVAttachmentMode_ShouldPropagate);
+    if (c.mastering) CVBufferSetAttachment(b, kCVImageBufferMasteringDisplayColorVolumeKey, c.mastering, kCVAttachmentMode_ShouldPropagate);
+    if (c.lightLevel) CVBufferSetAttachment(b, kCVImageBufferContentLightLevelInfoKey, c.lightLevel, kCVAttachmentMode_ShouldPropagate);
+    releaseColour(c); // the attachments hold their own references
 }
 
 void jvl_display(void *opaque, void *picture) {
