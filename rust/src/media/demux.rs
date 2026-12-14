@@ -90,3 +90,17 @@ pub(crate) trait Demuxer {
     /// The next packet in file order (decode order within each track), or `None` at the end.
     fn next_packet(&mut self) -> MResult<Option<Packet>>;
 }
+
+/// What a muxer wrote for one track: which input and input track it came from, and how much.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MuxedTrack {
+    /// Index of the input demuxer.
+    pub input: usize,
+    /// Index of the track in that demuxer.
+    pub input_track: usize,
+    pub codec: CodecId,
+    pub packets: u64,
+    pub bytes: u64,
+    /// The track's duration in microseconds.
+    pub duration_us: i64,
+}
