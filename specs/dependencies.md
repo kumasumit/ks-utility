@@ -31,6 +31,8 @@ PDF adds **no library** (owner-approved HomeHub plan, "PDF uses OS renderers (no
 
 `kotlin/media-core` (`com.ks:media-core`, package `com.ks.utility.media`) adds **no library**: it depends on the Kotlin standard library alone (not even coroutines), so a Kotlin app, the server or a desktop build can take it without new licences. Its parsers are written clean-room from free public specifications ([clean-room rule](clean-room.md), [media engine plan](plan-media-engine.md)); FFmpeg is only a test oracle on the dev Mac and is never a dependency. `playback-engine` takes it on Android (`includeBuild("../media-core")`) for the Matroska SeekHead and Cues reading in `ChainedCues`.
 
+The Rust feature `media` (`rust/src/media`, the Rust twin of `media-core`: probe, MP4/Matroska merge, TS to MP4; [plan](plan-media-engine.md), phase 1) adds **no crate**: `media = []` in `rust/Cargo.toml`, standard library only, so the dependency test still finds no dependency in a build with it. Written clean-room like `media-core` (`rust/src/media/SOURCES.md`); its tests use `ffprobe` only as an oracle where it is installed and skip it otherwise.
+
 ## Ed25519 verification for signed updates (Rust)
 The owner, 2026-12-04: the Rust part may use `ed25519-dalek` to check the suite's update signature ([signed updates](app-update.md#signed-updates)), so the Tauri apps install Mac updates in place as the Kotlin apps do. The Kotlin part uses the JDK's own Ed25519 and needs nothing. The plan is [Rust signed updates](plan-rust-signed-update.md).
 
