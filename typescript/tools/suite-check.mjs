@@ -4,6 +4,7 @@
 // built (specs/suite-check.md). Node's standard library only.
 //
 //   node <ks-utility>/typescript/tools/suite-check.mjs <app dir> [--newest <tag> --newest-commit <sha>] [--rehearsal [--dev-commit <sha>]]
+//   node <ks-utility>/typescript/tools/suite-check.mjs <app dir> --artifacts <built file or folder>...
 //
 // Prints one line per problem (with ::error:: for GitHub) and exits 1 when there is any.
 // `--newest` and `--newest-commit` are ks-utility's newest tag and its commit; without them the
@@ -13,6 +14,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { inflateRawSync } from "node:zlib";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,6 +31,16 @@ export const TRACKING_SDKS = [
   "unity-ads", "unityads", "facebook-android-sdk", "facebook-core", "chartboost", "vungle", "instabug", "raygun",
   "rollbar", "honeybadger", "@sentry/", "react-ga", "ga4", "plausible", "matomo", "logrocket", "fullstory", "hotjar",
 ];
+
+/** File names of FFmpeg/libav/libVLC libraries and programs (the "no-ffmpeg" artifact scan). */
+export const MEDIA_LIBRARY_NAMES = [
+  /^(lib)?(avcodec|avformat|avutil|swscale|swresample|avfilter|avdevice|postproc)([-._]\d+)*\.(so|dylib|dll|a|lib)(\.\d+)*$/i,
+  /^(lib)?vlc(core)?([-._]\d+)*\.(so|dylib|dll|a|lib)(\.\d+)*$/i,
+  /^(ffmpeg|ffprobe|ffplay)([-_.][\w.-]*)?(\.exe)?$/i,
+];
+
+/** Strings that FFmpeg, libav and libVLC libraries and programs carry in their bytes. */
+export const MEDIA_LIBRARY_STRINGS = ["libavcodec", "libavformat", "libavutil", "libswscale", "libswresample", "libavfilter", "libvlc", "FFmpeg version", "ffmpeg version"];
 
 /** The line in an app's specs/progress.md that records the owner's test on a real Windows PC. */
 export const WINDOWS_PASS = /^[\s>*-]*(?:\*\*)?Windows hands-on pass(?:\*\*)?:(?:\*\*)?\s*\d{4}-\d{2}-\d{2}\b/m;
@@ -173,6 +185,64 @@ export function issueLedgerProblems(root, prefix = null) {
   return [...new Set(problems)];
 }
 
+const ZIP_LIKE = /\.(zip|jar|apk|aab|aar|apks|war|msix|appx|nupkg|xpi|crx)$/i;
+const MAX_INFLATED = 512 * 1024 * 1024;
+
+/** The entries of a ZIP file (name and bytes), read through its central directory; [] when it is not one. */
+function zipEntries(buf) {
+  const out = [];
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return out;
+  let n = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  while (n-- > 0 && p + 46 <= buf.length && buf.readUInt32LE(p) === 0x02014b50) {
+    const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30), commentLen = buf.readUInt16LE(p + 32), local = buf.readUInt32LE(p + 42);
+    const name = buf.toString("utf8", p + 46, p + 46 + nameLen);
+    p += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/") || local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) continue;
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const raw = buf.subarray(start, start + size);
+    let data = null;
+    try { data = method === 0 ? raw : method === 8 ? inflateRawSync(raw, { maxOutputLength: MAX_INFLATED }) : null; } catch { data = null; }
+    out.push({ name, data });
+  }
+  return out;
+}
+
+/** What in one blob of bytes (named `name`) is an FFmpeg or libVLC library; recurses into ZIP-like files. */
+function scanBytes(name, buf, depth, problems) {
+  const base = name.split("/").pop();
+  const isZip = depth < 4 && buf.length > 22 && buf.readUInt32LE(0) === 0x04034b50;
+  if (MEDIA_LIBRARY_NAMES.some((re) => re.test(base))) problems.push(`${name}: a file named like an FFmpeg/libav/libVLC library or program`);
+  else if (!isZip) {
+    const hit = MEDIA_LIBRARY_STRINGS.find((s) => buf.includes(s));
+    if (hit) problems.push(`${name}: contains the text "${hit}", which only FFmpeg/libav/libVLC code carries`);
+  }
+  if (isZip) {
+    for (const e of zipEntries(buf)) if (e.data) scanBytes(`${name}!/${e.name}`, e.data, depth + 1, problems);
+  }
+}
+
+/**
+ * The "no-ffmpeg" artifact scan (specs/clean-room.md, plan-media-engine.md section 7): the problems of
+ * built files and folders (APK, AAB, jar, zip, and the extracted contents of a DMG or MSI): a library
+ * or program named like FFmpeg, libav or libVLC, or one that carries their library names in its bytes.
+ * ZIP-like files are opened (entries and files inside entries); other files are read as bytes.
+ */
+export function artifactProblems(paths) {
+  const problems = [];
+  const one = (path, shown) => {
+    let st;
+    try { st = statSync(path); } catch { problems.push(`${shown}: not found`); return; }
+    if (st.isDirectory()) { for (const f of readdirSync(path)) one(join(path, f), `${shown}/${f}`); return; }
+    scanBytes(shown, readFileSync(path), ZIP_LIKE.test(path) ? 0 : 3, problems);
+  };
+  for (const p of paths) one(p, p.replaceAll("\\", "/"));
+  return problems;
+}
+
 /** Whether `root` is ks-utility itself. */
 const isUtility = (root) => { try { return JSON.parse(read(join(root, "package.json"))).name === "ks-utility"; } catch { return false; } };
 
@@ -297,7 +367,8 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   // reason, in ks-suite-check.json: {"no-updater": "..."} (an app with no in-app updater at all).
   let exceptions = {};
   try { exceptions = JSON.parse(read(join(root, "ks-suite-check.json")) || "{}"); } catch { problems.push("ks-suite-check.json is not valid JSON"); }
-  for (const k of Object.keys(exceptions)) if (k !== "no-updater" && k !== "issue-prefix") problems.push(`ks-suite-check.json: "${k}" is not an exception the check knows (only "no-updater"; "issue-prefix" is a setting)`);
+  for (const k of Object.keys(exceptions)) if (k !== "no-updater" && k !== "issue-prefix" && k !== "no-ffmpeg") problems.push(`ks-suite-check.json: "${k}" is not an exception the check knows (only "no-updater"; "issue-prefix" and "no-ffmpeg" are settings)`);
+  if ("no-ffmpeg" in exceptions && typeof exceptions["no-ffmpeg"] !== "boolean") problems.push('ks-suite-check.json: "no-ffmpeg" is true or false');
   const noUpdater = typeof exceptions["no-updater"] === "string" && exceptions["no-updater"].trim().length > 0;
   if ("no-updater" in exceptions && !noUpdater) problems.push('ks-suite-check.json: "no-updater" needs its reason as text');
   const sources = all.filter((f) => /\.(kt|rs|ts|tsx|mts)$/.test(f));
@@ -363,6 +434,16 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
 
 function main(argv) {
   const [root, ...rest] = argv;
+  const at = rest.indexOf("--artifacts");
+  if (root && at >= 0) {
+    let on = false;
+    try { on = JSON.parse(read(join(root, "ks-suite-check.json")) || "{}")["no-ffmpeg"] === true; } catch { /* the main check reports it */ }
+    if (!on) { console.log('ks-suite-check: artifact scan off ("no-ffmpeg" is not true in ks-suite-check.json).'); return 0; }
+    const problems = artifactProblems(rest.slice(at + 1));
+    for (const p of problems) console.log(`::error::ks-suite-check: ${p}`);
+    console.log(problems.length ? `ks-suite-check: ${problems.length} problem(s) in the built files.` : "ks-suite-check: built files OK (no FFmpeg, libav or libVLC).");
+    return problems.length ? 1 : 0;
+  }
   if (!root) { console.error("usage: suite-check.mjs <app dir> [--newest <tag> --newest-commit <sha>] [--rehearsal [--dev-commit <sha>]]"); return 2; }
   const opt = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
   const tag = opt("--newest");

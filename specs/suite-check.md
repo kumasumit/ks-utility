@@ -42,7 +42,21 @@ Build output, dependencies and the ks-utility copy (`build/`, `.gradle/`, `node_
 From `v0.22.0`: run on ks-utility itself (its CI does), the check has two rules, the Issue ledger (ks-utility's own is `specs/issues.md`, prefix `KU`) and this one: no source an app builds (`kotlin/`, `rust/src/`, `typescript/src/`) is in, or names, a `com.ks.` package other than ks-utility's own (`utility`, `playbackengine`, `playbackui`).
 
 ## The one exception
-An app with no in-app updater at all says so in `ks-suite-check.json` at its root, with the reason: `{"no-updater": "no in-app updater: an open owner question (specs/plan-v1.md)"}`. Nothing else can be switched off: an unknown key, or `no-updater` without a reason, fails the check. The one setting is `{"issue-prefix": "JP"}`, the repository's issue-ID prefix, needed only while the ledger has no rows and tests already carry markers.
+An app with no in-app updater at all says so in `ks-suite-check.json` at its root, with the reason: `{"no-updater": "no in-app updater: an open owner question (specs/plan-v1.md)"}`. Nothing else can be switched off: an unknown key, or `no-updater` without a reason, fails the check. The settings are `{"issue-prefix": "JP"}`, the repository's issue-ID prefix, needed only while the ledger has no rows and tests already carry markers, and `{"no-ffmpeg": true}`, which switches on the artifact scan below (a boolean; off when missing).
+
+## The artifact scan
+Opt-in, off by default, so no app breaks. An app that has dropped FFmpeg and libVLC ([FFmpeg-free media engine](plan-media-engine.md), [clean-room rule](clean-room.md)) sets `"no-ffmpeg": true`. The source check cannot see what a build bundles, so the scan runs on the **built** files, after the build:
+
+```bash
+node <ks-utility>/typescript/tools/suite-check.mjs <app dir> --artifacts <file or folder>...
+```
+
+It exits 0 with a note when `no-ffmpeg` is not `true`. Otherwise it fails on any built file that:
+- is named like an FFmpeg, libav or libVLC library or program (`libavcodec`, `libavformat`, `libavutil`, `libswscale`, `libswresample`, `libavfilter`, `libavdevice`, `libpostproc`, `libvlc`, `libvlccore` with `.so`, `.dylib`, `.dll`, `.a`, `.lib`; `ffmpeg`, `ffprobe`, `ffplay`, also with a target suffix such as `ffmpeg-aarch64-apple-darwin`, or `.exe`); or
+- carries one of those library names, or "FFmpeg version", in its bytes (a renamed library).
+
+ZIP-like files (APK, AAB, jar, aar, zip) are opened, entry by entry and nested up to four levels, with entries inflated in memory (512 MiB limit per entry). Any other file is read as bytes, and a folder is walked. A DMG or MSI cannot be opened by Node alone: the workflow passes its extracted contents (`hdiutil attach` for a DMG, `msiexec /a` for an MSI), or the app folder that goes into it. The scan cannot see a library that is both renamed and compressed in a format other than ZIP; it is a guard against a returned dependency, not a licence audit.
+
 
 ## What it cannot see
 The icon rule knows the default icons by their files: Android Studio's template robot, Compose Desktop without an icon, and Tauri's current template icons. An older or resized copy of a framework logo is not recognised; the owner's look at the built app is still the check for that.

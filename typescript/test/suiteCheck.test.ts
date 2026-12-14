@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { deflateRawSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
-import { suiteCheck, issueLedgerProblems, PLATFORM_FOLDERS } from "../tools/suite-check.mjs";
+import { suiteCheck, issueLedgerProblems, artifactProblems, PLATFORM_FOLDERS } from "../tools/suite-check.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const langTool = join(here, "../tools/lang.mjs");
@@ -275,4 +276,62 @@ test("the issue ledger passes when it is whole, and fails on each of its rules",
 
 test("this repository's own issue ledger is whole", () => {
   assert.deepEqual(issueLedgerProblems(fileURLToPath(new URL("../..", import.meta.url))), []);
+});
+
+/** A ZIP file (what an APK, AAB or jar is): entries stored or deflated. */
+function zip(entries: Record<string, Buffer | string>, deflate = true): Buffer {
+  const parts: Buffer[] = [], central: Buffer[] = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(entries)) {
+    const raw = Buffer.from(content), data = deflate ? deflateRawSync(raw) : raw, n = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(deflate ? 8 : 0, 8);
+    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(n.length, 26);
+    const head = Buffer.alloc(46);
+    head.writeUInt32LE(0x02014b50, 0); head.writeUInt16LE(deflate ? 8 : 0, 10);
+    head.writeUInt32LE(data.length, 20); head.writeUInt32LE(raw.length, 24); head.writeUInt16LE(n.length, 28); head.writeUInt32LE(offset, 42);
+    parts.push(local, n, data); central.push(head, n);
+    offset += 30 + n.length + data.length;
+  }
+  const dir = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length / 2, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, dir, end]);
+}
+
+test("the no-ffmpeg artifact scan: a clean APK passes; FFmpeg, libav and libVLC fail", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-art-"));
+  const put = (name: string, bytes: Buffer) => { writeFileSync(join(dir, name), bytes); return join(dir, name); };
+  const clean = put("clean.apk", zip({ "classes.dex": "dex 035 media-core", "lib/arm64-v8a/libks_media.so": "own code", "res/a.xml": "<a/>" }));
+  assert.deepEqual(artifactProblems([clean]), []);
+
+  const named = put("named.apk", zip({ "lib/arm64-v8a/libavcodec.so": "x", "lib/arm64-v8a/libswscale-7.so": "x" }));
+  const n = artifactProblems([named]);
+  assert.equal(n.length, 2, n.join(" | "));
+  assert.match(n[0], /named\.apk!\/lib\/arm64-v8a\/libavcodec\.so: a file named like/);
+
+  // Renamed library: found by its text, inside a deflated entry and in a jar inside an AAB.
+  const renamed = put("renamed.apk", zip({ "lib/x/libplayer.so": "\0\0libavformat.so.60\0" }));
+  assert.match(artifactProblems([renamed])[0], /contains the text "libavformat"/);
+  const aab = put("app.aab", zip({ "base/lib/engine.jar": zip({ "a/b.so": "xx libvlc_new xx" }), "base/ok.txt": "ok" }, false));
+  assert.match(artifactProblems([aab])[0], /app\.aab!\/base\/lib\/engine\.jar!\/a\/b\.so: contains the text "libvlc"/);
+
+  // Programs and plain files (an MSI or DMG content folder, a Tauri sidecar).
+  mkdirSync(join(dir, "dmg/Contents/MacOS"), { recursive: true });
+  writeFileSync(join(dir, "dmg/Contents/MacOS/ffmpeg-aarch64-apple-darwin"), "binary");
+  writeFileSync(join(dir, "dmg/Contents/MacOS/app"), "ok");
+  writeFileSync(join(dir, "dmg/ffprobe.exe"), "binary");
+  writeFileSync(join(dir, "dmg/notes.bin"), "ffmpeg version 6.1");
+  const d = artifactProblems([join(dir, "dmg")]);
+  assert.equal(d.length, 3, d.join(" | "));
+  assert.deepEqual(artifactProblems([join(dir, "missing.apk")]), [`${join(dir, "missing.apk")}: not found`]);
+  rmSync(dir, { recursive: true });
+});
+
+test("the no-ffmpeg setting is a boolean, and off by default", () => {
+  const root = goodApp();
+  assert.deepEqual(check(root), []);
+  write(root, "ks-suite-check.json", '{"no-ffmpeg": true}');
+  assert.deepEqual(check(root), []);
+  write(root, "ks-suite-check.json", '{"no-ffmpeg": "yes"}');
+  assert.ok(check(root).some((p) => /"no-ffmpeg" is true or false/.test(p)));
 });
