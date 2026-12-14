@@ -2577,6 +2577,7 @@ mod tests {
         let rounds = std::env::var("KS_TS_FUZZ_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(300);
         for original in inputs {
             let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ original.len() as u64);
+            let mut opened = 0;
             for i in 0..rounds {
                 let mut bytes = original.clone();
                 if i % 3 == 0 {
@@ -2588,8 +2589,10 @@ mod tests {
                         bytes[at] ^= 1 << (rng.next() % 8);
                     }
                 }
-                read_everything(bytes);
+                opened += read_everything(bytes).is_some() as u32;
             }
+            // Most damage leaves a readable stream: the loop reaches the packet code too.
+            assert!(opened > rounds / 2, "only {opened} of {rounds} opened");
         }
     }
 
@@ -2636,6 +2639,30 @@ mod tests {
         assert_eq!(rbsp(&[0, 0, 3, 1, 0, 0, 3]), [0, 0, 1, 0, 0]);
         assert_eq!(nal_units(&[0, 0, 0, 1, 9, 0xF0, 0, 0, 1, 0x65, 1, 0, 0, 0, 0, 1, 0x41]), [&[9, 0xF0][..], &[0x65, 1], &[0x41]]);
         assert_eq!(crc32(&[]), 0xFFFF_FFFF);
+    }
+
+    /// A real file on the dev Mac: `KS_TS_IN=a.ts KS_TS_OUT=a.mp4 cargo test --release
+    /// --features media remux_file_from_env -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn remux_file_from_env() {
+        let input = PathBuf::from(std::env::var("KS_TS_IN").expect("KS_TS_IN"));
+        let out = PathBuf::from(std::env::var("KS_TS_OUT").expect("KS_TS_OUT"));
+        let started = std::time::Instant::now();
+        let source = crate::media::source::FileSource::open(&input).unwrap();
+        let d = TsDemuxer::open(Box::new(source), MediaLimits::DEFAULT).unwrap();
+        eprintln!("{:?}", d.tracks().iter().map(|t| (t.codec, t.width, t.height, t.sample_rate, t.channels)).collect::<Vec<_>>());
+        let mut inputs: Vec<Box<dyn Demuxer>> = vec![Box::new(d)];
+        let muxed = mp4_mux::write(&mut inputs, &out, &MediaLimits::DEFAULT).unwrap();
+        eprintln!("{muxed:?} in {:?}", started.elapsed());
+        let names: Vec<&str> = muxed.iter().map(|m| match m.codec {
+            CodecId::H264 => "h264",
+            CodecId::Hevc => "hevc",
+            CodecId::Aac => "aac",
+            CodecId::Ac3 => "ac3",
+            _ => "eac3",
+        }).collect();
+        oracle(&out, &muxed, &names);
     }
 
     // ----- Oracle-only: inputs encoded by the ffmpeg program, when installed -----
