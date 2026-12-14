@@ -24,6 +24,7 @@ mod model;
 mod mp4_demux;
 mod mp4_mux;
 mod source;
+mod ts_demux;
 
 pub use error::{MediaError, MediaLimits, Reason};
 pub use model::{
