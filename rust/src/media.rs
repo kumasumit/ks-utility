@@ -19,6 +19,8 @@ mod demux;
 mod ebml;
 mod error;
 mod model;
+mod mp4_demux;
+mod mp4_mux;
 mod source;
 
 pub use error::{MediaError, MediaLimits, Reason};
