@@ -12,6 +12,12 @@ import { bumpPush } from "../tools/bump-push.mjs";
 // @ts-ignore: a plain JavaScript module
 import { classify } from "../tools/failure-class.mjs";
 
+// bump-push.mjs runs git in this process's environment: give it a committer, as the workflow does
+// with `git config user.name`, so the tests do not depend on the machine's own git identity.
+Object.assign(process.env, {
+  GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
+  GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always",
+});
 const env = {
   ...process.env,
   GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
