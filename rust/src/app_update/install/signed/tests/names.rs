@@ -18,6 +18,7 @@ fn many_threads_get_different_temporary_folders_and_names() {
 }
 
 // issue: KU-036
+#[cfg(unix)] // runs /bin/sh
 #[test]
 fn a_warning_on_stderr_is_not_a_failure_and_the_next_command_is_tried_only_after_a_failure() {
     let sh = |script: &str| strings(&["/bin/sh", "-c", script]);
