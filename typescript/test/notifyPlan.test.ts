@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 // @ts-ignore: a plain JavaScript module
@@ -174,6 +174,17 @@ test("the workflows: the announcement says historical, and the bump never takes 
 test("the apps are told one after the other, a minute apart, so their moves do not start together", () => {
   const notify = readFileSync(new URL("../../.github/workflows/notify-apps.yml", import.meta.url), "utf8");
   assert.match(notify, /max-parallel: 1\n/);
-  assert.match(notify, /KS_LAST: \$\{\{ strategy\.job-index == strategy\.job-total - 1 \}\}/);
-  assert.match(notify, /\[ "\$KS_LAST" = true \] \|\| sleep "\$\{KS_STAGGER:-60\}"/);
+  assert.match(notify, /KS_INDEX: \$\{\{ strategy\.job-index \}\}\n +KS_TOTAL: \$\{\{ strategy\.job-total \}\}\n/);
+  assert.match(notify, /\[ "\$\(\(KS_INDEX \+ 1\)\)" -ge "\$KS_TOTAL" \] \|\| sleep 60\n/);
+});
+
+// GitHub's expressions have no arithmetic: one `- 1` makes the whole workflow file invalid, and no app is told.
+// issue: KU-077
+test("no workflow calculates inside an expression", () => {
+  const dir = new URL("../../.github/workflows/", import.meta.url);
+  for (const f of readdirSync(dir).filter((n) => n.endsWith(".yml"))) {
+    for (const m of readFileSync(new URL(f, dir), "utf8").matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
+      assert.doesNotMatch(m[1].replace(/'[^']*'/g, "''"), / [-+*/%] /, `${f}: ${m[0]}`);
+    }
+  }
 });

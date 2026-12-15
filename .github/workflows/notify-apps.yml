@@ -82,7 +82,8 @@ jobs:
           KS_TAG: ${{ needs.plan.outputs.tag }}
           KS_NEWEST: ${{ needs.plan.outputs.newest }}
           KS_MODE: ${{ needs.plan.outputs.mode }}
-          KS_LAST: ${{ strategy.job-index == strategy.job-total - 1 }}
+          KS_INDEX: ${{ strategy.job-index }}
+          KS_TOTAL: ${{ strategy.job-total }}
         run: |
           repo="${KS_REPO:-kumasumit/$KS_APP}"
           if [ -z "$GH_TOKEN" ]; then
@@ -101,4 +102,4 @@ jobs:
             exit 1
           fi
           echo "Told $repo about $KS_TAG (newest: $KS_NEWEST, historical: $historical)."
-          [ "$KS_LAST" = true ] || sleep "${KS_STAGGER:-60}"
+          [ "$((KS_INDEX + 1))" -ge "$KS_TOTAL" ] || sleep 60
