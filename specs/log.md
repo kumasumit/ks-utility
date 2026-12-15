@@ -1,5 +1,5 @@
 # 2026-12-16
-* **Update**: [Issues](issues.md) (on `dev`, untagged): fixed `KU-077` (the move to a new tag failed when Maven Central answered 429: every Kotlin build asks Google's mirror of Maven Central before Central itself; a tag is announced to one app a minute; a failed move prints the repositories' answers).
+* **Update**: [Issues](issues.md) (`v0.31.2`): fixed `KU-077` (the move to a new tag failed when Maven Central answered 429: every Kotlin build asks Google's mirror of Maven Central before Central itself; a tag is announced to one app a minute; a failed move prints the repositories' answers).
 * **Update**: [Issues](issues.md) (`v0.31.1`): fixed `KU-076` (`v0.31.0` did not compile on Windows in Rust apps); CI has a Windows Rust job.
 
 # 2026-12-15
