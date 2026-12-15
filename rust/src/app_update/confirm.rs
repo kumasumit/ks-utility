@@ -193,11 +193,18 @@ fn age(now: SystemTime, then: Option<SystemTime>) -> Duration {
 }
 
 /// When the folder last changed its name or place (a renamed folder keeps its contents' times).
+#[cfg(unix)]
 fn changed(path: &Path) -> Option<SystemTime> {
     use std::os::unix::fs::MetadataExt;
     let m = fs::symlink_metadata(path).ok()?;
     let secs = u64::try_from(m.ctime()).ok()?;
     Some(SystemTime::UNIX_EPOCH + Duration::new(secs, u32::try_from(m.ctime_nsec()).unwrap_or(0)))
+}
+
+/// Only macOS swaps an app folder; elsewhere there is no change time in the standard library.
+#[cfg(not(unix))]
+fn changed(path: &Path) -> Option<SystemTime> {
+    modified(path)
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -274,6 +281,16 @@ pub fn failed_update_in(file: &Path) -> Option<FailedUpdate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On Windows this file not compiling is what failed (v0.31.0): the Windows CI job runs it.
+    // issue: KU-076
+    #[test]
+    fn a_folders_change_time_is_read_on_every_platform() {
+        let f = Folder::new();
+        assert!(age(SystemTime::now(), changed(&f.0)) < Duration::from_secs(60));
+        assert!(changed(&f.0).is_some());
+        assert!(changed(&f.0.join("missing")).is_none());
+    }
 
     struct Folder(PathBuf);
 

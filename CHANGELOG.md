@@ -2,6 +2,12 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
+## [Unreleased]
+
+### Fixed
+
+- **The Rust crate builds on Windows again (`KU-076`, `rust/`):** `v0.31.0` used a Unix-only call in the app update code, so no Rust app could be built for Windows on it. CI now builds and tests the crate on Windows as well. Rust apps go from `v0.30.0` straight to this version; nothing changed for Kotlin and TypeScript.
+
 ## [0.31.0] - 2026-12-16
 
 ### Added

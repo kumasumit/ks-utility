@@ -1,3 +1,6 @@
+# 2026-12-16
+* **Update**: [Issues](issues.md) (on `dev`, untagged): fixed `KU-076` (`v0.31.0` did not compile on Windows in Rust apps); CI has a Windows Rust job.
+
 # 2026-12-15
 * **Update**: [App updates](app-update.md) and [Issues](issues.md) (on `dev`, untagged), from the Neon High review of AST-029: fixed `KU-074` (the swap script alone deletes the previous app while it runs, `confirmStartup()` only writes its mark off the UI thread, and a rollback can no longer leave no app) and `KU-075` (about 10 s for the new app to appear, then 5 looks in a row without it, instead of 1.5 s from the start); the swap matrix has 45 cases per stack.
 * **Update**: [Playback contract](playback-contract.md) (on `dev`, untagged): the Google TV part of the device gate is scripted (`tools/playback-device-gate.sh tv`: idle wake-ups, and the countdown while the host presses direction keys with the app focused).
