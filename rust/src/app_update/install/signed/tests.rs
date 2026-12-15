@@ -116,6 +116,8 @@ fn a_mac_file_must_be_a_disk_image() {
     assert!(matches!(r, Err(InstallError::Io(_))));
 }
 
+// macOS's commands on macOS's paths: joined with `/`, so not on Windows.
+#[cfg(unix)]
 #[test]
 fn the_commands_and_the_script_are_built_without_running_anything() {
     let app = Path::new("/Applications/Player.app");

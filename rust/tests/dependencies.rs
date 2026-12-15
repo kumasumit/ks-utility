@@ -83,5 +83,5 @@ fn no_module_but_the_update_signature_and_install_uses_the_crate() {
     }
     let mut found = Vec::new();
     walk(&src, &mut found);
-    assert!(found.iter().all(|p| p.ends_with("app_update/signature.rs")), "{found:?}");
+    assert!(found.iter().all(|p| p.replace('\\', "/").ends_with("app_update/signature.rs")), "{found:?}");
 }

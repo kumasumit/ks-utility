@@ -126,7 +126,11 @@ jobs:
       - run: cargo test --manifest-path rust/Cargo.toml --features signed-update
       # The clean-room media module (specs/plan-media-engine.md, phase 1), on its own: it reads
       # kotlin/media-core's fixture corpus and shared probe results, and ffprobe as an oracle where present.
-      - run: cargo test --manifest-path rust/Cargo.toml --features media
+      - if: runner.os != 'Windows'
+        run: cargo test --manifest-path rust/Cargo.toml --features media
+      # On Windows every feature must build; the media corpus is tested on the other two.
+      - if: runner.os == 'Windows'
+        run: cargo build --manifest-path rust/Cargo.toml --all-features
 
   typescript:
     name: TypeScript and language files
