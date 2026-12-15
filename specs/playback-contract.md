@@ -265,8 +265,14 @@ new ks-utility commit with the same host on its previous pin where a number is c
   counted), `pip` (Picture-in-Picture, progress every 10 s and playback going on), `background` (screen off
   from the host with `KEYCODE_SLEEP`, progress every 10 s and playback going on). A run leaves the phone
   locked after `background`.
-- **Google TV (same engine and screen).** The same `idle` and `countdown` phases with `adb` on the TV (the TV is
-  held by other rounds: not run), focus moves with `input keyevent DPAD_*`.
+- **Google TV (same engine and screen).** `tools/playback-device-gate.sh tv <fixtures> <adb serial> <out>`
+  (`192.168.1.7:5555` style serial; the TV is shared, so the host takes the TV only in its assigned slot):
+  the `idle` phase as on the phone, and `tvcountdown` (`GateTvActivity`: the real `PlayerScreen` in the TV form
+  over the Media3 engine, the countdown on the real clock). The host first checks with `dumpsys window`
+  that this app has the focus and sends `input keyevent DPAD_*` (right, down, left, up) every 0.6 s only while it
+  has; a lost focus stops the keys (`BLOCKED`). Pass: 10 down to 1 a second apart, the next item after 10 s, and
+  the activity received at least five direction keys (counted in `dispatchKeyEvent`): moving the focus does
+  not restart or stop the count. Only the sample-host package is installed and it is uninstalled at the end.
 
 **Before a Windows app ships on the tag**
 

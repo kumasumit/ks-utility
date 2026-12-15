@@ -19,6 +19,8 @@
         </activity>
         <!-- The device gate (specs/playback-contract.md, "Device gate before a tag"). -->
         <service android:name=".gate.GateService" android:exported="true" android:foregroundServiceType="mediaPlayback" />
+        <activity android:name=".gate.GateTvActivity" android:exported="true" android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
         <activity android:name=".gate.GateActivity" android:exported="true" android:supportsPictureInPicture="true"
             android:resizeableActivity="true" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />

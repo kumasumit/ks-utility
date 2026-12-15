@@ -1,4 +1,5 @@
 # 2026-12-15
+* **Update**: [Playback contract](playback-contract.md) (on `dev`, untagged): the Google TV part of the device gate is scripted (`tools/playback-device-gate.sh tv`: idle wake-ups, and the countdown while the host presses direction keys with the app focused).
 * **Update**: [File engine](file-engine.md) and [Issues](issues.md) (on `dev`, untagged): fixed `KU-073` (AST-049): `DocumentReadOptions.isCancelled` stops a document read and returns `FileEngineError.Cancelled`; "Cancelling a read" says where it is asked.
 
 # 2026-12-14
