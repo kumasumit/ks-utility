@@ -1,7 +1,7 @@
 #!/bin/bash
 # swapcase.sh CASEDIR FAULT PIDMODE -- ARGV...
 # Runs the stack's real swap command (ARGV = /bin/sh SCRIPT PID APP NEW OLD OPENER STATE NONCE VERSION SHA FAILED GRACE CEILING) inside CASEDIR with
-# PATH shims for mv/rm/sleep/open (fault injection and logging). Never touches anything outside CASEDIR:
+# PATH shims for mv/rm/sleep/open/pgrep (fault injection and logging). Never touches anything outside CASEDIR:
 # the shims refuse any path argument outside it. Writes before.txt, after.txt, run.log, verdict.txt.
 # Env: AST_GUARD (an existing folder the case folder must be inside), AST_OPEN_FAILS_FOR (optional version).
 # Used by the Kotlin (SwapMatrixTest) and Rust (swap_matrix) regression tests of the update swap, which
@@ -78,6 +78,7 @@ exe_of() { [ -f "$1/Contents/MacOS/Player" ] && echo ok || echo missing; }
   if diff <(sed -n '/^## data/,$p' "$casedir/before.txt") <(sed -n '/^## data/,$p' "$casedir/after.txt") >/dev/null; then
     echo "test_data=UNCHANGED ($(sed -n '/^## data/,$p' "$casedir/after.txt" | grep -c '  home/') files, sha256 equal)"
   else echo "test_data=CHANGED"; fi
+  echo "polls=$(cat "$casedir/state/pgrep" 2>/dev/null || echo 0)"
   echo "guard_refusals=$(grep -c 'GUARD REFUSED' "$casedir/run.log")"
 } > "$casedir/verdict.txt"
 cat "$casedir/verdict.txt" 2>/dev/null

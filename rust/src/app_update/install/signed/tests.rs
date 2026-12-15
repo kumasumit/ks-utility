@@ -161,7 +161,7 @@ fn the_commands_and_the_script_are_built_without_running_anything() {
 fn the_script_waits_swaps_keeps_the_old_app_until_confirmed_and_cleans_up_in_that_order() {
     let at = |needle: &str| SWAP_SCRIPT.find(needle).unwrap_or_else(|| panic!("missing: {needle}"));
     assert!(at("kill -0") < at("mv \"$app\" \"$old\""));
-    assert!(at("mv \"$app\" \"$old\"") < at("mv \"$new\" \"$app\""));
+    assert!(at("mv \"$app\" \"$old\"") < at("if ! mv \"$new\" \"$app\""));
     // The old app is removed only after a verdict, never right after the new one is opened (KU-067).
     assert!(at("\"$opener\" -n \"$app\"") < at("confirmed|grace) rm -rf \"$old\""));
     assert!(SWAP_SCRIPT.contains("rollback"));

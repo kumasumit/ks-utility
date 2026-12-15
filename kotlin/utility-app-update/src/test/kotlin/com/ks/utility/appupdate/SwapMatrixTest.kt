@@ -42,7 +42,7 @@ class SwapMatrixTest {
         return lines.drop(1).map { l -> Case(head.zip(l.split('\t')).toMap()) }
     }
 
-    @Test fun theSwapKeepsTheOldAppUntilTheNewOneHasStartedAndNeverLosesData() { // issue: KU-067
+    @Test fun theSwapKeepsTheOldAppUntilTheNewOneHasStartedAndNeverLosesData() { // issue: KU-067 // issue: KU-074 // issue: KU-075
         if (!mac) return
         val shared = shared()
         assertEquals(File(shared, "mac-swap.sh").readText(), SWAP_SCRIPT, "the jar carries the shared script")
@@ -73,8 +73,8 @@ class SwapMatrixTest {
     /** A fake program: it logs, and as the mode says exits, keeps running, or writes its signs to the state file like the helper does. */
     private fun exe(version: String, mode: String, marker: File, state: File): String {
         val head = "#!/bin/sh\nM=\"${marker.path}\"; S=\"${state.path}\"\nN=\$(sed -n 's/^nonce //p' \"\$S\" 2>/dev/null)\necho \"started $version ($mode)\" >> \"\$M\"\n"
-        val started = "echo \"started \$N\" >> \"\$S\"\n"
-        val confirmed = "echo \"confirmed \$N\" >> \"\$S\"\n"
+        val started = "[ ! -f \"\$S\" ] || echo \"started \$N\" >> \"\$S\"\n"
+        val confirmed = "[ ! -f \"\$S\" ] || echo \"confirmed \$N\" >> \"\$S\"\n"
         val stay = "/bin/sleep 30\n"
         return head + when (mode) {
             "exit0" -> "exit 0\n"
@@ -83,6 +83,7 @@ class SwapMatrixTest {
             "adopt" -> started + "/bin/sleep 1\n" + confirmed + stay
             "late" -> started + "/bin/sleep 3\n" + confirmed + stay
             "hang" -> started + stay
+            "dropold" -> started + "O=\"${UpdateConfirm.previousFile(File(state.parentFile, "Player.app")).path}\"\ncase \"\$O\" in */ks-swap-matrix*/Applications/.Player.app.previous) /bin/rm -rf \"\$O\" ;; esac\n" + stay
             "diestarted" -> started + "/bin/sleep 1\nexit 0\n"
             else -> stay
         }
@@ -94,6 +95,7 @@ class SwapMatrixTest {
             File(app, "Contents/Info.plist"),
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>" +
                 "<key>CFBundleIdentifier</key><string>com.example.player</string><key>CFBundleExecutable</key><string>Player</string>" +
+                "<key>LSBackgroundOnly</key><true/>" + // with the real `open`: no Dock icon, no focus
                 "<key>CFBundleName</key><string>Player</string><key>CFBundlePackageType</key><string>APPL</string>" +
                 "<key>CFBundleShortVersionString</key><string>$version</string></dict></plist>",
         )
@@ -148,7 +150,7 @@ class SwapMatrixTest {
             val trust = DesktopInstaller.Trust(listOf(Base64.getEncoder().encodeToString(keys.public.encoded)), "com.example.player", "1.0.0")
             val ran = mutableListOf<List<String>>()
             val installer = DesktopInstaller("Player", { }, osName = "Mac OS X", run = { cmd, _ -> ran += cmd }, exit = {}, later = { _, a -> a() })
-            val result = runCatching { installer.install(dmg, sums, signature, trust, installed, 0, home, false, 2, 5) }
+            val result = runCatching { installer.install(dmg, sums, signature, trust, installed, 0, home, false, c["grace"].toInt(), c["ceiling"].toInt()) }
             File(casedir, "staging.txt").writeText("install returned: $result\n")
             if (result.getOrNull() == Installation.Installing) {
                 val cmd = ran.single()
@@ -175,7 +177,7 @@ class SwapMatrixTest {
             UpdateConfirm.writeState(installed, nonce, "1.1.0")
             val script = File(File(casedir, "tmp"), "ks-update-fast.sh")
             write(script, SWAP_SCRIPT)
-            argv = swapCommand(script, 0, installed, new, old, state, nonce, "1.1.0", sha, failedFile, 2, 5).toMutableList().also { it[6] = opener }
+            argv = swapCommand(script, 0, installed, new, old, state, nonce, "1.1.0", sha, failedFile, c["grace"].toInt(), c["ceiling"].toInt()).toMutableList().also { it[6] = opener }
         }
         val driver = File(shared, "test/swapcase.sh")
         val pb = ProcessBuilder(listOf("bash", driver.path, casedir.path, c["fault"], pidmode, "--") + argv)
@@ -195,6 +197,11 @@ class SwapMatrixTest {
         expect("script left", c["expScript"], verdict.getValue("script_file_left"))
         expect("entries in Applications", c["expEntries"], verdict.getValue("applications_entries").trim())
         if (!verdict.getValue("test_data").startsWith("UNCHANGED")) problems += "${c.name}: the person's data changed"
+        if (c["expPolls"].isNotEmpty()) {
+            val (min, max) = c["expPolls"].split('-').map { it.toInt() }
+            val polls = verdict.getValue("polls").toInt()
+            if (polls !in min..max) problems += "${c.name}: looked $polls times for the program, expected ${c["expPolls"]}"
+        }
         expect("refused paths", "0", verdict.getValue("guard_refusals"))
         if (problems.isEmpty()) output("/bin/rm", "-rf", casedir.path)
         return problems

@@ -10,8 +10,10 @@
 //! the new app as `.X.app.update` while it is staged, and the old one as `.X.app.previous` while
 //! the new one is unconfirmed. When an update is rolled back, `failed-update.json`
 //! (`{version, sha256, at}`) is written in the person's own `~/Library/Application Support/<bundle id>/`,
-//! and the installer refuses that file again unless asked ([`failed_update`]). Standard library
-//! only; nothing here opens a connection.
+//! and the installer refuses that file again unless asked ([`failed_update`]). While the swap script
+//! runs it alone deletes the previous app: [`confirm_startup`] only writes its mark, and [`on_start`]
+//! removes only what a script that died left behind (KU-074). Standard library only; nothing here
+//! opens a connection.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -25,7 +27,8 @@ use crate::app_update::json::Json;
 pub const GRACE_SECONDS: u32 = 15;
 /// How long it waits for `confirmed` from an app that did call [`on_start`].
 pub const CEILING_SECONDS: u32 = 60;
-/// A staged `.update` folder or a `.previous` copy older than this is removed by [`on_start`].
+/// A staged `.update` folder, or a `.previous` copy that is confirmed or that no update waits for,
+/// older than this is removed by [`on_start`].
 pub const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 /// An unconfirmed update's state file and its `.previous` copy older than this are removed by [`on_start`].
 pub const STALE_PENDING_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
@@ -62,16 +65,19 @@ fn current_bundle() -> Option<PathBuf> {
 }
 
 /// Call at process start: tells the swap script that this new app is running the helper, and
-/// removes what an update left behind.
+/// removes what an update whose script died left behind.
 pub fn on_start() -> Cleaned {
     on_start_for(current_bundle().as_deref(), SystemTime::now())
 }
 
 /// Call when the first window has been drawn (any screen the person can see counts, a sign-in
-/// included): confirms the update to the swap script and removes the previous app at once. True
-/// when an update was waiting for it.
+/// included): confirms the update to the swap script, which then removes the previous app. True
+/// when an update was waiting for it. Safe on the UI thread: it reads two small files, never
+/// panics, and writes the mark on a thread of its own.
 pub fn confirm_startup() -> bool {
-    confirm_startup_for(current_bundle().as_deref())
+    confirm_with(current_bundle().as_deref(), |job| {
+        let _ = std::thread::Builder::new().name("ks-update-confirm".into()).spawn(job);
+    })
 }
 
 /// The update that was rolled back, if one is recorded for `bundle_id`; `None` when none.
@@ -161,6 +167,15 @@ fn remove(path: &Path) -> bool {
     }
 }
 
+/// The version in `app`'s `Info.plist` when that is plain XML (as Tauri and jpackage write it),
+/// read without starting a program; `None` otherwise.
+fn plain_version(app: &Path) -> Option<String> {
+    let text = fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+    let (_, rest) = text.split_once("<key>CFBundleShortVersionString</key>")?;
+    let (version, _) = rest.trim_start().strip_prefix("<string>")?.split_once("</string>")?;
+    (!version.contains(['<', '&'])).then(|| version.trim().to_owned())
+}
+
 /// The version in `app`'s `Info.plist`, from macOS's own tool; `None` when it cannot be read.
 fn bundle_version(app: &Path) -> Option<String> {
     let out = Command::new("/usr/libexec/PlistBuddy").args(["-c", "Print :CFBundleShortVersionString"]).arg(app.join("Contents/Info.plist")).output().ok()?;
@@ -170,7 +185,7 @@ fn bundle_version(app: &Path) -> Option<String> {
 /// Whether the running `app` is the version the pending update brings (an old app left running by
 /// a dead script is not).
 fn is_the_new_app(app: &Path, state: &State) -> bool {
-    bundle_version(app).as_deref() == Some(state.version.as_str())
+    plain_version(app).or_else(|| bundle_version(app)).as_deref() == Some(state.version.as_str())
 }
 
 fn age(now: SystemTime, then: Option<SystemTime>) -> Duration {
@@ -197,11 +212,14 @@ pub fn on_start_for(app: Option<&Path>, now: SystemTime) -> Cleaned {
     }
     let (staged, previous, state_file) = (staged_path(app), previous_path(app), state_path(app));
     let mut cleaned = NOTHING;
-    if staged.exists() && age(now, modified(&staged)) > STALE_AFTER {
+    if staged.exists() && age(now, changed(&staged)) > STALE_AFTER {
         cleaned.staging = remove(&staged);
     }
+    // A swap script that still runs deletes the previous app itself, or needs it for a rollback, and ends
+    // within minutes of the last mark: only what is much older was left by one that died (KU-074).
+    let state_age = age(now, modified(&state_file));
     match state {
-        Some(s) if s.has("confirmed") || age(now, modified(&state_file)) > STALE_PENDING_AFTER => {
+        Some(s) if state_age > if s.has("confirmed") { STALE_AFTER } else { STALE_PENDING_AFTER } => {
             if previous.exists() {
                 cleaned.previous = remove(&previous);
             }
@@ -209,7 +227,7 @@ pub fn on_start_for(app: Option<&Path>, now: SystemTime) -> Cleaned {
         }
         Some(_) => {}
         None => {
-            if state_file.exists() {
+            if state_file.exists() && state_age > STALE_AFTER {
                 cleaned.state = remove(&state_file); // not readable: nothing waits for it
             }
             if previous.exists() && age(now, changed(&previous)) > STALE_AFTER {
@@ -220,17 +238,31 @@ pub fn on_start_for(app: Option<&Path>, now: SystemTime) -> Cleaned {
     cleaned
 }
 
+/// [`confirm_startup`] for `app`, writing the mark before it returns.
 pub fn confirm_startup_for(app: Option<&Path>) -> bool {
+    confirm_with(app, |job| job())
+}
+
+/// `background` runs the part that may wait: writing the mark, and asking macOS for the version
+/// when the `Info.plist` is not plain XML.
+fn confirm_with(app: Option<&Path>, background: impl FnOnce(Box<dyn FnOnce() + Send>)) -> bool {
     let Some(app) = app.filter(|a| a.is_dir()) else { return false };
     let Some(state) = read_state(app) else { return false };
-    if !is_the_new_app(app, &state) {
+    let version = plain_version(app);
+    if version.as_ref().is_some_and(|v| *v != state.version) {
         return false;
     }
+    // Not plain XML: `started` was written by on_start after the full check.
+    let (known, started) = (version.is_some(), state.has("started"));
     if !state.has("confirmed") {
-        let _ = append(&state_path(app), &format!("confirmed {}", state.nonce));
+        let app = app.to_path_buf();
+        background(Box::new(move || {
+            if known || is_the_new_app(&app, &state) {
+                let _ = append(&state_path(&app), &format!("confirmed {}", state.nonce));
+            }
+        }));
     }
-    remove(&previous_path(app));
-    true
+    known || started
 }
 
 pub fn failed_update_in(file: &Path) -> Option<FailedUpdate> {
@@ -294,9 +326,10 @@ mod tests {
     }
 
     // issue: KU-067
+    // issue: KU-074
     #[cfg(target_os = "macos")]
     #[test]
-    fn the_new_app_confirms_and_the_old_one_goes_and_only_the_new_app_confirms() {
+    fn the_new_app_confirms_and_leaves_the_old_one_to_the_script_and_only_the_new_app_confirms() {
         let f = Folder::new();
         let new = f.app("1.1.0");
         write_state(&new, "abc123", "1.1.0").unwrap();
@@ -310,14 +343,16 @@ mod tests {
         assert!(!confirm_startup_for(Some(&other)));
         assert_eq!(lines(&new), ["nonce abc123", "version 1.1.0"]);
         assert!(previous.exists());
-        // The new app: started, then confirmed; the previous copy is removed; the state file stays for the script.
+        // The new app: started, then confirmed; the previous copy and the state file stay for the script, its only deleter.
         assert_eq!(on_start_for(Some(&new), SystemTime::now()), NOTHING);
         assert_eq!(lines(&new), ["nonce abc123", "version 1.1.0", "started abc123"]);
         on_start_for(Some(&new), SystemTime::now());
         assert_eq!(lines(&new).len(), 3, "started is written once");
         assert!(confirm_startup_for(Some(&new)));
         assert_eq!(lines(&new).last().unwrap(), "confirmed abc123");
-        assert!(!previous.exists());
+        assert!(previous.join("x").exists(), "the app never deletes it: a rollback may need it");
+        assert_eq!(on_start_for(Some(&new), SystemTime::now()), NOTHING, "another start while the script may still run");
+        assert!(previous.join("x").exists());
         assert!(confirm_startup_for(Some(&new)), "a second call is harmless");
         assert_eq!(lines(&new).iter().filter(|l| l.starts_with("confirmed")).count(), 1);
         // Nothing pending, nothing to do.
@@ -326,7 +361,49 @@ mod tests {
         assert!(!confirm_startup_for(None));
     }
 
+    // issue: KU-074
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn confirming_never_fails_and_writes_off_the_callers_thread() {
+        let f = Folder::new();
+        let app = f.app("1.1.0");
+        write_state(&app, "abc123", "1.1.0").unwrap();
+        let mut job = None;
+        assert!(confirm_with(Some(&app), |j| job = Some(j)));
+        assert_eq!(lines(&app), ["nonce abc123", "version 1.1.0"], "nothing is written on the caller's thread");
+        // The script ended in between: no state file comes back.
+        fs::remove_file(state_path(&app)).unwrap();
+        job.unwrap()();
+        assert!(!state_path(&app).exists());
+        // A state file that cannot be written.
+        write_state(&app, "abc123", "1.1.0").unwrap();
+        let mut read_only = fs::metadata(state_path(&app)).unwrap().permissions();
+        read_only.set_readonly(true);
+        fs::set_permissions(state_path(&app), read_only).unwrap();
+        assert!(confirm_startup_for(Some(&app)));
+        assert_eq!(lines(&app).len(), 2);
+    }
+
+    // issue: KU-074
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_binary_info_plist_is_read_by_macos() {
+        let f = Folder::new();
+        let app = f.app("1.1.0");
+        assert!(Command::new("/usr/bin/plutil").args(["-convert", "binary1"]).arg(app.join("Contents/Info.plist")).status().unwrap().success());
+        write_state(&app, "abc123", "1.1.0").unwrap();
+        on_start_for(Some(&app), SystemTime::now());
+        assert_eq!(lines(&app).last().unwrap(), "started abc123");
+        assert!(confirm_startup_for(Some(&app)));
+        assert_eq!(lines(&app).last().unwrap(), "confirmed abc123");
+        // Another version: not confirmed.
+        write_state(&app, "def456", "1.2.0").unwrap();
+        assert!(!confirm_startup_for(Some(&app)));
+        assert_eq!(lines(&app), ["nonce def456", "version 1.2.0"]);
+    }
+
     // issue: KU-067
+    // issue: KU-074
     #[cfg(target_os = "macos")]
     #[test]
     fn what_an_update_left_behind_is_removed_when_it_is_stale_and_not_before() {
@@ -350,12 +427,22 @@ mod tests {
         assert_eq!(on_start_for(Some(&app), later), NOTHING);
         assert!(previous.exists());
         assert_eq!(on_start_for(Some(&app), much_later), Cleaned { staging: false, previous: true, state: true });
-        // A confirmed one goes at once.
+        // A confirmed one is the script's to remove; what a dead script left goes after an hour.
         dir_with(&previous);
         write_state(&app, "n2", "1.1.0").unwrap();
         assert!(confirm_startup_for(Some(&app)));
-        dir_with(&previous);
-        assert_eq!(on_start_for(Some(&app), now), Cleaned { staging: false, previous: true, state: true });
+        assert_eq!(on_start_for(Some(&app), now), NOTHING);
+        assert!(previous.exists());
+        assert_eq!(on_start_for(Some(&app), later), Cleaned { staging: false, previous: true, state: true });
+        // A state file that cannot be read may be one the installer is writing: it goes after an hour too.
+        fs::write(state_path(&app), "").unwrap();
+        assert_eq!(on_start_for(Some(&app), now), NOTHING);
+        assert_eq!(on_start_for(Some(&app), later), Cleaned { staging: false, previous: false, state: true });
+        // A staged copy keeps the (old) time of the app in the disk image; its age is when it was put there.
+        dir_with(&staged);
+        fs::File::open(&staged).unwrap().set_modified(now - Duration::from_secs(48 * 60 * 60)).unwrap();
+        assert_eq!(on_start_for(Some(&app), now), NOTHING);
+        assert!(staged.exists());
         // No app, no bundle: nothing.
         assert_eq!(on_start_for(None, now), NOTHING);
     }

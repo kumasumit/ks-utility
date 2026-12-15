@@ -34,7 +34,8 @@ class UpdateConfirmTest {
     private fun stateLines(app: File) = File(app.parentFile, ".Player.app.update-state").readLines()
 
     // issue: KU-067
-    @Test fun theNewAppConfirmsAndTheOldOneGoesAndOnlyTheNewAppConfirms() {
+    // issue: KU-074
+    @Test fun theNewAppConfirmsAndLeavesTheOldOneToTheScriptAndOnlyTheNewAppConfirms() {
         if (!mac) return
         val new = app("1.1.0")
         UpdateConfirm.writeState(new, "abc123", "1.1.0")
@@ -48,14 +49,16 @@ class UpdateConfirmTest {
         assertFalse(UpdateConfirm.confirmStartup(oldApp))
         assertEquals(listOf("nonce abc123", "version 1.1.0"), stateLines(new))
         assertTrue(previous.exists())
-        // The new app: started, then confirmed; the previous copy is removed; the state file stays for the script.
+        // The new app: started, then confirmed; the previous copy and the state file stay for the script, its only deleter.
         assertEquals(UpdateConfirm.Cleaned(staging = false, previous = false, state = false), UpdateConfirm.onStart(new, System.currentTimeMillis()))
         assertEquals(listOf("nonce abc123", "version 1.1.0", "started abc123"), stateLines(new))
         UpdateConfirm.onStart(new, System.currentTimeMillis())
         assertEquals(3, stateLines(new).size, "started is written once")
         assertTrue(UpdateConfirm.confirmStartup(new))
         assertEquals("confirmed abc123", stateLines(new).last())
-        assertFalse(previous.exists())
+        assertTrue(File(previous, "x").exists(), "the app never deletes it: a rollback may need it")
+        assertEquals(UpdateConfirm.Cleaned(false, false, false), UpdateConfirm.onStart(new, System.currentTimeMillis()), "another start while the script may still run")
+        assertTrue(File(previous, "x").exists())
         assertTrue(UpdateConfirm.confirmStartup(new), "a second call is harmless")
         assertEquals(1, stateLines(new).count { it.startsWith("confirmed") })
         // Nothing pending, nothing to do.
@@ -64,7 +67,45 @@ class UpdateConfirmTest {
         assertFalse(UpdateConfirm.confirmStartup(null))
     }
 
+    // issue: KU-074
+    @Test fun confirmingNeverThrowsAndWritesOffTheCallersThread() {
+        if (!mac) return
+        val app = app("1.1.0")
+        val state = UpdateConfirm.stateFile(app)
+        UpdateConfirm.writeState(app, "abc123", "1.1.0")
+        val jobs = mutableListOf<() -> Unit>()
+        assertTrue(UpdateConfirm.confirmStartup(app) { jobs += it })
+        assertEquals(listOf("nonce abc123", "version 1.1.0"), stateLines(app), "nothing is written on the caller's thread")
+        // The script ended in between: no state file comes back.
+        state.delete()
+        jobs.single()()
+        assertFalse(state.exists())
+        // A state file that cannot be written, and a thread that cannot start.
+        UpdateConfirm.writeState(app, "abc123", "1.1.0")
+        assertFalse(UpdateConfirm.confirmStartup(app) { throw OutOfMemoryError("unable to create native thread") })
+        assertTrue(state.setWritable(false))
+        assertTrue(UpdateConfirm.confirmStartup(app))
+        assertEquals(2, stateLines(app).size)
+    }
+
+    // issue: KU-074
+    @Test fun aBinaryInfoPlistIsReadByMacOsAndNotOnTheCallersThread() {
+        if (!mac) return
+        val app = app("1.1.0")
+        output("/usr/bin/plutil", "-convert", "binary1", File(app, "Contents/Info.plist").path)
+        UpdateConfirm.writeState(app, "abc123", "1.1.0")
+        UpdateConfirm.onStart(app, System.currentTimeMillis())
+        assertEquals("started abc123", stateLines(app).last())
+        assertTrue(UpdateConfirm.confirmStartup(app))
+        assertEquals("confirmed abc123", stateLines(app).last())
+        // Another version: not confirmed.
+        UpdateConfirm.writeState(app, "def456", "1.2.0")
+        assertFalse(UpdateConfirm.confirmStartup(app))
+        assertEquals(listOf("nonce def456", "version 1.2.0"), stateLines(app))
+    }
+
     // issue: KU-067
+    // issue: KU-074
     @Test fun whatAnUpdateLeftBehindIsRemovedWhenItIsStaleAndNotBefore() {
         if (!mac) return
         val app = app("1.1.0")
@@ -86,12 +127,22 @@ class UpdateConfirmTest {
         assertEquals(UpdateConfirm.Cleaned(false, false, false), UpdateConfirm.onStart(app, later))
         assertTrue(previous.exists())
         assertEquals(UpdateConfirm.Cleaned(staging = false, previous = true, state = true), UpdateConfirm.onStart(app, muchLater))
-        // A confirmed one goes at once.
+        // A confirmed one is the script's to remove; what a dead script left goes after an hour.
         UpdateConfirm.previousFile(app).mkdirs()
         UpdateConfirm.writeState(app, "n2", "1.1.0")
         assertTrue(UpdateConfirm.confirmStartup(app))
-        UpdateConfirm.previousFile(app).mkdirs()
-        assertEquals(UpdateConfirm.Cleaned(staging = false, previous = true, state = true), UpdateConfirm.onStart(app, now))
+        assertEquals(UpdateConfirm.Cleaned(false, false, false), UpdateConfirm.onStart(app, now))
+        assertTrue(previous.exists())
+        assertEquals(UpdateConfirm.Cleaned(staging = false, previous = true, state = true), UpdateConfirm.onStart(app, later))
+        // A state file that cannot be read may be one the installer is writing: it goes after an hour too.
+        UpdateConfirm.stateFile(app).writeText("")
+        assertEquals(UpdateConfirm.Cleaned(false, false, false), UpdateConfirm.onStart(app, now))
+        assertEquals(UpdateConfirm.Cleaned(staging = false, previous = false, state = true), UpdateConfirm.onStart(app, later))
+        // A staged copy keeps the (old) time of the app in the disk image; its age is when it was put there.
+        staged.mkdirs()
+        assertTrue(staged.setLastModified(now - 48L * 60 * 60 * 1000))
+        assertEquals(UpdateConfirm.Cleaned(false, false, false), UpdateConfirm.onStart(app, now))
+        assertTrue(staged.exists())
         // No app, no bundle: nothing.
         assertEquals(UpdateConfirm.Cleaned(false, false, false), UpdateConfirm.onStart(null, now))
     }

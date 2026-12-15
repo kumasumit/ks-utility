@@ -48,8 +48,8 @@ fn exe(version: &str, mode: &str, marker: &Path, state: &Path) -> String {
         marker.display(),
         state.display()
     );
-    let started = "echo \"started $N\" >> \"$S\"\n";
-    let confirmed = "echo \"confirmed $N\" >> \"$S\"\n";
+    let started = "[ ! -f \"$S\" ] || echo \"started $N\" >> \"$S\"\n";
+    let confirmed = "[ ! -f \"$S\" ] || echo \"confirmed $N\" >> \"$S\"\n";
     let stay = "/bin/sleep 30\n";
     head + &match mode {
         "exit0" => "exit 0\n".to_owned(),
@@ -58,6 +58,10 @@ fn exe(version: &str, mode: &str, marker: &Path, state: &Path) -> String {
         "adopt" => format!("{started}/bin/sleep 1\n{confirmed}{stay}"),
         "late" => format!("{started}/bin/sleep 3\n{confirmed}{stay}"),
         "hang" => format!("{started}{stay}"),
+        "dropold" => format!(
+            "{started}O=\"{}\"\ncase \"$O\" in */ks-swap-matrix*/Applications/.Player.app.previous) /bin/rm -rf \"$O\" ;; esac\n{stay}",
+            confirm::previous_path(&state.with_file_name("Player.app")).display()
+        ),
         "diestarted" => format!("{started}/bin/sleep 1\nexit 0\n"),
         _ => stay.to_owned(),
     }
@@ -70,7 +74,7 @@ fn fake_app(dir: &Path, version: &str, mode: &str, marker: &Path, state: &Path) 
         &format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
              <key>CFBundleIdentifier</key><string>com.example.player</string><key>CFBundleExecutable</key><string>Player</string>\
-             <key>CFBundleName</key><string>Player</string><key>CFBundlePackageType</key><string>APPL</string>\
+             <key>LSBackgroundOnly</key><true/><key>CFBundleName</key><string>Player</string><key>CFBundlePackageType</key><string>APPL</string>\
              <key>CFBundleShortVersionString</key><string>{version}</string></dict></plist>"
         ),
         false,
@@ -109,6 +113,8 @@ fn run_case(root: &Path, shared: &Path, c: &Case) -> Vec<String> {
     }
     let failed_file = confirm::failed_path("com.example.player", &home);
     let opener = if c["opener"] == "real" { "/usr/bin/open".to_owned() } else { "open".to_owned() };
+    let grace: u32 = c["grace"].parse().unwrap();
+    let ceiling: u32 = c["ceiling"].parse().unwrap();
     let mut pidmode = c["pid"].clone();
     let sha: String;
     let argv: Vec<String>;
@@ -130,7 +136,7 @@ fn run_case(root: &Path, shared: &Path, c: &Case) -> Vec<String> {
             Ok(())
         };
         let ctx = Context { os: "macos", exe: Some(installed.join("Contents/MacOS/Player")), pid: 0, start: &start };
-        let options = Options { home: home.clone(), retry_failed: false, grace_seconds: 2, ceiling_seconds: 5 };
+        let options = Options { home: home.clone(), retry_failed: false, grace_seconds: grace, ceiling_seconds: ceiling };
         let result = install_with_options(&dmg, "Player", &sums, Some(&signature), &trust, &ctx, &options);
         fs::write(casedir.join("staging.txt"), format!("install returned: {result:?}\n")).unwrap();
         if matches!(result, Ok(Installation::Installing)) {
@@ -157,7 +163,7 @@ fn run_case(root: &Path, shared: &Path, c: &Case) -> Vec<String> {
         confirm::write_state(&installed, &nonce, "1.1.0").unwrap();
         let script = casedir.join("tmp/ks-update-fast.sh");
         write(&script, SWAP_SCRIPT, false);
-        let mut cmd = swap_command(&script, 0, &installed, &new, &old, &state, &nonce, "1.1.0", &sha, &failed_file, 2, 5);
+        let mut cmd = swap_command(&script, 0, &installed, &new, &old, &state, &nonce, "1.1.0", &sha, &failed_file, grace, ceiling);
         cmd[6] = opener;
         argv = cmd;
     }
@@ -188,6 +194,12 @@ fn run_case(root: &Path, shared: &Path, c: &Case) -> Vec<String> {
     expect("script left", &c["expScript"], &verdict["script_file_left"]);
     expect("entries in Applications", &c["expEntries"], verdict["applications_entries"].trim());
     expect("refused paths", "0", &verdict["guard_refusals"]);
+    if let Some((min, max)) = c["expPolls"].split_once('-') {
+        let polls: u32 = verdict["polls"].parse().unwrap();
+        if polls < min.parse().unwrap() || polls > max.parse().unwrap() {
+            problems.push(format!("{name}: looked {polls} times for the program, expected {min}-{max}"));
+        }
+    }
     if !verdict["test_data"].starts_with("UNCHANGED") {
         problems.push(format!("{name}: the person's data changed"));
     }
@@ -198,6 +210,8 @@ fn run_case(root: &Path, shared: &Path, c: &Case) -> Vec<String> {
 }
 
 // issue: KU-067
+// issue: KU-074
+// issue: KU-075
 #[test]
 fn swap_matrix_keeps_the_old_app_until_the_new_one_has_started_and_never_loses_data() {
     let shared = shared();

@@ -7,7 +7,9 @@ case "$w" in before) killparent "$s"; exit 137;; fail) echo "[open#$n] injected 
 if [ -n "$AST_OPEN_FAILS_FOR" ] && grep -q "$AST_OPEN_FAILS_FOR" "$app/Contents/Info.plist" 2>/dev/null; then
   echo "[open#$n] cannot open $app (version $AST_OPEN_FAILS_FOR): exit 1" >> "$AST_LOG"; exit 1; fi
 [ -x "$app/Contents/MacOS/Player" ] || { echo "[open#$n] no executable in $app: exit 1" >> "$AST_LOG"; exit 1; }
-( "$app/Contents/MacOS/Player" >/dev/null 2>&1 & )
+# late: returns 0 at once, like the real one, but the program appears only $s seconds later.
+if [ "$w" = late ]; then ( { /bin/sleep "$s"; "$app/Contents/MacOS/Player"; } >/dev/null 2>&1 & )
+else ( "$app/Contents/MacOS/Player" >/dev/null 2>&1 & ); fi
 echo "[open#$n] launched $app, returned 0" >> "$AST_LOG"
 [ "$w" = after ] && killparent "$s"
 exit 0

@@ -1,8 +1,10 @@
 package com.ks.utility.appupdate
 
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
+import kotlin.concurrent.thread
 
 /**
  * What the app does so that an update can be undone (specs/app-update.md, "Keeping the previous
@@ -17,6 +19,8 @@ import java.security.SecureRandom
  * the new one is unconfirmed. When an update is rolled back, `failed-update.json`
  * (`{version, sha256, at}`) is written in the person's own `~/Library/Application Support/<bundle id>/`,
  * and [DesktopInstaller.install] refuses that file again unless asked ([failedUpdate]).
+ * While the swap script runs it alone deletes the previous app: [confirmStartup] only writes its
+ * mark, and [onStart] removes only what a script that died left behind (KU-074).
  * Nothing here runs on another system than macOS, and nothing opens a connection.
  */
 object UpdateConfirm {
@@ -26,7 +30,7 @@ object UpdateConfirm {
     /** How long it waits for `confirmed` from an app that did call [onStart]. */
     const val CEILING_SECONDS = 60
 
-    /** A staged `.update` folder or a `.previous` copy older than this is removed by [onStart] (1 hour). */
+    /** A staged `.update` folder, or a `.previous` copy that is confirmed or that no update waits for, older than this is removed by [onStart] (1 hour). */
     const val STALE_AFTER_MS = 60L * 60 * 1000
 
     /** An unconfirmed update's state file and its `.previous` copy older than this are removed by [onStart] (24 hours). */
@@ -38,15 +42,18 @@ object UpdateConfirm {
     /** What [onStart] removed. */
     data class Cleaned(val staging: Boolean, val previous: Boolean, val state: Boolean)
 
-    /** Call at process start: tells the swap script that this new app is running the helper, and removes what an update left behind. */
+    /** Call at process start: tells the swap script that this new app is running the helper, and removes what an update whose script died left behind. */
     fun onStart(): Cleaned = onStart(runningBundle(), System.currentTimeMillis())
 
     /**
      * Call when the first window has been drawn (any screen the person can see counts, a sign-in
-     * included): confirms the update to the swap script and removes the previous app at once.
-     * True when an update was waiting for it.
+     * included): confirms the update to the swap script, which then removes the previous app.
+     * True when an update was waiting for it. Safe on the UI thread: it reads two small files, never
+     * throws, and writes the mark on a thread of its own.
      */
-    fun confirmStartup(): Boolean = confirmStartup(runningBundle())
+    fun confirmStartup(): Boolean = confirmStartup(runCatching { runningBundle() }.getOrNull()) { job ->
+        thread(isDaemon = true, name = "ks-update-confirm") { job() }
+    }
 
     /** The update that was rolled back, if it is the one recorded for [bundleId]; null when none. */
     fun failedUpdate(bundleId: String): FailedUpdate? = failedUpdate(failedFile(bundleId, userHome()))
@@ -82,15 +89,20 @@ object UpdateConfirm {
     }
 
     private fun append(file: File, line: String) {
-        FileOutputStream(file, true).use { it.write((line + "\n").toByteArray()) }
+        // Never created: without the file no swap script is waiting any more.
+        Files.write(file.toPath(), (line + "\n").toByteArray(), StandardOpenOption.WRITE, StandardOpenOption.APPEND)
     }
 
     private fun remove(file: File) {
-        if (file.exists() || java.nio.file.Files.isSymbolicLink(file.toPath())) output("/bin/rm", "-rf", file.path)
+        if (file.exists() || Files.isSymbolicLink(file.toPath())) output("/bin/rm", "-rf", file.path)
     }
 
     /** Whether the running [app] is the version the pending update brings (an old app left running by a dead script is not). */
-    private fun isTheNewApp(app: File, state: State) = bundleInfo(app)?.version == state.version
+    private fun isTheNewApp(app: File, state: State) = (plainVersion(app) ?: bundleInfo(app)?.version) == state.version
+
+    /** The version in [app]'s `Info.plist` when that is plain XML (as jpackage and Tauri write it), read without starting a program; null otherwise. */
+    private fun plainVersion(app: File): String? = runCatching { File(app, "Contents/Info.plist").readText() }.getOrNull()
+        ?.let { Regex("<key>CFBundleShortVersionString</key>\\s*<string>([^<&]*)</string>").find(it)?.groupValues?.get(1)?.trim() }
 
     internal fun onStart(app: File?, now: Long): Cleaned {
         if (app == null || !app.isDirectory) return Cleaned(staging = false, previous = false, state = false)
@@ -104,29 +116,34 @@ object UpdateConfirm {
         var removedStaging = false
         var removedPrevious = false
         var removedState = false
-        if (staged.exists() && now - staged.lastModified() > STALE_AFTER_MS) {
+        if (staged.exists() && now - ctime(staged) > STALE_AFTER_MS) {
             runCatching { remove(staged) }.onSuccess { removedStaging = true }
         }
-        val confirmed = state?.has("confirmed") == true
-        val pendingTooOld = state != null && now - stateFile.lastModified() > STALE_PENDING_AFTER_MS
-        if (state != null && (confirmed || pendingTooOld)) {
+        // A swap script that still runs deletes the previous app itself, or needs it for a rollback, and ends
+        // within minutes of the last mark: only what is much older was left by one that died (KU-074).
+        val stateAge = now - stateFile.lastModified()
+        if (state != null && stateAge > if (state.has("confirmed")) STALE_AFTER_MS else STALE_PENDING_AFTER_MS) {
             if (old.exists()) runCatching { remove(old) }.onSuccess { removedPrevious = true }
             runCatching { remove(stateFile) }.onSuccess { removedState = true }
         } else if (state == null) {
-            if (stateFile.exists()) runCatching { remove(stateFile) }.onSuccess { removedState = true } // not readable: nothing waits for it
+            if (stateFile.exists() && stateAge > STALE_AFTER_MS) runCatching { remove(stateFile) }.onSuccess { removedState = true } // not readable: nothing waits for it
             if (old.exists() && now - ctime(old) > STALE_AFTER_MS) runCatching { remove(old) }.onSuccess { removedPrevious = true }
         }
         return Cleaned(removedStaging, removedPrevious, removedState)
     }
 
-    internal fun confirmStartup(app: File?): Boolean {
+    /** [background] runs the part that may wait: writing the mark, and asking macOS for the version when the `Info.plist` is not plain XML. */
+    internal fun confirmStartup(app: File?, background: (() -> Unit) -> Unit = { it() }): Boolean = runCatching {
         if (app == null || !app.isDirectory) return false
         val state = readState(app) ?: return false
-        if (!isTheNewApp(app, state)) return false
-        if (!state.has("confirmed")) append(stateFile(app), "confirmed ${state.nonce}")
-        remove(previousFile(app))
-        return true
-    }
+        val version = plainVersion(app)
+        if (version != null && version != state.version) return false
+        if (!state.has("confirmed")) {
+            background { runCatching { if (version != null || isTheNewApp(app, state)) append(stateFile(app), "confirmed ${state.nonce}") } }
+        }
+        // Not plain XML: `started` was written by onStart after the full check.
+        version != null || state.has("started")
+    }.getOrDefault(false)
 
     internal fun failedUpdate(file: File): FailedUpdate? {
         val text = runCatching { file.readText() }.getOrNull() ?: return null
@@ -136,6 +153,6 @@ object UpdateConfirm {
 
     /** When the folder last changed its name or place (a renamed folder keeps its contents' times). */
     private fun ctime(file: File): Long = runCatching {
-        (java.nio.file.Files.getAttribute(file.toPath(), "unix:ctime", java.nio.file.LinkOption.NOFOLLOW_LINKS) as java.nio.file.attribute.FileTime).toMillis()
+        (Files.getAttribute(file.toPath(), "unix:ctime", java.nio.file.LinkOption.NOFOLLOW_LINKS) as java.nio.file.attribute.FileTime).toMillis()
     }.getOrDefault(file.lastModified())
 }
