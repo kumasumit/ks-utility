@@ -283,7 +283,6 @@ mod tests {
     use super::*;
 
     /// On Windows this file not compiling is what failed (v0.31.0): the Windows CI job runs it.
-    // issue: KU-076
     #[test]
     fn a_folders_change_time_is_read_on_every_platform() {
         let f = Folder::new();
