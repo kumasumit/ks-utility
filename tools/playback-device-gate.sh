@@ -92,6 +92,7 @@ android|tv)
     if [ "$phase" = tvcountdown ]; then
       # Keys only while this app has the focus (never into another app); the focus moves left and right and up and down.
       i=0; while [ $i -lt 60 ] && ! grep -q "GATE READY dpad" "$out/tvcountdown.log"; do sleep 1; i=$((i + 1)); done
+      i=0; while [ $i -lt 20 ] && ! focused; do sleep 0.5; i=$((i + 1)); done   # the window takes the focus a moment after the activity starts
       keys=(KEYCODE_DPAD_RIGHT KEYCODE_DPAD_DOWN KEYCODE_DPAD_LEFT KEYCODE_DPAD_UP); k=0
       while ! grep -q "GATE RESULT tvcountdown " "$out/tvcountdown.log" && [ $k -lt 80 ]; do
         if focused; then adbs shell input keyevent ${keys[$((k % 4))]}; k=$((k + 1)); else echo "GATE BLOCKED tvcountdown: this app does not have the focus; no key sent"; adbs shell dumpsys window | grep mCurrentFocus; break; fi
