@@ -35,8 +35,18 @@ while [ "$code" -ne 0 ] && is_download && [ "$attempt" -le "${#pauses[@]}" ]; do
   if [ -f "$home/gradle.properties" ] && ! grep -q '^org.gradle.logging.stacktrace' "$home/gradle.properties"; then
     echo "org.gradle.logging.stacktrace=all" >> "$home/gradle.properties"
   fi
+  # A fresh process for every try, also for a test command without --no-daemon.
+  if [ -x ./gradlew ]; then ./gradlew --stop > /dev/null 2>&1 || true; fi
   run_tests
   attempt=$((attempt + 1))
 done
+# Gradle's message never says why a plugin was "not found". Ask once more at debug level and keep only
+# the lines with the repositories' answers (KU-077: Maven Central's 429). Never changes the verdict.
+if [ "$code" -ne 0 ] && is_download && [ -x ./gradlew ]; then
+  echo "--- What the repositories answered:"
+  limit=(); if command -v timeout > /dev/null; then limit=(timeout 180); fi
+  { ${limit[@]+"${limit[@]}"} ./gradlew --no-daemon --debug help 2>&1 || true; } \
+    | grep -oE '(HTTP [45][0-9]{2}|status code [45][0-9]{2}|Could not (GET|HEAD)|disabled due to|timed out|Connection (refused|reset)).{0,200}' | sort | uniq -c | head -20 || true
+fi
 if [ "$code" -ne 0 ] && is_download && [ -n "${GITHUB_OUTPUT:-}" ]; then echo "download=true" >> "$GITHUB_OUTPUT"; fi
 exit "$code"

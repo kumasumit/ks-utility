@@ -6,7 +6,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ### Fixed
 
-- **Kotlin builds no longer fail when Maven Central limits a CI runner (`KU-077`, `kotlin/`):** the included builds ask Google's copy of Maven Central before Maven Central itself. Gradle ends a lookup at the first repository that answers 429 and goes on only after a 404, so the copy listed second was never asked, and the build stopped with "Plugin `org.jetbrains.kotlin.jvm` was not found". An app's own `settings.gradle.kts` should use the same order.
+- **Kotlin builds no longer fail when Maven Central limits a CI runner (`KU-077`, `kotlin/`):** the included builds ask Google's copy of Maven Central before Maven Central itself. Gradle ends a lookup at the first repository that answers 429 and goes on only after a 404, so the copy listed second was never asked, and the build stopped with "Plugin `org.jetbrains.kotlin.jvm` was not found". An app's own `settings.gradle.kts` should use the same order. A new tag is announced to one app a minute instead of all nine at once, and a move that still fails on a download prints what the repositories answered.
 
 ## [0.31.1] - 2026-12-16
 

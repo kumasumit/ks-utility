@@ -284,12 +284,12 @@ test("a Kotlin app: a moved dev is retested and the submodule pointer pushed", (
 // --- the test runner and the classifier -----------------------------------------------------
 
 const here = (p: string) => fileURLToPath(new URL(`../tools/${p}`, import.meta.url));
-function runner(testCmd: string, extraEnv: Record<string, string> = {}) {
+function runner(testCmd: string, extraEnv: Record<string, string> = {}, cwd = process.cwd()) {
   const dir = tmp();
   const out = join(dir, "output");
   writeFileSync(out, "");
   const r = spawnSync("bash", [here("bump-test.sh")], {
-    encoding: "utf8",
+    cwd, encoding: "utf8",
     env: { ...process.env, KS_TEST: testCmd, KS_TEST_LOG: join(dir, "tests.log"), KS_RETRY_SLEEP: "0 0", GITHUB_OUTPUT: out, GRADLE_USER_HOME: join(dir, "gh"), ...extraEnv },
   });
   return { status: r.status, text: r.stdout + r.stderr, out: readFileSync(out, "utf8"), dir };
@@ -353,6 +353,26 @@ test("the classifier: dependency-resolution failures are eligible, anything the 
   assert.equal(classify("Could not GET 'https://x'. Received status code 404 from server"), "deterministic");
   assert.equal(classify("something else went wrong"), "other");
   assert.equal(classify(""), "other");
+});
+
+// issue: KU-077
+test("a retry starts a fresh Gradle, and a download that never works says what the repositories answered", () => {
+  const app = tmp();
+  writeFileSync(join(app, "gradlew"), `#!/usr/bin/env bash
+echo "$*" >> "${app}/calls"
+case "$*" in
+  *--debug*) echo "noise"; echo "[DEBUG] HTTP 429: https://repo.maven.apache.org/maven2/x.pom"; echo "[DEBUG] HTTP 429: https://repo.maven.apache.org/maven2/x.pom"; exit 1 ;;
+  --stop) exit 0 ;;
+esac
+echo "Plugin [id: 'org.jetbrains.kotlin.jvm', version: '2.4.21', apply: false] was not found in any of the following sources:"; exit 1
+`);
+  chmodSync(join(app, "gradlew"), 0o755);
+  const r = runner(`./gradlew check`, {}, app);
+  assert.equal(r.status, 1, r.text);
+  assert.equal(readFileSync(join(app, "calls"), "utf8"), "check\n--stop\ncheck\n--stop\ncheck\n--no-daemon --debug help\n");
+  assert.match(r.text, /What the repositories answered:\n\s+2 HTTP 429: https:\/\/repo\.maven\.apache\.org/);
+  assert.doesNotMatch(r.text, /noise/);
+  assert.match(r.out, /download=true/);
 });
 
 // issue: KU-047

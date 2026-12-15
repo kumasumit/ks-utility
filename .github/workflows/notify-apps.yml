@@ -68,6 +68,9 @@ jobs:
     permissions: {}
     strategy:
       fail-fast: false
+      # One app a minute: told all at once, nine moves start together, share Maven Central's rate
+      # limit (429) and queue for the same few macOS runners (KU-077).
+      max-parallel: 1
       matrix:
         app: ${{ fromJSON(needs.plan.outputs.apps) }}
     steps:
@@ -79,6 +82,7 @@ jobs:
           KS_TAG: ${{ needs.plan.outputs.tag }}
           KS_NEWEST: ${{ needs.plan.outputs.newest }}
           KS_MODE: ${{ needs.plan.outputs.mode }}
+          KS_LAST: ${{ strategy.job-index == strategy.job-total - 1 }}
         run: |
           repo="${KS_REPO:-kumasumit/$KS_APP}"
           if [ -z "$GH_TOKEN" ]; then
@@ -97,3 +101,4 @@ jobs:
             exit 1
           fi
           echo "Told $repo about $KS_TAG (newest: $KS_NEWEST, historical: $historical)."
+          [ "$KS_LAST" = true ] || sleep "${KS_STAGGER:-60}"

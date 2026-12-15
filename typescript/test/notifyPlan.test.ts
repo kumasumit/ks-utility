@@ -169,3 +169,11 @@ test("the workflows: the announcement says historical, and the bump never takes 
   assert.doesNotMatch(bump, /client_payload/, "the move always goes to the newest tag");
   assert.match(bump, /ls-remote --tags --refs/);
 });
+
+// issue: KU-077
+test("the apps are told one after the other, a minute apart, so their moves do not start together", () => {
+  const notify = readFileSync(new URL("../../.github/workflows/notify-apps.yml", import.meta.url), "utf8");
+  assert.match(notify, /max-parallel: 1\n/);
+  assert.match(notify, /KS_LAST: \$\{\{ strategy\.job-index == strategy\.job-total - 1 \}\}/);
+  assert.match(notify, /\[ "\$KS_LAST" = true \] \|\| sleep "\$\{KS_STAGGER:-60\}"/);
+});
