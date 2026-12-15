@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const read = (name: string) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
 /** The jobs of a workflow: name and text. */
@@ -56,7 +57,7 @@ test("the engines' Mac job runs only for a change that can differ on a Mac", { s
   writeFileSync(join(dir, "kotlin/archive-engine/src/main/kotlin/A.kt"), "fun a() = 1\n");
   git("add", "-A"); git("commit", "-qm", "a");
   const base = git("rev-parse", "HEAD");
-  const script = new URL("../../.github/mac-needed.sh", import.meta.url).pathname;
+  const script = fileURLToPath(new URL("../../.github/mac-needed.sh", import.meta.url));
   const paths = "^kotlin/archive-engine/(native/|build\\.gradle\\.kts)";
   const needed = (from = base) => execFileSync("bash", [script, from, "HEAD", paths], { cwd: dir, encoding: "utf8" }).trim();
   const change = (file: string, body: string) => { writeFileSync(join(dir, file), body); git("add", "-A"); git("commit", "-qm", file); };

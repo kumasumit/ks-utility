@@ -8,6 +8,7 @@ import { affectedApps, ALL_APPS, APP_REPOS, appsForModule, ARCHIVE_APPS, dependa
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 test("docs-only changes notify no app", () => {
   assert.deepEqual(affectedApps(["specs/log.md", "specs/release-workflow.md", "README.md", "docs/notes.txt"]), []);
@@ -94,7 +95,7 @@ test("mixed Kotlin and Tauri changes combine both without duplicates", () => {
 });
 
 test("CLI outputs valid JSON and notify-apps.yml uses it", () => {
-  const tool = new URL("../tools/affected-apps.mjs", import.meta.url).pathname;
+  const tool = fileURLToPath(new URL("../tools/affected-apps.mjs", import.meta.url));
   const res = spawnSync(process.execPath, [tool, "--json"], { input: "kotlin/playback-engine/a.kt\nspecs/log.md\n", encoding: "utf8" });
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual(JSON.parse(res.stdout), PLAYBACK_APPS);

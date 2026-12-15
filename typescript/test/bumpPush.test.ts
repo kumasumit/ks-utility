@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { bumpPush } from "../tools/bump-push.mjs";
 // @ts-ignore: a plain JavaScript module
 import { classify } from "../tools/failure-class.mjs";
+import { fileURLToPath } from "node:url";
 
 // bump-push.mjs runs git in this process's environment: give it a committer, as the workflow does
 // with `git config user.name`, so the tests do not depend on the machine's own git identity.
@@ -282,7 +283,7 @@ test("a Kotlin app: a moved dev is retested and the submodule pointer pushed", (
 
 // --- the test runner and the classifier -----------------------------------------------------
 
-const here = (p: string) => new URL(`../tools/${p}`, import.meta.url).pathname;
+const here = (p: string) => fileURLToPath(new URL(`../tools/${p}`, import.meta.url));
 function runner(testCmd: string, extraEnv: Record<string, string> = {}) {
   const dir = tmp();
   const out = join(dir, "output");

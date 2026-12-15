@@ -62,7 +62,7 @@ test("the standalone builds' workflows watch every module they need, found in th
   const { readFileSync, readdirSync } = await import("node:fs");
   // @ts-ignore: a plain JavaScript module
   const { edgesAt, graphOf, closure, KINDS } = await import("../tools/module-graph.mjs");
-  const root = new URL("../../", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../../", import.meta.url));
   const edges = edgesAt(root);
   const graph = graphOf(edges, KINDS);
   const watched = new Map<string, Set<string>>(); // module -> modules its workflow watches

@@ -12,6 +12,7 @@ import * as updater from "../src/appUpdate.ts";
 import { appRelease, infixOf, parseApps } from "../tools/desktop-apps.mjs";
 // @ts-ignore: a plain JavaScript module
 import { appIdentityProblems, command, formerCopyProblems, identityProblems, previousRelease, updaterProblems } from "../tools/release-verify.mjs";
+import { fileURLToPath } from "node:url";
 
 const server = { name: "KS App Server", "file-infix": "server", "mac-module": ":desktop:mac", "windows-module": ":desktop:windows", "bundle-id": "com.ks.app", former: true, "renamed-from": "KS App" };
 const client = { name: "KS App", "mac-module": ":desktop:mac:client", "windows-module": ":desktop:windows:client", "bundle-id": "com.ks.app.client" };
@@ -48,7 +49,7 @@ test("desktop-apps is checked, with every reason it is wrong", () => {
   bad([server, { ...client, former: true }], /only one app can be "former"/);
   bad([server, { ...client, "renamed-from": "X" }], /belongs to the former app/);
   bad([server, { ...client, stem: "x" }], /unknown field "stem"/);
-  const cli = spawnSync(process.execPath, [new URL("../tools/desktop-apps.mjs", import.meta.url).pathname, input], { encoding: "utf8" });
+  const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../tools/desktop-apps.mjs", import.meta.url)), input], { encoding: "utf8" });
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(cli.stdout.trim().split("\n").length, 1);
 });

@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { compareTags, planNotification, stableTags } from "../tools/notify-plan.mjs";
 // @ts-ignore: a plain JavaScript module
 import { ALL_APPS, KOTLIN_APPS, PLAYBACK_APPS, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { fileURLToPath } from "node:url";
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e.com" };
 function git(cwd: string, ...a: string[]) {
@@ -17,7 +18,7 @@ function git(cwd: string, ...a: string[]) {
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
 }
-const notifyPlan = new URL("../tools/notify-plan.mjs", import.meta.url).pathname;
+const notifyPlan = fileURLToPath(new URL("../tools/notify-plan.mjs", import.meta.url));
 
 /** A ks-utility-like repository: a first commit with the modules, then one commit and tag per entry of `releases`. */
 function repo(releases: [string, Record<string, string>][]) {

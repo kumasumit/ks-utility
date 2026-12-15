@@ -5,8 +5,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const template = new URL("../../scripts/prepush.sh", import.meta.url).pathname;
+const template = fileURLToPath(new URL("../../scripts/prepush.sh", import.meta.url));
 
 function repo(config?: string) {
   const dir = mkdtempSync(join(tmpdir(), "ks-prepush-"));

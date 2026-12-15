@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore: a plain .mjs tool
 import { MAX_ATTEMPTS, decide, evidenceLine, retryArgs, run, scrub, verificationReports } from "../tools/gradle-retry.mjs";
+import { fileURLToPath } from "node:url";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/gradle-retry/${name}`, import.meta.url), "utf8");
 const same = { head: "a".repeat(40), tracked: "" };
@@ -90,9 +91,9 @@ test("a changed candidate is not retried", async () => {
 
 test("the command line runs a real command through bash and returns its code", { skip: process.platform === "win32" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "ks-retry-cli-"));
-  const tool = new URL("../tools/gradle-retry.mjs", import.meta.url).pathname;
+  const tool = fileURLToPath(new URL("../tools/gradle-retry.mjs", import.meta.url));
   const script = join(dir, "fake-gradle");
-  writeFileSync(script, `#!/usr/bin/env bash\ncount_file="${dir}/count"\nn=$(cat "$count_file" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$count_file"\nif [ $n -eq 1 ]; then cat "${new URL("./fixtures/gradle-retry/read-timeout.log", import.meta.url).pathname}"; exit 1; fi\necho BUILD SUCCESSFUL\n`);
+  writeFileSync(script, `#!/usr/bin/env bash\ncount_file="${dir}/count"\nn=$(cat "$count_file" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$count_file"\nif [ $n -eq 1 ]; then cat "${fileURLToPath(new URL("./fixtures/gradle-retry/read-timeout.log", import.meta.url))}"; exit 1; fi\necho BUILD SUCCESSFUL\n`);
   chmodSync(script, 0o755);
   // A checkout: the retry needs proof that the candidate did not change.
   for (const a of [["init", "-q"], ["add", "fake-gradle"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"]]) assert.equal(spawnSync("git", a, { cwd: dir }).status, 0);

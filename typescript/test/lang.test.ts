@@ -36,6 +36,7 @@ import {
   toComposeXml,
   type Term,
 } from "../src/index.ts";
+import { fileURLToPath } from "node:url";
 
 const root = new URL("../../", import.meta.url);
 const terms = JSON.parse(readFileSync(new URL("lang/hindi-terms.json", root), "utf8")) as Term[];
@@ -217,7 +218,7 @@ test("the Hindi style guide table and the term data agree", () => {
 });
 
 test("the command line check and Android conversion", () => {
-  const tool = new URL("../tools/lang.mjs", import.meta.url).pathname;
+  const tool = fileURLToPath(new URL("../tools/lang.mjs", import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), "ks-lang-"));
   try {
     const app = join(dir, "app");
@@ -263,7 +264,7 @@ test("the command line check and Android conversion", () => {
 
     // Inside an app, the package is in node_modules, where Node strips no types.
     const pkg = join(dir, "node_modules/ks-utility");
-    const repo = new URL("../../", import.meta.url).pathname;
+    const repo = fileURLToPath(new URL("../../", import.meta.url));
     for (const part of ["typescript/src/lang", "typescript/tools", "lang"]) cpSync(join(repo, part), join(pkg, part), { recursive: true });
     const inModules = spawnSync(process.execPath, [join(pkg, "typescript/tools/lang.mjs"), "check", app], { encoding: "utf8" });
     assert.equal(inModules.status, 0, inModules.stderr);
@@ -371,7 +372,7 @@ test("the Kotlin translator's expected values are what Intl says", (t) => {
 });
 
 test("the command line with more languages", () => {
-  const tool = new URL("../tools/lang.mjs", import.meta.url).pathname;
+  const tool = fileURLToPath(new URL("../tools/lang.mjs", import.meta.url));
   const run = (...args: string[]) => spawnSync(process.execPath, [tool, ...args], { encoding: "utf8" });
   const dir = mkdtempSync(join(tmpdir(), "ks-lang-"));
   try {
@@ -466,7 +467,7 @@ test("XLIFF: one unit per text and per plural form of the language, and back", (
 });
 
 test("the command line: status, XLIFF round trip, context, outdated, pseudo", () => {
-  const tool = new URL("../tools/lang.mjs", import.meta.url).pathname;
+  const tool = fileURLToPath(new URL("../tools/lang.mjs", import.meta.url));
   const run = (...args: string[]) => spawnSync(process.execPath, [tool, ...args], { encoding: "utf8" });
   const dir = mkdtempSync(join(tmpdir(), "ks-lang-"));
   try {
@@ -530,7 +531,7 @@ test("the translation editor: served on this computer only, saves only what pass
     writeFileSync(join(other, "en.json"), JSON.stringify({ "x.cancel": "Cancel order" }));
     writeFileSync(join(other, "hi.json"), JSON.stringify({ "x.cancel": "ऑर्डर रद्द करें" }));
     writeFileSync(join(other, "ru.json"), JSON.stringify({ "x.cancel": "Отменить заказ" }));
-    const root = new URL("../../", import.meta.url).pathname;
+    const root = fileURLToPath(new URL("../../", import.meta.url));
     const editor = await startEditor({ dirs: [dir], memory: [other], root, languages: ["ru"] });
     try {
       const base = editor.url.slice(0, editor.url.indexOf("/?"));

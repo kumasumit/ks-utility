@@ -33,7 +33,7 @@ const problems = (extra?: Record<string, string>) => { const u = utility(extra);
 // issue: KU-052
 test("ks-utility: a graph that keeps to its policy has no problem; the real repository too", () => {
   assert.deepEqual(problems(), []);
-  const root = new URL("../../", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../../", import.meta.url));
   const files = execFileSync("git", ["-C", root, "ls-files", "kotlin"], { encoding: "utf8" }).split("\n").filter(Boolean);
   assert.deepEqual(utilityCapabilityProblems(files, (f: string) => { try { return readFileSync(join(root, f), "utf8"); } catch { return ""; } }), []);
 });

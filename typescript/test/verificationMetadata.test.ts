@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore: a plain .mjs tool
 import { check, merge, parse, problems, markers } from "../tools/verification-metadata.mjs";
+import { fileURLToPath } from "node:url";
 
 const doc = (components: string, config = "<verify-metadata>true</verify-metadata>\n      <verify-signatures>false</verify-signatures>", trusted = "") => `<?xml version="1.0" encoding="UTF-8"?>
 <verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
@@ -53,7 +54,7 @@ test("check: missing fails, uncommitted fails, committed passes; the CLI warns o
   assert.deepEqual(check(root).problems, []);
   writeFileSync(join(root, "gradle.properties"), "org.gradle.dependency.verification=lenient\n");
   assert.match(check(root).notes.join(), /lenient/);
-  const tool = new URL("../tools/verification-metadata.mjs", import.meta.url).pathname;
+  const tool = fileURLToPath(new URL("../tools/verification-metadata.mjs", import.meta.url));
   const empty = mkdtempSync(join(tmpdir(), "ks-verif-none-"));
   const env = { ...process.env, GITHUB_STEP_SUMMARY: "" };
   assert.equal(spawnSync("node", [tool, "check", empty], { env }).status, 1, "production: missing fails");

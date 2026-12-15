@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { buildEdges, closure, dependantsOf, edgesAt, edgesInBuildFile, graphOf, includesInSettings, KINDS, SHIPPED } from "../tools/module-graph.mjs";
 // @ts-ignore: a plain JavaScript module
 import { affectedApps, ALL_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS } from "../tools/affected-apps.mjs";
+import { fileURLToPath } from "node:url";
 
 const names = ["a", "b", "c", "d"];
 
@@ -69,7 +70,7 @@ test("a sample host is a harness: what it uses ships with nothing", () => {
 
 // issue: KU-051
 test("the real graph: what each build ships, and what only its tests need", () => {
-  const root = new URL("../../", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../../", import.meta.url));
   const edges = edgesAt(root);
   const shipped = graphOf(edges, SHIPPED);
   assert.deepEqual([...shipped.get("file-engine")], ["archive-engine"]);
