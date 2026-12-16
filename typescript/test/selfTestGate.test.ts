@@ -71,7 +71,7 @@ test("a release builds the DEV variant for the test, a DEV build tests its own f
       mkdirSync(join(dir, `desktop/app/build/compose/binaries/main-release/${ext}`), { recursive: true });
       writeFileSync(join(dir, `desktop/app/build/compose/binaries/main-release/${ext}/App.${ext}`), "the release's");
       // Stands in for Gradle: records the call and makes the DEV installer.
-      writeFileSync(join(dir, "ks-gradle"), `#!/bin/sh\necho "$*" > "${dir}/call"\nmkdir -p desktop/app/build/compose/binaries/main-release/${ext}\necho dev > "desktop/app/build/compose/binaries/main-release/${ext}/App DEV.${ext}"\n`, { mode: 0o755 });
+      writeFileSync(join(dir, "ks-gradle"), `#!/bin/sh\necho "$*" > "${dir}/call"\n[ ! -e desktop/app/build/compose/binaries ] || exit 9 # the release's installer must be gone\nmkdir -p desktop/app/build/compose/binaries/main-release/${ext}\necho dev > "desktop/app/build/compose/binaries/main-release/${ext}/App DEV.${ext}"\n`, { mode: 0o755 });
       for (const a of [["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]]) assert.equal(spawnSync("git", a, { cwd: dir }).status, 0);
       const r = bash(code, dir, { RUNNER_TEMP: dir, GITHUB_JOB: job, PROD, MODULE: ":desktop:app", APP: "ks-app", VERSION: "1.2.0", CODE: "10200", KS_PROPS: "" });
       assert.equal(r.status, 0, r.stdout + r.stderr);

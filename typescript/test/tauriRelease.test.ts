@@ -238,6 +238,7 @@ test("what the build jobs verified must be the drafted bytes, for every installe
   assert.equal(check(`${a} ${dmg};\n  ${b} ${exe}; `), "", "both outputs, joined on lines");
   assert.match(check(`${b} ${dmg};`), /is not in this release/, "other bytes");
   assert.match(check(`${a} other.dmg;`), /is not in this release/);
+  assert.match(check(`${a} ${dmg};${a} other.zip;`), /^::error::other\.zip as verified[^\n]*\n$/, "it stops there");
   assert.match(check(`${b} ${exe};`, { sums: [[a, dmg], [b, exe], [c, msi]] }), /x-v1\.2\.0-windows-x64\.msi was not verified/, "its job is skipped for the msi too");
   assert.match(check(`${a} ${dmg};report-only ${dmg};`), /verified as a DEV build/);
   assert.equal(check(`${a} ${dmg};report-only ${dmg};`, { release: false }), "");
