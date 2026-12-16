@@ -413,7 +413,7 @@ setInterval(() => {}, 1000);`;
     assert.equal(r.code, 124, r.stderr);
     assert.ok(Date.now() - started < 20000);
     assert.match(r.stderr, /TIMEOUT ks-a/);
-    assert.match(r.stderr, /last step started: stuck-step/);
+    assert.match(r.stderr, /last progress line: stuck-step/);
     const [grand, child] = readFileSync(pids, "utf8").split("\n").map(Number);
     assert.ok(await waitDead(child), "the program is gone");
     assert.ok(await waitDead(grand), "its helper is gone");

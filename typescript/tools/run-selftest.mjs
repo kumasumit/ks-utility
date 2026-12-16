@@ -336,7 +336,7 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
     io.err(`could not start ${o.exe}: ${run.error.message}\n`);
     code = 2;
   } else if (run.timedOut) {
-    const where = run.c.progress ? `; last step started: ${run.c.progress}` : "; no progress line seen";
+    const where = run.c.progress ? `; last progress line: ${run.c.progress}` : "; no progress line seen";
     fail([`TIMEOUT ${o.app}: no exit after ${o.timeout} s (+${o.grace} s grace); the process tree was killed${run.stuck ? " but the program is still running" : ""}${where}`]);
     printEvidence(io, o, run, fileLines, pngs);
     code = 124;
