@@ -30,7 +30,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appRelease, infixOf, parseApps } from "./desktop-apps.mjs";
 import { aabAttribute, aapt2, checkFile, installerWant, msiProperty, powershell, zipEntries } from "./release-version.mjs";
@@ -348,11 +348,41 @@ async function waitWithTimeout(promise, ms) {
 // The process $env:KS_PID and everything below it, as $seen.
 const TREE = "$seen = @([int]$env:KS_PID); $q = [System.Collections.Generic.Queue[int]]::new(); $q.Enqueue([int]$env:KS_PID); $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId; while ($q.Count) { $cur = $q.Dequeue(); foreach ($c in ($all | Where-Object { $_.ParentProcessId -eq $cur })) { if ($seen -notcontains $c.ProcessId) { $seen += [int]$c.ProcessId; $q.Enqueue([int]$c.ProcessId) } } }; ";
 
+/** Is the app in this checkout a tray app: `"tray": true` in its ks-suite.json? */
+export function isTrayApp(dir = process.cwd()) {
+  const card = join(dir, "ks-suite.json");
+  return existsSync(card) && JSON.parse(readFileSync(card, "utf8")).tray === true;
+}
+
+// On a runner only: on a person's Mac the same bundle id may be the app they are using.
+function quitByBundleId(id) {
+  if (process.env.GITHUB_ACTIONS !== "true") return;
+  spawnSync("osascript", ["-e", "on run argv", "-e", "tell application id (item 1 of argv) to quit", "-e", "end run", id], { stdio: "ignore", timeout: 5_000 });
+}
+
 /**
  * Asks `child` to end as the system does (Windows: its windows are closed; elsewhere SIGTERM) and
  * says what was wrong: it stays, or ends with an error. `exit()` is its exit code or signal so far.
+ * A `tray` app (ks-suite.json) stays in the notification area when its windows close, so on Windows
+ * it must stay up for `residentMs` more and is then stopped. On macOS it is first asked by its
+ * `bundleId`, as the Dock does, and by SIGTERM when that does not end it.
  */
-export async function quitProblems(what, child, exited, exit, { platform = process.platform, ps = powershell, timeoutMs = 20_000 } = {}) {
+export async function quitProblems(what, child, exited, exit, { platform = process.platform, ps = powershell, timeoutMs = 20_000, tray = false, residentMs = 5_000, bundleId = "", askToQuit = quitByBundleId } = {}) {
+  if (tray && platform === "win32") {
+    await waitWithTimeout(exited, residentMs);
+    if (exit() !== null) return [`${what} is a tray app but ended by itself (${exit()})`];
+    ps("Stop-Process -Id ([int]$env:KS_PID) -Force", { KS_PID: String(child.pid) });
+    await waitWithTimeout(exited, timeoutMs);
+    if (exit() === null) return [`${what} is still there ${timeoutMs / 1000} s after it was stopped`];
+    console.log(`${what}: a tray app, stayed up and was stopped`);
+    return [];
+  }
+  if (tray && platform === "darwin" && bundleId) {
+    askToQuit(bundleId);
+    await waitWithTimeout(exited, residentMs);
+    if (exit() === 0) { console.log(`${what}: ended when asked to`); return []; }
+    if (exit() !== null) return [`${what} ended with an error when asked to quit (${exit()})`];
+  }
   if (platform === "win32") {
     ps(`${TREE}foreach ($id in $seen) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [void]$p.CloseMainWindow() } }`, { KS_PID: String(child.pid) });
   } else child.kill("SIGTERM");
@@ -405,7 +435,7 @@ export async function stopProcessTree(child, exited, {
 }
 
 /** Starts `command` and requires it to be running after a while (and with `cleanExit`, to end when asked). */
-async function staysUp(what, command, args, cleanExit = false) {
+async function staysUp(what, command, args, cleanExit = false, quit = {}) {
   const log = join(mkdtempSync(join(tmpdir(), "ks-start-")), "app.log");
   const out = openSync(log, "w");
   const child = spawn(command, args, { stdio: ["ignore", out, out] });
@@ -420,7 +450,7 @@ async function staysUp(what, command, args, cleanExit = false) {
   const problems = [];
   if (exit !== null) return [`${what} ended within ${ALIVE_MS / 1000} s (${exit})\n${text}`];
   console.log(`${what}: still running after ${ALIVE_MS / 1000} s`);
-  if (cleanExit) problems.push(...(await quitProblems(what, child, exited, () => exit)));
+  if (cleanExit) problems.push(...(await quitProblems(what, child, exited, () => exit, quit)));
   // On Windows the launcher's children go too and must exit before uninstall touches the files.
   await stopProcessTree(child, exited);
   if (/Exception in thread "main"|NoClassDefFoundError|UnsatisfiedLinkError/.test(text)) problems.push(`${what} reports an error while starting\n${text}`);
@@ -437,7 +467,10 @@ export function selfTestProblems(what, exe, o, runner = fileURLToPath(new URL(".
 }
 
 // What is done with the installed program: [the evidence's name for it, (what, exe) => problems].
-const startUse = (cleanExit) => [`start, still running after 20 s${cleanExit ? ", ends when asked to" : ""}`, (what, exe) => staysUp(what, exe, [], cleanExit)];
+const startUse = (cleanExit, tray = isTrayApp()) => [
+  `start, still running after 20 s${!cleanExit ? "" : tray && process.platform === "win32" ? ", a tray app: stays up until stopped" : ", ends when asked to"}`,
+  (what, exe) => staysUp(what, exe, [], cleanExit, { tray, bundleId: tray && process.platform === "darwin" ? plist(dirname(dirname(dirname(exe))), "CFBundleIdentifier") : "" }),
+];
 const selfTestUse = (o) => ["self-test", (what, exe) => selfTestProblems(what, exe, o)];
 
 async function startDmg(file, version, [, use]) {

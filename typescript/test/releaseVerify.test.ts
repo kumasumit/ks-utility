@@ -11,7 +11,7 @@ import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -451,6 +451,35 @@ test("a clean exit: an app that ends when asked passes; one that stays or crashe
   assert.deepEqual(await windows(0), []);
   assert.match((await windows(143)).join(), /ended with an error/);
   assert.match(scripts[0], /Win32_Process[\s\S]*CloseMainWindow/);
+});
+
+test("the clean exit of a tray app", async () => {
+  const tray = async (platform: string, ends: string | number | null, on: "ask" | "stop" | "start" | "never" = "stop") => {
+    const did: string[] = [];
+    let exit: string | number | null = on === "start" ? ends : null;
+    let done = () => {};
+    const exited = new Promise<void>((d) => { done = d; });
+    if (on === "start") done();
+    const act = (what: "ask" | "stop") => { did.push(what); if (what === on) { exit = ends; done(); } };
+    const found = await quitProblems("app", { pid: 7, kill: () => act("stop") }, exited, () => exit, {
+      platform, tray: true, bundleId: "com.example.app", residentMs: 20, timeoutMs: 20,
+      ps: (x: string) => { assert.match(x, /Stop-Process -Id/); act("stop"); return ""; }, askToQuit: (id: string) => { assert.equal(id, "com.example.app"); act("ask"); },
+    });
+    return [did.join(), found.join()];
+  };
+  assert.deepEqual(await tray("win32", 1), ["stop", ""], "stopped: its exit code does not count");
+  assert.match((await tray("win32", 3, "start"))[1], /ended by itself \(3\)/);
+  assert.match((await tray("win32", null, "never"))[1], /still there/);
+  assert.deepEqual(await tray("darwin", 0, "ask"), ["ask", ""]);
+  assert.deepEqual(await tray("darwin", "SIGTERM"), ["ask,stop", ""], "SIGTERM when asking did nothing");
+  assert.match((await tray("darwin", 3, "ask"))[1], /ended with an error/);
+
+  const dir = mkdtempSync(join(tmpdir(), "ks-tray-"));
+  assert.equal(isTrayApp(dir), false, "no card");
+  for (const [card, want] of [['{"tray": true}', true], ['{"name": "x"}', false]] as const) {
+    writeFileSync(join(dir, "ks-suite.json"), card);
+    assert.equal(isTrayApp(dir), want);
+  }
 });
 
 test("the self-test gate: the runner's exit code decides, and only a DEV installer is started", async () => {

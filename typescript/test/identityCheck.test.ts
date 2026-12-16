@@ -21,8 +21,8 @@ function repo() {
     return r.stdout.trim();
   };
   git(["init", "-q", "-b", "dev"]);
-  const commit = (message: string, author = ALLOWED_EMAIL, committer = author) => {
-    git(["commit", "-q", "--allow-empty", "-m", message], { GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: author, GIT_COMMITTER_NAME: "c", GIT_COMMITTER_EMAIL: committer });
+  const commit = (message: string, author = ALLOWED_EMAIL, committer = author, committerName = "c") => {
+    git(["commit", "-q", "--allow-empty", "-m", message], { GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: author, GIT_COMMITTER_NAME: committerName, GIT_COMMITTER_EMAIL: committer });
     return git(["rev-parse", "HEAD"]);
   };
   const check = (...args: string[]) => spawnSync(process.execPath, [tool, ...args], { cwd: dir, encoding: "utf8" });
@@ -44,10 +44,16 @@ test("only the owner's commits pass, and only the range given is judged", () => 
 
   const web = r.commit("fix: c", ALLOWED_EMAIL, "noreply@github.com");
   assert.match(r.check(`${other}..${web}`).stdout, /the committer is noreply@github\.com/);
+  const button = r.commit("feat: merged on GitHub (#1)", ALLOWED_EMAIL, "noreply@github.com", "GitHub");
+  assert.equal(r.check(`${web}..${button}`).status, 0, "GitHub's merge button, the owner as author");
+  const byGitHub = r.commit("feat: not the owner's", "noreply@github.com", "noreply@github.com", "GitHub");
+  assert.match(r.check(`${button}..${byGitHub}`).stdout, /the author is noreply@github\.com/);
+  const credited = r.commit("feat: merged (#2)\n\nCo-authored-by: A <a@example.com>", ALLOWED_EMAIL, "noreply@github.com", "GitHub");
+  assert.equal(r.check(`${byGitHub}..${credited}`).status, 1, "a squash that credits another still fails");
   assert.equal(r.check(`${good}..${other}`, "--email", "someone@example.com").status, 1, "the committer is still another");
 
   const trailer = r.commit("fix: d\n\nCo-Authored-By: A Person <a@example.com>");
-  assert.match(r.check(`${web}..${trailer}`).stdout, /Co-Authored-By trailer/);
+  assert.match(r.check(`${credited}..${trailer}`).stdout, /Co-Authored-By trailer/);
 });
 
 test("a merge's own commits are judged through the range, not GitHub's merge ref", () => {
