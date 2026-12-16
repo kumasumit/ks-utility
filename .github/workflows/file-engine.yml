@@ -1,7 +1,8 @@
 name: File engine
 
 # Builds and tests kotlin/file-engine (including its included archive-engine dependency) on
-# Linux, macOS (Apple silicon), and Windows whenever either module changes (specs/file-engine.md).
+# Linux and Windows whenever either module changes (specs/file-engine.md), and on macOS
+# (Apple silicon) when run by hand.
 # PDF: the unit tests render real PDFs with each OS's own renderer (PdfRendererTest): CoreGraphics
 # through the bundled helper on macOS, Windows.Data.Pdf through Windows PowerShell on Windows; on
 # Linux, which has none, they check the clean "not available" answer. The Android renderer
@@ -19,7 +20,7 @@ permissions:
   contents: read
 
 # Concurrency per job, not per run (KU-069): a newer push cancels the Linux, Windows and Android
-# jobs it replaces, but never a macOS job already queued or running (hosted Macs are scarce: a
+# jobs it replaces, but never a macOS job someone started by hand (hosted Macs are scarce: a
 # cancelled Mac job loses its place in the queue). A newer Mac job waits for the one before.
 
 defaults:
@@ -89,46 +90,13 @@ jobs:
           ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
         run: ./gradlew assemble lint
 
-  # Whether this change needs the Mac (KU-069): native code, build files, this workflow, or a
-  # changed line that names a system or native code (.github/mac-needed.sh). Portable Kotlin is
-  # tested on Linux and Windows; a run by hand always takes the Mac.
-  mac-needed:
-    name: Does this change need the Mac
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      needed: ${{ steps.paths.outputs.needed }}
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Changed paths
-        id: paths
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          PATHS: '^kotlin/(file-engine|archive-engine)/(native/|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/)|^kotlin/file-engine/src/(main|test)/.*/pdf/|^\.github/workflows/file-engine\.yml'
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then needed=true; else needed="$(bash .github/mac-needed.sh "$BASE" "$GITHUB_SHA" "$PATHS")"; fi
-          echo "needed=$needed" >> "$GITHUB_OUTPUT"
-          echo "The macOS job: $([ "$needed" = true ] && echo runs || echo "not needed for this change (Linux and Windows test it)")." >> "$GITHUB_STEP_SUMMARY"
-
+  # By hand only (D62): no push or pull request waits for a hosted Mac.
   macos:
     name: macOS (Apple silicon)
-    needs: mac-needed
     concurrency:
       group: file-engine-${{ github.ref }}-macos
       cancel-in-progress: false
-    # Pushes to dev, other pull requests and a run by hand. The release pull request (dev into
-    # main) holds commits that dev's own pushes have already tested, and a second Mac job then
-    # would take a runner from the releases.
-    if: >-
-      needs.mac-needed.outputs.needed == 'true' &&
-      (github.event_name != 'pull_request' || github.head_ref != 'dev' ||
-      github.event.pull_request.head.repo.full_name != github.repository)
+    if: github.event_name == 'workflow_dispatch'
     outputs:
       started: ${{ steps.started.outputs.started }}
     runs-on: macos-15

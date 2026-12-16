@@ -105,6 +105,8 @@ test("ci-passed is only for a DEV build, and any doubt means false", () => {
   const w = readFileSync(new URL("../../.github/workflows/tauri-app-release-check.yml", import.meta.url), "utf8");
   assert.match(w, /id: ci\n        if: steps\.variant\.outputs\.variant == 'dev' && inputs\.ci-workflow != ''/);
   assert.match(w, /ci_passed: \$\{\{ steps\.ci\.outputs\.passed \|\| 'false' \}\}/);
+  assert.match(w, /ci_passed_mac: \$\{\{ steps\.ci\.outputs\.passed_mac \|\| 'false' \}\}/);
+  assert.match(w, /actions\/runs\/\$\{url##\*\/\}\/jobs/, "a Mac job of that very run");
   assert.match(w, /actions: read/);
   // The query takes the same commit's successful push or manual runs only.
   assert.match(w, /head_sha=\$GITHUB_SHA&status=success/);

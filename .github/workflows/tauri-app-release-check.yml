@@ -80,6 +80,9 @@ on:
       ci-passed:
         description: "true for a DEV build whose commit already has a successful run of ci-workflow (a push or a manual run): the app's DEV build jobs may skip the tests that run in full in that CI, on the same system. Always false for a release and a production rehearsal, which test again."
         value: ${{ jobs.check.outputs.ci_passed }}
+      ci-passed-mac:
+        description: "As ci-passed, for the app's macOS build job: true only when a macOS job of that CI run passed. An app whose routine CI uses no Mac tests on macOS in its DEV build."
+        value: ${{ jobs.check.outputs.ci_passed_mac }}
       dev-version:
         description: "The DEV build's version, X.Y.Z-dev+<commit> (empty for a release); its files are named <app>-dev-<dev-version>-<platform>.<ext>."
         value: ${{ jobs.check.outputs.dev_version }}
@@ -101,6 +104,7 @@ jobs:
       actions: read
     outputs:
       ci_passed: ${{ steps.ci.outputs.passed || 'false' }}
+      ci_passed_mac: ${{ steps.ci.outputs.passed_mac || 'false' }}
       tag: ${{ steps.v.outputs.tag }}
       version: ${{ steps.v.outputs.version }}
       platform: ${{ steps.v.outputs.platform }}
@@ -277,6 +281,14 @@ jobs:
           fi
           if [[ "$url" == https://* ]]; then
             echo "passed=true" >> "$GITHUB_OUTPUT"
+            # An app's routine CI uses no Mac (D62): a green run counts for the macOS tests only when a
+            # macOS job of that run passed. Any doubt and the Mac build tests.
+            macs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${url##*/}/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion == "success" and any(.labels[]?; test("macos"; "i")))] | length' || true)"
+            if [[ "$macs" =~ ^[1-9][0-9]*$ ]]; then
+              echo "passed_mac=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice::no macOS job passed in that run: a macOS build runs its tests itself."
+            fi
             if [ "$checked_sha" = "$GITHUB_SHA" ]; then
               echo "::notice::$CI passed for this commit ($url): the DEV build leaves out the tests it ran."
               [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Tests: passed in [$CI]($url) for this commit." >> "$GITHUB_STEP_SUMMARY"
