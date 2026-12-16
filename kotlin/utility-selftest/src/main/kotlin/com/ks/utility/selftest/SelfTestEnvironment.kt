@@ -1,32 +1,34 @@
 package com.ks.utility.selftest
 
+import kotlin.math.roundToLong
+
 /**
- * The self-test settings from the environment (D61 section 1). [read] takes the map as a
- * parameter, so a test or an Android host passes its own. [enabled] only when `KS_SELFTEST` is
- * `1` or `true`; a production desktop build ignores it altogether (it does not contain this module).
+ * The self-test settings from the environment (D61 section 1, `specs/self-test.md`), the same rules as the
+ * Rust `Config`. [read] takes the map as a parameter, so a test or an Android host passes its own, and
+ * gives `null` unless `KS_SELFTEST` is exactly `1`: a production build does not contain this module at all.
  */
 class SelfTestEnvironment(
-    val enabled: Boolean,
-    /** `KS_SELFTEST_OUT`: the file the result line is written to. */
+    /** `KS_SELFTEST_OUT`: the file the result line is written to, besides stdout. */
     val out: String?,
     /** `KS_SELFTEST_SHOTS`: the folder for failure screenshots. */
     val shots: String?,
-    /** `KS_SELFTEST_TIMEOUT` in seconds. */
-    val timeoutSeconds: Int,
+    /** `KS_SELFTEST_TIMEOUT`: the app's own time limit, for a watchdog of its own; the runner kills at its limit anyway. */
+    val timeoutMillis: Long,
 ) {
     companion object {
         const val DEFAULT_TIMEOUT_SECONDS: Int = 180
 
-        /** Throws [IllegalArgumentException] for a timeout that is not a whole number of 1 to 86400 seconds. */
-        fun read(env: Map<String, String> = System.getenv()): SelfTestEnvironment {
-            val timeout = env["KS_SELFTEST_TIMEOUT"]?.takeIf { it.isNotBlank() }?.let {
-                requireNotNull(it.trim().toIntOrNull()?.takeIf { s -> s in 1..86_400 }) { "KS_SELFTEST_TIMEOUT must be 1 to 86400 seconds, not \"$it\"" }
-            }
-            fun value(name: String) = env[name]?.takeIf { it.isNotBlank() }
-            return SelfTestEnvironment(
-                enabled = env["KS_SELFTEST"]?.trim().let { it == "1" || it.equals("true", ignoreCase = true) },
-                out = value("KS_SELFTEST_OUT"), shots = value("KS_SELFTEST_SHOTS"), timeoutSeconds = timeout ?: DEFAULT_TIMEOUT_SECONDS,
-            )
+        /**
+         * [alias] is an older name the app still knows (`KS_FORGE_SELFTEST`): `<alias>`, `<alias>_OUT`, `<alias>_SHOTS`
+         * and `<alias>_TIMEOUT` are read where the main one is not set. An empty value counts as not set. A timeout
+         * that is not a number from above 0 to 86400 seconds is [defaultTimeoutSeconds] (180; media and server apps pass 240).
+         */
+        fun read(env: Map<String, String> = System.getenv(), alias: String? = null, defaultTimeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS): SelfTestEnvironment? {
+            fun value(suffix: String): String? =
+                (env["KS_SELFTEST$suffix"]?.takeIf { it.isNotEmpty() }) ?: alias?.let { env["$it$suffix"]?.takeIf { v -> v.isNotEmpty() } }
+            if (value("") != "1") return null
+            val seconds = value("_TIMEOUT")?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 86_400.0 }
+            return SelfTestEnvironment(value("_OUT"), value("_SHOTS"), ((seconds ?: defaultTimeoutSeconds.toDouble()) * 1000).roundToLong())
         }
     }
 }

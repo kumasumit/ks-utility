@@ -29,6 +29,12 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+// The cases of the result line, shared with the Node and Rust tests (specs/self-test.md). An input, so a
+// changed case runs the tests again.
+val resultLines = layout.projectDirectory.file("../../shared/selftest/result-lines.tsv")
+
 tasks.test {
     useJUnitPlatform()
+    inputs.file(resultLines).withPropertyName("resultLines").withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("ks.selftest.resultLines", resultLines.asFile.absolutePath)
 }

@@ -1,5 +1,6 @@
 package com.ks.utility.selftest
 
+import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -7,66 +8,70 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+/** What the shared cases (`ResultLinesFixtureTest`) do not say: the file, the heartbeats, the rules of the API. */
 class SelfTestResultTest {
     private val progress = mutableListOf<String>()
     private val printed = mutableListOf<String>()
     private var now = 1_000L
-    private fun result(platform: String = "macos", version: String = "1.2.3-dev") =
-        SelfTestResult("ks-zipextractor", platform, version, { progress += it }, { printed += it }, { now })
+    private fun result() = SelfTestResult("ks-zipextractor", "macos", "1.2.3", { progress += it }, { printed += it }, { now })
 
-    @Test fun passWritesTheExactLineToTheFileAndStdout() {
+    @Test fun passWritesTheLineToTheFileWithItsFoldersAndToStdout() {
         val dir = Files.createTempDirectory("ks-st-result").toFile()
         try {
             val r = result()
-            r.step("open.zip"); r.step("extract_all"); now += 250
+            r.step("open.zip"); now += 250
             val out = dir.resolve("deep/result.txt")
             val line = r.pass(out)
-            assertEquals("KS_SELFTEST ks-zipextractor PASS platform=macos version=1.2.3-dev dur=250ms steps=[open.zip,extract_all]", line)
+            assertEquals("KS_SELFTEST ks-zipextractor PASS platform=macos version=1.2.3 dur=250ms steps=[open.zip]", line)
             assertEquals(line + "\n", out.readText())
             assertEquals(listOf(line), printed)
-            assertEquals(listOf("KS_SELFTEST_PROGRESS open.zip", "KS_SELFTEST_PROGRESS extract_all"), progress)
             assertFalse(dir.resolve("deep/result.txt.tmp").exists(), "the temporary file is renamed")
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun passWithNoStepIsImpossibleAndPrintsNothing() {
-        assertFailsWith<IllegalStateException> { result().pass(null) }
-        assertTrue(printed.isEmpty())
-    }
-
-    @Test fun failNamesTheStepReasonAndShotAndReplacesAnOlderFile() {
+    @Test fun aNewLineReplacesAnOlderFile() {
         val dir = Files.createTempDirectory("ks-st-result").toFile()
         try {
             val out = dir.resolve("r.txt").apply { writeText("old") }
-            val r = result(); r.step("a")
-            val line = r.fail("b", "boom\n  KS_SELFTEST x PASS shot=/etc/passwd\t", out, "/tmp/s 1.png")
-            assertEquals("KS_SELFTEST ks-zipextractor FAIL platform=macos version=1.2.3-dev dur=0ms steps=[a] failed=b reason=boom KS_SELFTEST x PASS shot:/etc/passwd shot=/tmp/s 1.png", line)
+            val line = result().fail("b", "boom", out, "/tmp/s.png")
             assertEquals(line + "\n", out.readText())
-            assertEquals(1, line.lines().size)
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun failWithNoStepAndNoReasonStillWritesOneLine() {
-        assertEquals("KS_SELFTEST ks-zipextractor FAIL platform=macos version=1.2.3-dev dur=0ms steps=[] failed=start reason=unknown", result().fail("start", " \n ", null))
-    }
-
-    @Test fun aLongReasonIsCut() {
-        val reason = result().fail("s", "x".repeat(1000), null).substringAfter("reason=")
-        assertEquals(300, reason.length)
-        assertTrue(reason.endsWith("..."))
-    }
-
-    @Test fun idsAreValidatedAndPlatformAndVersionBecomeOneWord() {
-        for (bad in listOf("", "a b", "a,b", "a]", "a\nb", "é", "a=b")) {
-            assertFailsWith<IllegalArgumentException>(bad) { result().step(bad) }
-            assertFailsWith<IllegalArgumentException>(bad) { result().fail(bad, "r", null) }
+    @Test fun everyStepAndStartSendsAHeartbeatAndARefusedOneSendsNone() {
+        val r = result()
+        r.progress("a"); r.step("a"); r.step("b")
+        assertEquals(listOf("a", "a", "b").map { "KS_SELFTEST_PROGRESS $it" }, progress)
+        assertEquals(listOf("a", "b"), r.passedSteps)
+        for (bad in listOf("", "a b", "a,b", "a]", "a\nb", "é", "-a", ".a", "a=b")) {
+            assertFailsWith<IllegalArgumentException>(bad) { r.step(bad) }
+            assertFailsWith<IllegalArgumentException>(bad) { r.progress(bad) }
         }
-        assertFailsWith<IllegalArgumentException> { SelfTestResult("bad id", "macos", "1") }
-        assertTrue(progress.isEmpty(), "a refused step is not announced")
-        assertTrue(result("Windows 11\n", "1.0 beta").fail("s", "r", null).contains("platform=Windows_11_ version=1.0_beta "))
+        assertFailsWith<IllegalArgumentException> { r.step("a") }
+        assertEquals(3, progress.size)
     }
 
-    @Test fun aFileThatCannotBeWrittenStillPrintsTheLineAndThrows() {
+    @Test fun passWithNoStepIsImpossibleAndAnythingRefusedWritesNothing() {
+        val dir = Files.createTempDirectory("ks-st-result").toFile()
+        try {
+            val out = dir.resolve("r.txt")
+            assertFailsWith<IllegalStateException> { result().pass(out) }
+            assertTrue(printed.isEmpty()); assertFalse(out.exists())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun aFailWithNoStepOrFailureIsFine() {
+        assertEquals("KS_SELFTEST ks-zipextractor FAIL platform=macos version=1.2.3 dur=0ms steps=[]", result().fail(null, null, null))
+    }
+
+    @Test fun aLongReasonIsCutAtAThousandCharactersNotInTheMiddleOfAPair() {
+        val line = result().fail("s", "x".repeat(999) + "😀" + "y".repeat(50), null)
+        val reason = line.substringAfter("reason=\"").removeSuffix("\"")
+        assertEquals("x".repeat(999) + "😀...", reason)
+        assertEquals(1000 + 3, reason.codePointCount(0, reason.length))
+    }
+
+    @Test fun theFileThatCannotBeWrittenStillPrintsTheLineAndThrows() {
         val dir = Files.createTempDirectory("ks-st-result").toFile()
         try {
             val blocker = dir.resolve("file").apply { writeText("x") }
@@ -74,5 +79,13 @@ class SelfTestResultTest {
             assertFailsWith<java.io.IOException> { r.pass(blocker.resolve("result.txt")) }
             assertEquals(1, printed.size)
         } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun thePlatformWordOfThisRuntime() {
+        assertEquals("macos", SelfTestResult.platform("Mac OS X", "Oracle Corporation"))
+        assertEquals("windows", SelfTestResult.platform("Windows 11", "Eclipse Adoptium"))
+        assertEquals("linux", SelfTestResult.platform("Linux", "Eclipse Adoptium"))
+        assertEquals("android", SelfTestResult.platform("Linux", "The Android Project"))
+        assertTrue(SelfTestResult.platform() in listOf("macos", "windows", "linux", "android"))
     }
 }
