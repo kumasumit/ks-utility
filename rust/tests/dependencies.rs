@@ -85,3 +85,27 @@ fn no_module_but_the_update_signature_and_install_uses_the_crate() {
     walk(&src, &mut found);
     assert!(found.iter().all(|p| p.replace('\\', "/").ends_with("app_update/signature.rs")), "{found:?}");
 }
+
+/// The features cargo turns on for this crate, from the first line of `cargo tree -f "{p} [{f}]"`.
+fn enabled_features(extra: &[&str]) -> Vec<String> {
+    let mut cmd = Command::new(env!("CARGO"));
+    cmd.args(["tree", "-f", "{p} [{f}]", "--prefix", "none", "--locked", "--manifest-path", concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")]);
+    cmd.args(extra);
+    let out = cmd.output().expect("cargo tree runs");
+    assert!(out.status.success(), "cargo tree failed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let list = text.lines().next().unwrap().rsplit_once('[').unwrap().1.trim_end_matches(']');
+    list.split(',').filter(|f| !f.is_empty()).map(str::to_owned).collect()
+}
+
+// The self-test helpers (specs/self-test.md, D61) are DEV only: off by default, so a production build,
+// which names no feature, has none of their code, and on they add no crate.
+#[test]
+fn the_self_test_feature_is_off_by_default_and_adds_no_crate() {
+    assert!(!enabled_features(&[]).iter().any(|f| f == "ks-selftest"));
+    assert!(enabled_features(&["--features", "ks-selftest"]).iter().any(|f| f == "ks-selftest"), "the check can see the feature when it is on");
+    assert_eq!(tree(&["--features", "ks-selftest"]), BTreeSet::new());
+    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
+    assert!(manifest.contains("ks-selftest = []"));
+    assert!(manifest.contains("default = []"));
+}

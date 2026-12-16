@@ -32,6 +32,7 @@ export const MODULE_POLICY = {
   "utility-app-update": { ks: ["utility-json"], pure: true },
   "utility-lang": { ks: ["utility-json"], pure: true },
   "utility-theme": { ks: [], pure: true },
+  "utility-selftest": { ks: [], pure: true }, // dev-only: no wrapper takes it (specs/self-test-kotlin.md)
   utility: { ks: ["utility-app-update", "utility-lang", "utility-theme"], pure: true },
   "media-core": { ks: [], pure: true },
   "archive-engine": { ks: [], pure: true },
@@ -48,6 +49,10 @@ export const MODULE_POLICY = {
  * coordinate of ks-utility, not a module of its own: it adds nothing to an app's closure.
  */
 export const CAPABILITIES = { "archive-engine-no-unrar": "archive-engine" };
+
+/** Modules that only a development build or a test may take (D61): never com.ks:utility, never a production configuration. */
+export const DEV_ONLY = new Set(["utility-selftest"]);
+const devOnly = (e) => e.kind === "test" || /^(?:\w*[a-z])?[Dd]ev(?:Implementation|Api|CompileOnly|RuntimeOnly)$/.test(e.config) || e.blocks.some((b) => /\b(?:\w*[a-z])?[Dd]ev(?:Main)?\b/.test(b));
 
 /** Modules that only Android targets may take. */
 export const ANDROID_ONLY = new Set(["file-engine-android"]);
@@ -122,6 +127,7 @@ export function appCapabilityProblems(buildFiles, catalogue, allowed = null) {
     for (const e of edgesInBuildFile(text, names)) {
       if (e.kind === "production" || e.kind === "build-tool") declared.add(e.to);
       if (TESTKIT.test(e.to) && e.kind !== "test") problems.push(`${path}: ${e.to} is a test kit used outside tests (${e.config}); keep it in a test configuration or source set`);
+      if (DEV_ONLY.has(e.to) && !devOnly(e)) problems.push(`${path}: ${e.to} is for development builds only and is taken in ${e.config}; use devImplementation, androidTestImplementation, or a dev or test source set, so no production build holds it`);
       if (ANDROID_ONLY.has(e.to) && e.kind !== "test") {
         const android = target.startsWith("mobile/") || target.startsWith("tv/") || e.blocks.some((b) => /android/i.test(b));
         if (!android) problems.push(`${path}: ${e.to} is Android only and is taken in ${target === "root" ? "a common" : target} target; use it in the Android or TV target or an Android source set`);

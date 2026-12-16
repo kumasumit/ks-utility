@@ -73,6 +73,7 @@ test("file-engine changes notify only file-engine apps", () => {
 
 test("Kotlin helper and Kotlin release workflow changes notify Kotlin apps only", () => {
   assert.deepEqual(affectedApps(["kotlin/utility-app-update/src/main/kotlin/A.kt"]), KOTLIN_APPS);
+  assert.deepEqual(affectedApps(["kotlin/utility-selftest/src/main/kotlin/A.kt"]), KOTLIN_APPS, "dev-only, but an app pins it with ks-utility");
   assert.deepEqual(affectedApps([".github/workflows/kotlin-app-release.yml"]), KOTLIN_APPS);
 });
 
