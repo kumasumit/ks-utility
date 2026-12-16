@@ -1,7 +1,7 @@
 ---
 type: Policy
 title: Dependencies
-description: Utilities use only the standard library, with named exceptions (the playback engine, the shared player screen, the archive engine, the file engine built on it with PDF through the OS renderers, and Ed25519 verification for signed updates in Rust).
+description: Utilities use only the standard library, with named exceptions (the playback engine, the shared player screen, the archive engine, the file engine built on it with PDF through the OS renderers, the Android app lock, and Ed25519 verification for signed updates in Rust).
 tags: [dependencies, policy]
 ---
 
@@ -32,6 +32,18 @@ PDF adds **no library** (owner-approved HomeHub plan, "PDF uses OS renderers (no
 `kotlin/media-core` (`com.ks:media-core`, package `com.ks.utility.media`) adds **no library**: it depends on the Kotlin standard library alone (not even coroutines), so a Kotlin app, the server or a desktop build can take it without new licences. Its parsers are written clean-room from free public specifications ([clean-room rule](clean-room.md), [media engine plan](plan-media-engine.md)); FFmpeg is only a test oracle on the dev Mac and is never a dependency. `playback-engine` takes it on Android (`includeBuild("../media-core")`) for the Matroska SeekHead and Cues reading in `ChainedCues`.
 
 The Rust feature `media` (`rust/src/media`, the Rust twin of `media-core`: probe, MP4/Matroska merge, TS to MP4; [plan](plan-media-engine.md), phase 1) adds **no crate**: `media = []` in `rust/Cargo.toml`, standard library only, so the dependency test still finds no dependency in a build with it. Written clean-room like `media-core` (`rust/src/media/SOURCES.md`); its tests use `ffprobe` only as an oracle where it is installed and skip it otherwise.
+
+## The app lock for Android
+`kotlin/utility-applock-android` (the owner, 2026-12-15, decision D58; [App lock for Android](applock-android.md)) is an Android library with a Gradle build of its own (`com.ks:utility-applock-android`). It may use the Android SDK and:
+
+| Library | Version | Licence | Why |
+|---|---|---|---|
+| `androidx.biometric:biometric` | 1.1.0 | Apache-2.0 | Android's fingerprint and face prompt, the same on every Android version |
+| `androidx.compose.ui:ui`, `androidx.compose.foundation:foundation` | 1.12.1 | Apache-2.0 | The PIN and pattern pads, at the version the suite's Android apps already ship |
+| `androidx.compose.material3:material3` | 1.4.0 | Apache-2.0 | Buttons and the app's theme |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-android` | 1.11.0 | Apache-2.0 | Key derivation off the main thread, as `playback-engine` |
+
+Its tests add only test libraries (`kotlin-test-junit`, `kotlinx-coroutines-test`, AndroidX Test, Compose UI test). It hand-writes no cryptography: PBKDF2, AES-GCM and `SecureRandom` are the platform's `javax.crypto` and Android Keystore. Navigation, DataStore, SQLCipher and WorkManager stay out: they belong to the app. Nothing else in this repository may use these libraries because of this entry, and a new one needs the owner's approval.
 
 ## Ed25519 verification for signed updates (Rust)
 The owner, 2026-12-04: the Rust part may use `ed25519-dalek` to check the suite's update signature ([signed updates](app-update.md#signed-updates)), so the Tauri apps install Mac updates in place as the Kotlin apps do. The Kotlin part uses the JDK's own Ed25519 and needs nothing. The plan is [Rust signed updates](plan-rust-signed-update.md).

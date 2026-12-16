@@ -41,13 +41,17 @@ export const FILE_APPS = [
   "ks-streamflix",
 ];
 
+// The app lock: KS Vault joins when it moves from its own copy (specs/applock-android.md).
+export const APPLOCK_APPS = [
+  "ks-expense-manager",
+];
+
 export const ALL_APPS = [...KOTLIN_APPS, ...TAURI_APPS];
 
 export const DEFAULT_OWNER = process.env.GITHUB_REPOSITORY_OWNER || "kumasumit";
 
-export const APP_OWNERS = {
-  "ks-tv-launcher": "kumarsumit17",
-};
+/** An app that belongs to another owner than this repository. None now (ks-tv-launcher moved to kumasumit). */
+export const APP_OWNERS = {};
 
 /** Returns the GitHub `owner/repo` full name for a KS-Suite app repository. */
 export function repoFullName(app) {
@@ -69,7 +73,11 @@ export const MODULE_APPS = {
   "archive-engine": ARCHIVE_APPS,
   "file-engine": FILE_APPS,
   "file-engine-android": FILE_APPS,
+  "utility-applock-android": APPLOCK_APPS,
 };
+
+/** Workflows whose file is not named after the standalone module they build. */
+const WORKFLOW_MODULES = { "applock-android": "utility-applock-android" };
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -116,7 +124,7 @@ export function appsForPath(rawPath, graph = moduleGraph()) {
   // A standalone Kotlin module (or its workflow): its apps, and the apps of every module that includes it.
   const inModule = /^kotlin\/([\w.-]+)\//.exec(p)?.[1];
   const byWorkflow = /^\.github\/workflows\/([\w.-]+)\.yml$/.exec(p)?.[1];
-  const module = [inModule, byWorkflow].find((m) => m && graph.has(m));
+  const module = [inModule, WORKFLOW_MODULES[byWorkflow] ?? byWorkflow].find((m) => m && graph.has(m));
   if (module) return appsForModule(module, graph);
   // Kotlin standard-library helpers, desktop shrinking/CDS helpers, Kotlin release workflow.
   if (p.startsWith("kotlin/") || p === ".github/workflows/kotlin-app-release.yml") {

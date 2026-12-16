@@ -198,6 +198,7 @@ const publish = readFileSync(new URL("../../.github/workflows/tauri-app-release-
 const part = (name: string) => publish.slice(publish.indexOf(`# ${name} script: begin`), publish.indexOf(`# ${name} script: end`)).replace(/^ {10}/gm, "");
 const bash = (script: string, cwd: string, env: Record<string, string>) => spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
 
+// issue: KU-078
 test("collecting the release files: exactly one of each, and a re-run ignores its own earlier upload", { skip: process.platform === "win32" }, () => {
   const collect = (layout: Record<string, string>, files: string) => {
     const dir = mkdtempSync(join(tmpdir(), "ks-collect-"));

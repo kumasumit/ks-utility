@@ -38,6 +38,7 @@ export const MODULE_POLICY = {
   "archive-engine": { ks: [], pure: true },
   "file-engine": { ks: ["archive-engine"], pure: true },
   "file-engine-android": { ks: ["file-engine"], pure: false },
+  "utility-applock-android": { ks: [], pure: false },
   "playback-engine": { ks: ["media-core"], pure: false },
   "playback-ui": { ks: ["playback-engine"], pure: false },
 };
@@ -55,7 +56,7 @@ export const DEV_ONLY = new Set(["utility-selftest"]);
 const devOnly = (e) => e.kind === "test" || /^(?:\w*[a-z])?[Dd]ev(?:Implementation|Api|CompileOnly|RuntimeOnly)$/.test(e.config) || e.blocks.some((b) => /\b(?:\w*[a-z])?[Dd]ev(?:Main)?\b/.test(b));
 
 /** Modules that only Android targets may take. */
-export const ANDROID_ONLY = new Set(["file-engine-android"]);
+export const ANDROID_ONLY = new Set(["file-engine-android", "utility-applock-android"]);
 
 const TESTKIT = /(^|[-_])(testkit|test-kit)$|-testkit\b/;
 

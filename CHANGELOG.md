@@ -2,6 +2,24 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
+## [0.32.0] - unreleased
+
+### Added
+
+- **Built-in self-test helpers (decision D61, `typescript/tools/run-selftest.mjs`, `rust/` feature `ks-selftest`, `kotlin/utility-selftest/`, `specs/self-test.md`, `specs/self-test-kotlin.md`):** one result line for every app, a runner that enforces the app's required steps, a time limit and exit codes, a sandbox that nothing leaves, and a layout check. For DEV builds only: the Rust feature is off by default, and ks-suite-check refuses the Kotlin module in a production configuration.
+- **The app lock for Android (decision D58, `kotlin/utility-applock-android/`, `specs/applock-android.md`):** PIN and pattern pads, key derivation and a verifier, a wait after wrong tries that neither a restart nor a clock change ends, the biometric key and prompt, and window protection. Texts, storage and keys stay in the app.
+- **Release workflows (decisions D53, D61, D62):** a self-test gate (`self-test*`, `require-self-test`), off by default; the action `verify-installer`, with which a Tauri release needs one Mac job; the input `mac-runner`.
+- **Commit identity check (decision D60, `typescript/tools/identity-check.mjs`):** CI refuses a new commit that is not the owner's or that credits an AI tool.
+
+### Changed
+
+- **No push or pull request starts a Mac job.** The macOS tests run on the developer's Mac before a tag, or by hand on GitHub. A release whose CI had no Mac job runs its macOS tests itself.
+- The automatic move to a new ks-utility tag commits with the owner's identity.
+
+### Fixed
+
+- **A re-run of a Tauri app's draft job no longer finds every release file twice (`KU-078`):** it ignores the files its own earlier attempt uploaded.
+
 ## [0.31.2] - 2026-12-16
 
 ### Fixed

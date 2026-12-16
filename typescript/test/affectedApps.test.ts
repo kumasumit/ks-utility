@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 // @ts-ignore: a plain JavaScript tool
-import { affectedApps, ALL_APPS, APP_REPOS, appsForModule, ARCHIVE_APPS, DEFAULT_OWNER, dependants, FILE_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS, repoFullName, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { affectedApps, ALL_APPS, APP_REPOS, APPLOCK_APPS, appsForModule, ARCHIVE_APPS, DEFAULT_OWNER, dependants, FILE_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS, repoFullName, TAURI_APPS } from "../tools/affected-apps.mjs";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -71,6 +71,12 @@ test("file-engine changes notify only file-engine apps", () => {
   assert.ok(ALL_APPS.includes("ks-streamflix"));
 });
 
+test("app lock changes notify only the apps that take it, by module and by workflow", () => {
+  assert.deepEqual(affectedApps(["kotlin/utility-applock-android/src/main/kotlin/A.kt"]), APPLOCK_APPS);
+  assert.deepEqual(affectedApps([".github/workflows/applock-android.yml", "specs/log.md"]), APPLOCK_APPS);
+  assert.deepEqual(APPLOCK_APPS, ["ks-expense-manager"]);
+});
+
 test("Kotlin helper and Kotlin release workflow changes notify Kotlin apps only", () => {
   assert.deepEqual(affectedApps(["kotlin/utility-app-update/src/main/kotlin/A.kt"]), KOTLIN_APPS);
   assert.deepEqual(affectedApps(["kotlin/utility-selftest/src/main/kotlin/A.kt"]), KOTLIN_APPS, "dev-only, but an app pins it with ks-utility");
@@ -103,7 +109,7 @@ test("CLI outputs valid JSON and notify-apps.yml uses it", () => {
   const reposRes = spawnSync(process.execPath, [tool, "--repos-json"], { input: "kotlin/utility-app-update/A.kt\n", encoding: "utf8" });
   assert.equal(reposRes.status, 0, reposRes.stderr);
   const reposJson = JSON.parse(reposRes.stdout);
-  assert.equal(reposJson["ks-tv-launcher"], "kumarsumit17/ks-tv-launcher");
+  assert.equal(reposJson["ks-tv-launcher"], `${DEFAULT_OWNER}/ks-tv-launcher`);
   assert.equal(reposJson["ks-jaiplayer"], `${DEFAULT_OWNER}/ks-jaiplayer`);
   // The apps belong to the owner this repository runs under, so a move needs no edit here.
   const moved = spawnSync(process.execPath, [tool, "--repos-json"], { input: "kotlin/utility-app-update/A.kt\n", encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY_OWNER: "kslabs-apps" } });
@@ -115,12 +121,9 @@ test("CLI outputs valid JSON and notify-apps.yml uses it", () => {
   assert.match(wf, /repos\/\$repo\/dispatches/);
 });
 
-test("repoFullName and APP_REPOS map ks-tv-launcher to kumarsumit17 and others to this repository's owner", () => {
-  assert.equal(repoFullName("ks-tv-launcher"), "kumarsumit17/ks-tv-launcher");
-  assert.equal(APP_REPOS["ks-tv-launcher"], "kumarsumit17/ks-tv-launcher");
+test("repoFullName and APP_REPOS map every app to this repository's owner", () => {
   for (const app of ALL_APPS) {
-    const expectedOwner = app === "ks-tv-launcher" ? "kumarsumit17" : DEFAULT_OWNER;
-    assert.equal(repoFullName(app), `${expectedOwner}/${app}`);
-    assert.equal(APP_REPOS[app], `${expectedOwner}/${app}`);
+    assert.equal(repoFullName(app), `${DEFAULT_OWNER}/${app}`);
+    assert.equal(APP_REPOS[app], `${DEFAULT_OWNER}/${app}`);
   }
 });

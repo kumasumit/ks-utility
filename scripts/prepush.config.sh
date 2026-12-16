@@ -7,6 +7,7 @@ KOTLIN_CMDS=(
   "cd kotlin/playback-ui && ../playback-engine/gradlew -q --console=plain apiCheck check desktopTest assemble"
   "cd kotlin/file-engine && ./gradlew -q --console=plain apiCheck test assemble"
   "cd kotlin/file-engine-android && ./gradlew -q --console=plain assemble lint"
+  "cd kotlin/utility-applock-android && ./gradlew -q --console=plain assemble lint testDebugUnitTest assembleAndroidTest"
   "cd kotlin/archive-engine && ./gradlew -q --console=plain apiCheck test assemble"
   "cd kotlin/media-core && ./gradlew -q --console=plain apiCheck test assemble"
 )

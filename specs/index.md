@@ -10,6 +10,9 @@ okf_version: "0.2"
 * [Shared release workflow](release-workflow.md) - The GitHub Actions release workflows the KS-Suite apps call, one for the Kotlin apps (Android, Google TV, macOS, Windows) and a check and a publish for the Tauri apps, with their inputs, file names, signing checks and publishing rules.
 * [Clean-room rule for media work](clean-room.md) - The rule every session follows when writing media code: own code from free public specifications or the OS's own codecs, never the source of FFmpeg, libav, libVLC or Media3's extractors, how sources are recorded, and what a reviewer checks.
 * [ks-suite-check](suite-check.md) - The conformance check every KS-Suite app's release runs before anything is built, so the suite rules that code can check (platform folders, no hardcoded versions, no tracking SDKs, no default icons, language files, ks-utility's updater, the newest ks-utility pin) stop a release that breaks them.
+* [Self-test helpers](self-test.md) - The suite's built-in self-test contract (variables, the one result line, required steps, exit codes) and the Node runner and Rust feature that carry it.
+* [Self-test helpers for Kotlin apps](self-test-kotlin.md) - The dev-only module `com.ks:utility-selftest`: result line, sandbox, layout audit and environment, for Compose Desktop and androidTest.
+* [App lock for Android](applock-android.md) - The module `com.ks:utility-applock-android`: PIN and pattern pads, key derivation, restart-safe lockout, biometric prompt and window protection, with its threat model and storage contract.
 * [Issues](issues.md) - Every issue found in ks-utility since 2026-11-30, with its ID, the commit that fixed it and the regression test that keeps it fixed.
 
 # Playback engine

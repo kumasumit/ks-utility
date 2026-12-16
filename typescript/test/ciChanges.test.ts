@@ -37,6 +37,7 @@ test("media-core and file-engine-android run their own workflows, not the root b
   // The fixture corpus and the shared probe results are read by the Rust media tests too.
   assert.deepEqual(run("kotlin/media-core/src/test/resources/probe-results/a.mkv.json"), ["kotlin=", "rust=true", "typescript=false"]);
   assert.deepEqual(run("kotlin/file-engine-android/src/main/kotlin/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
+  assert.deepEqual(run("kotlin/utility-applock-android/src/main/kotlin/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
   assert.deepEqual(run("kotlin/archive-engine/src/A.kt", "kotlin/playback-ui/src/B.kt"), ["kotlin=", "rust=false", "typescript=false"]);
 });
 
@@ -67,7 +68,7 @@ test("the standalone builds' workflows watch every module they need, found in th
   const edges = edgesAt(root);
   const graph = graphOf(edges, KINDS);
   const watched = new Map<string, Set<string>>(); // module -> modules its workflow watches
-  const workflows = readdirSync(join(root, ".github/workflows")).filter((f) => ["archive-engine", "file-engine", "media-core", "playback-engine", "playback-ui"].includes(f.replace(/\.yml$/, "")));
+  const workflows = readdirSync(join(root, ".github/workflows")).filter((f) => ["applock-android", "archive-engine", "file-engine", "media-core", "playback-engine", "playback-ui"].includes(f.replace(/\.yml$/, "")));
   for (const w of workflows) {
     const text = readFileSync(join(root, ".github/workflows", w), "utf8");
     const paths = [...(/on:\s*push:[\s\S]*?paths: \[([^\]]*)\]/.exec(text)?.[1] ?? "").matchAll(/"kotlin\/([\w.-]+)\/\*\*"/g)].map((m) => m[1]);

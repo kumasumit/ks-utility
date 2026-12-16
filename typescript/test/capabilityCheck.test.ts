@@ -96,6 +96,9 @@ test("an app: an Android-only module only in Android targets", () => {
   assert.match(app({ "desktop/mac/build.gradle.kts": dep }).join(" | "), /file-engine-android is Android only and is taken in desktop\/mac/);
   assert.match(app({ "shared/build.gradle.kts": dep }).join(" | "), /Android only and is taken in shared/);
   assert.deepEqual(app({ "mobile/android/build.gradle.kts": dep }), []);
+  const lock = 'dependencies { implementation("com.ks:utility-applock-android") }';
+  assert.match(app({ "desktop/windows/build.gradle.kts": lock }).join(" | "), /utility-applock-android is Android only/);
+  assert.deepEqual(app({ "mobile/android/build.gradle.kts": lock }), []);
   assert.deepEqual(app({ "tv/google-tv/build.gradle.kts": dep }), []);
   assert.deepEqual(app({ "shared/build.gradle.kts": `kotlin { sourceSets { val androidMain by getting { ${dep} } } }` }), [], "an Android source set of the shared module");
 });
