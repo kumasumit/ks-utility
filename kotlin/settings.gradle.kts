@@ -26,7 +26,8 @@ dependencyResolutionManagement {
 // Apps include this build with includeBuild("ks-utility/kotlin") and depend on "com.ks:utility"
 // (every standard-library helper) or on the modules they use ("com.ks:utility-app-update",
 // "com.ks:utility-lang", "com.ks:utility-theme"). One module per helper (specs/plan-modules.md). The root name differs
-// from the :utility module's, whose coordinates apps use.
+// from the :utility module's, whose coordinates apps use. "com.ks:utility-selftest" is not in that
+// wrapper: only a dev or androidTest configuration takes it (specs/self-test-kotlin.md).
 rootProject.name = "ks-utility-kotlin"
 
-include(":utility-json", ":utility-app-update", ":utility-lang", ":utility-theme", ":utility")
+include(":utility-json", ":utility-app-update", ":utility-lang", ":utility-theme", ":utility-selftest", ":utility")
