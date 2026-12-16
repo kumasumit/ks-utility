@@ -99,6 +99,11 @@ on:
       KS_UPDATE_KEY:
         required: false
 
+env:
+  # The shared repository the tools and tags come from: the one line here to edit when it moves to
+  # another owner (specs/release-workflow.md, "When a repository moves").
+  KS_UTILITY_REPO: kumasumit/ks-utility
+
 permissions:
   contents: read
 
@@ -140,12 +145,12 @@ jobs:
           if [ "$KS_REHEARSAL" = true ] && git ls-files '*package.json' '*Cargo.toml' | xargs grep -hqE 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null; then ref=dev; fi
           # tools-ref script: end
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
           tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "${ref:-$newest}" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          git clone -q --depth 1 --branch "${ref:-$newest}" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
           cp -R "$tools/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
@@ -361,7 +366,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: Files and SHA256SUMS
@@ -372,10 +377,12 @@ jobs:
       - name: Attestation of every file
         if: ${{ !cancelled() && (inputs.rehearsal != 'true' || inputs.production-commit != '') }}
         env:
+          # The repository this workflow runs from, which is what signed.
+          SIGNER: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
           GH_TOKEN: ${{ github.token }}
         run: |
           for f in release/files/*; do
-            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow kumasumit/ks-utility/.github/workflows/tauri-app-release-publish.yml \
+            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow "$SIGNER/.github/workflows/tauri-app-release-publish.yml" \
               --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" > /dev/null
             echo "attested: $(basename "$f")"
           done
@@ -445,7 +452,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: Any file for this Mac
@@ -523,7 +530,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: The previous release's files
@@ -636,7 +643,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: The draft still holds the verified files
@@ -733,7 +740,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}

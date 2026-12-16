@@ -403,7 +403,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
       if (!PUBLIC_MODULES.has(m[1])) problems.push(`${rel(f)}: com.ks:${m[1]} is not a module apps use (com.ks:${[...PUBLIC_MODULES].join(", com.ks:")})`);
     }
   }
-  for (const m of read(join(root, ".gitmodules")).matchAll(/url\s*=\s*\S*kumasumit\/(ks-[\w-]+?)(?:\.git)?\/?\s*$/gm)) {
+  for (const m of read(join(root, ".gitmodules")).matchAll(/url\s*=\s*\S*(?:kumasumit|kslabs-apps)\/(ks-[\w-]+?)(?:\.git)?\/?\s*$/gm)) {
     if (m[1] !== "ks-utility") problems.push(`.gitmodules: ${m[1]} is another app's repository; no app depends on another app (shared code lives in ks-utility)`);
   }
 
@@ -416,7 +416,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   //    no token that may change workflow files. A rehearsal may also call @dev, to try a change
   //    to a shared workflow before it is tagged.
   for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)))) {
-    for (const m of read(f).matchAll(/kumasumit\/ks-utility\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
+    for (const m of read(f).matchAll(/(?:kumasumit|kslabs-apps)\/ks-utility\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
       if (m[2] === "main" || (allowDev && m[2] === "dev")) continue;
       problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @main, always the newest release${allowDev ? " (@dev only in a rehearsal)" : ""}`);
     }

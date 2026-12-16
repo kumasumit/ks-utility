@@ -190,6 +190,18 @@ test("a production rehearsal builds only a commit of dev or main, never publishe
   assert.doesNotMatch(kotlin, /release == 'true' && secrets\./, "the production key goes with prod, not only a tag");
 });
 
+test("the shared repository is named once per workflow, and the signer is the repository it runs from", () => {
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
+    const code = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*#/.test(l) && !/^\s*description:/.test(l)).join("\n");
+    assert.deepEqual(code.match(/[^\n]*kumasumit\/[^\n]*/g) ?? [], name === "notify-apps.yml" ? [] : ["  KS_UTILITY_REPO: kumasumit/ks-utility"], name);
+  }
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
+    const step = jobs(name).get("verify-release")!.split("\n      - ").find((s) => /gh attestation verify/.test(s))!;
+    assert.match(step, /SIGNER: \$\{\{ job\.workflow_repository \|\| env\.KS_UTILITY_REPO \}\}/, name);
+    assert.ok(step.includes(`--signer-workflow "$SIGNER/.github/workflows/${name}"`), name);
+  }
+});
+
 test("a production rehearsal is approved before signing, and keeps no signed file as an artifact", () => {
   const kotlin = jobs("kotlin-app-release.yml");
   for (const build of ["android", "mac", "windows"]) {

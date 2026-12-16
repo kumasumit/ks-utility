@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 // @ts-ignore: a plain JavaScript tool
-import { affectedApps, ALL_APPS, APP_REPOS, appsForModule, ARCHIVE_APPS, dependants, FILE_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS, repoFullName, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { affectedApps, ALL_APPS, APP_REPOS, appsForModule, ARCHIVE_APPS, DEFAULT_OWNER, dependants, FILE_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS, repoFullName, TAURI_APPS } from "../tools/affected-apps.mjs";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -103,7 +103,10 @@ test("CLI outputs valid JSON and notify-apps.yml uses it", () => {
   assert.equal(reposRes.status, 0, reposRes.stderr);
   const reposJson = JSON.parse(reposRes.stdout);
   assert.equal(reposJson["ks-tv-launcher"], "kumarsumit17/ks-tv-launcher");
-  assert.equal(reposJson["ks-jaiplayer"], "kumasumit/ks-jaiplayer");
+  assert.equal(reposJson["ks-jaiplayer"], `${DEFAULT_OWNER}/ks-jaiplayer`);
+  // The apps belong to the owner this repository runs under, so a move needs no edit here.
+  const moved = spawnSync(process.execPath, [tool, "--repos-json"], { input: "kotlin/utility-app-update/A.kt\n", encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY_OWNER: "kslabs-apps" } });
+  assert.equal(JSON.parse(moved.stdout)["ks-jaiplayer"], "kslabs-apps/ks-jaiplayer");
   const wf = readFileSync(new URL("../../.github/workflows/notify-apps.yml", import.meta.url), "utf8");
   assert.match(wf, /node typescript\/tools\/notify-plan\.mjs/, "the plan (tag, previous release, apps) is notify-plan.mjs, which uses affected-apps.mjs");
   assert.match(wf, /if: needs\.plan\.outputs\.apps != '\[\]'/);
@@ -111,11 +114,11 @@ test("CLI outputs valid JSON and notify-apps.yml uses it", () => {
   assert.match(wf, /repos\/\$repo\/dispatches/);
 });
 
-test("repoFullName and APP_REPOS map ks-tv-launcher to kumarsumit17 and others to kumasumit", () => {
+test("repoFullName and APP_REPOS map ks-tv-launcher to kumarsumit17 and others to this repository's owner", () => {
   assert.equal(repoFullName("ks-tv-launcher"), "kumarsumit17/ks-tv-launcher");
   assert.equal(APP_REPOS["ks-tv-launcher"], "kumarsumit17/ks-tv-launcher");
   for (const app of ALL_APPS) {
-    const expectedOwner = app === "ks-tv-launcher" ? "kumarsumit17" : "kumasumit";
+    const expectedOwner = app === "ks-tv-launcher" ? "kumarsumit17" : DEFAULT_OWNER;
     assert.equal(repoFullName(app), `${expectedOwner}/${app}`);
     assert.equal(APP_REPOS[app], `${expectedOwner}/${app}`);
   }

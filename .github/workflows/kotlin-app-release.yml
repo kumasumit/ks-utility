@@ -251,6 +251,9 @@ on:
 # active Kotlin app has committed its reviewed file (KS StreamFlix AST-051, KS ZipExtractor AST-057).
 env:
   KS_REQUIRE_VERIFICATION_METADATA: "false"
+  # The shared repository the tools and tags come from: the one line here to edit when it moves to
+  # another owner (specs/release-workflow.md, "When a repository moves").
+  KS_UTILITY_REPO: kumasumit/ks-utility
 
 permissions:
   contents: read
@@ -569,7 +572,7 @@ jobs:
           # submodule's commit (Kotlin), or the git tag in package.json and Cargo.toml (Tauri).
           if [ -n "$(git ls-tree HEAD ks-utility 2>/dev/null)" ]; then
             sha=$(git ls-tree HEAD ks-utility | awk '{print $3}')
-            pin=$(git ls-remote --tags https://github.com/kumasumit/ks-utility.git | awk -v s="$sha" '$1 == s { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+            pin=$(git ls-remote --tags "https://github.com/$KS_UTILITY_REPO.git" | awk -v s="$sha" '$1 == s { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
             [ -n "$pin" ] || pin="commit ${sha:0:7}"
           else
             pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|.*tag *= *")v[0-9]+\.[0-9]+\.[0-9]+' 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -u | tr '\n' ' ' | sed 's/ $//' || true)
@@ -578,17 +581,17 @@ jobs:
           fi
           # With the commit: "v0.18.4 (7dabd4a)".
           if [ -z "${sha:-}" ] && [ -n "$pin" ] && [ "${pin#* }" = "$pin" ]; then
-            sha=$(git ls-remote --tags https://github.com/kumasumit/ks-utility.git "refs/tags/$pin^{}" | awk '{print $1}')
+            sha=$(git ls-remote --tags "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$pin^{}" | awk '{print $1}')
           fi
           [ -z "${sha:-}" ] || [ "${pin#commit }" != "$pin" ] || pin="$pin (${sha:0:7})"
           echo "ks_utility=${pin:-unknown}" >> "$GITHUB_OUTPUT"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
           [ -n "$newest" ] || { echo "::error::could not read ks-utility's tags"; exit 1; }
           # The check comes from ks-utility's newest tag. A DEV build (manual run) whose submodule
           # is pinned at ks-utility's dev head, to try unreleased ks-utility work before it is
           # tagged, takes the check from dev instead, and that commit is accepted as the pin.
           from="$newest"; extra=()
-          newest_commit=$(git ls-remote https://github.com/kumasumit/ks-utility.git "refs/tags/$newest^{}" | awk '{print $1}')
+          newest_commit=$(git ls-remote "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$newest^{}" | awk '{print $1}')
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             extra+=(--rehearsal)
             app_pin=$(git ls-tree HEAD ks-utility 2>/dev/null | awk '{print $3}')
@@ -596,7 +599,7 @@ jobs:
             [ -n "$app_pin" ] || app_pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | sort -u | head -n 1 || true)
             if [ -n "$app_pin" ] && [ "$app_pin" != "$newest_commit" ]; then
               # Accepted when the pin is a commit on ks-utility's dev that is ahead of the newest tag.
-              git clone -q --branch dev https://github.com/kumasumit/ks-utility.git "$RUNNER_TEMP/ks-utility-dev"
+              git clone -q --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
               if git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$app_pin" HEAD 2>/dev/null \
                  && git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$newest_commit" "$app_pin"; then
                 from=dev; extra+=(--dev-commit "$(git -C "$RUNNER_TEMP/ks-utility-dev" rev-parse "$app_pin^{commit}")")
@@ -604,7 +607,7 @@ jobs:
               fi
             fi
           fi
-          git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$RUNNER_TEMP/ks-utility-newest"
+          git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-newest"
           echo "ref=$from" >> "$GITHUB_OUTPUT"
           node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
           # The build jobs check out the submodule anyway: they run the check again, requiring
@@ -623,7 +626,7 @@ jobs:
           done
           if [ "${#missing[@]}" -gt 0 ]; then
             if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-              [ -d "$RUNNER_TEMP/ks-utility-dev" ] || git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$RUNNER_TEMP/ks-utility-dev"
+              [ -d "$RUNNER_TEMP/ks-utility-dev" ] || git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
               for t in "${missing[@]}"; do
                 [ ! -f "$RUNNER_TEMP/ks-utility-dev/typescript/tools/$t" ] || cp "$RUNNER_TEMP/ks-utility-dev/typescript/tools/$t" "$RUNNER_TEMP/ks-tools-bundle/typescript/tools/$t"
               done
@@ -768,7 +771,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
@@ -1271,7 +1274,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
           if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
           mode=(); [ "$RELEASE" = true ] || mode=(--report)
@@ -1654,7 +1657,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
           if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
           mode=(); [ "$RELEASE" = true ] || mode=(--report)
@@ -2065,7 +2068,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
           if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
           mode=(); [ "$RELEASE" = true ] || mode=(--report)
@@ -2419,7 +2422,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-seal.mjs" ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-seal.mjs" ] || { echo "::error::ks-utility $TOOLS_REF cannot seal files."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
@@ -2681,7 +2684,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
@@ -2699,10 +2702,12 @@ jobs:
       - name: Attestation of every file
         if: ${{ !cancelled() && needs.version.outputs.prod == 'true' }}
         env:
+          # The repository this workflow runs from, which is what signed.
+          SIGNER: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
           GH_TOKEN: ${{ github.token }}
         run: |
           for f in release/files/*; do
-            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow kumasumit/ks-utility/.github/workflows/kotlin-app-release.yml \
+            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow "$SIGNER/.github/workflows/kotlin-app-release.yml" \
               --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" > /dev/null
             echo "attested: $(basename "$f")"
           done
@@ -2788,7 +2793,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
@@ -2978,7 +2983,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # The emulator tested the Android artifact; it must be byte for byte what the draft holds.

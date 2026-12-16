@@ -85,7 +85,7 @@ jobs:
           KS_INDEX: ${{ strategy.job-index }}
           KS_TOTAL: ${{ strategy.job-total }}
         run: |
-          repo="${KS_REPO:-kumasumit/$KS_APP}"
+          repo="${KS_REPO:-$GITHUB_REPOSITORY_OWNER/$KS_APP}"
           if [ -z "$GH_TOKEN" ]; then
             echo "::notice::KS_APPS_DISPATCH_TOKEN is not set: $repo moves to $KS_TAG on its daily run."
             exit 0
@@ -94,7 +94,7 @@ jobs:
           # The app's move always goes to the newest tag (ks-utility-bump.yml never reads the tag from here).
           historical=false; [ "$KS_MODE" = historical ] && historical=true
           if ! out=$(gh api "repos/$repo/dispatches" -f event_type=ks-utility-released -f "client_payload[tag]=$KS_TAG" -f "client_payload[newest]=$KS_NEWEST" -f "client_payload[historical]=$historical" 2>&1); then
-            if [ "${repo%%/*}" != "kumasumit" ] && printf '%s' "$out" | grep -qiE '403|404|Resource not accessible|Not Found'; then
+            if [ "${repo%%/*}" != "$GITHUB_REPOSITORY_OWNER" ] && printf '%s' "$out" | grep -qiE '403|404|Resource not accessible|Not Found'; then
               echo "::warning::Cannot dispatch to external owner repository $repo ($out); it moves to $KS_TAG on its daily run."
               exit 0
             fi
