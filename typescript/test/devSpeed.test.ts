@@ -12,7 +12,9 @@ const count = (re: RegExp) => text.match(re)?.length ?? 0;
 
 // issue: KU-055
 test("production builds reuse no compiled output and only verified downloads; DEV writes Gradle's cache only when the build files change (D44, D45)", () => {
-  assert.equal(count(/uses: gradle\/actions\/setup-gradle@/g), 3);
+  assert.equal(count(/uses: gradle\/actions\/setup-gradle@/g), 4);
+  // The emulator self-test's: never written, and not read by a production run.
+  assert.equal(count(/cache-read-only: true\n\s+cache-disabled: \$\{\{ needs\.version\.outputs\.prod == 'true' \}\}/g), 1);
   assert.equal(count(/cache-disabled: \$\{\{ needs\.version\.outputs\.prod == 'true' \|\| inputs\.write-verification-metadata \}\}/g), 3);
   assert.equal(count(/cache-read-only: \$\{\{ github\.ref != 'refs\/heads\/dev' \|\| steps\.gradle-home\.outputs\.cache-hit == 'true' \|\| job\.status != 'success' \}\}/g), 3);
   assert.equal(count(/key: ks-gradle-home-kept-\$\{\{ github\.job \}\}-[^\n]*steps\.gradle-inputs\.outputs\.pin[^\n]*verification-metadata\.xml/g), 3, "a new pin or build file writes it again");
@@ -57,14 +59,14 @@ test("tests are left out only in a DEV build, per build, when CI passed for the 
   assert.match(text, /id: ci\n\s+if: steps\.variant\.outputs\.prod != 'true' && inputs\.ci-workflow != '' && inputs\.ci-tested != ''/);
   assert.match(text, /head_sha=\$GITHUB_SHA&status=success/);
   for (const [job, times] of [["android", 2], ["mac", 2], ["windows", 2]] as const) {
-    assert.equal(count(new RegExp(`!\\(needs\\.version\\.outputs\\.ci_passed == 'true' && contains\\(inputs\\.ci-tested, '${job}'\\)\\)`, "g")), times, job);
+    assert.equal(count(new RegExp(`!\\(needs\\.version\\.outputs\\.${job === "mac" ? "ci_passed_mac" : "ci_passed"} == 'true' && contains\\(inputs\\.ci-tested, '${job}'\\)\\)`, "g")), times, job);
   }
   assert.equal(count(/echo "passed=true"/g), 1, "nothing else sets it");
 });
 
 test("ci-passed accepts green CI on the previous non-docs commit when only docs/specs changed since", { skip: process.platform === "win32" }, () => {
   const ciScript = text.slice(text.indexOf("# ci-passed script: begin"), text.indexOf("# ci-passed script: end"));
-  const runCase = (setup: (dir: string, git: (...a: string[]) => string) => { greenSha?: string; ghFail?: boolean }) => {
+  const runCase = (setup: (dir: string, git: (...a: string[]) => string) => { greenSha?: string; ghFail?: boolean; jobs?: { conclusion: string; labels: string[] }[] }) => {
     const dir = mkdtempSync(join(tmpdir(), "ks-cipass-"));
     const git = (...a: string[]) => {
       const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
@@ -72,12 +74,14 @@ test("ci-passed accepts green CI on the previous non-docs commit when only docs/
       return r.stdout.trim();
     };
     git("init", "-q");
-    const { greenSha, ghFail } = setup(dir, git);
+    const { greenSha, ghFail, jobs = [] } = setup(dir, git);
+    writeFileSync(join(dir, "jobs.json"), JSON.stringify({ jobs }));
     const gh = join(dir, "gh");
     writeFileSync(gh, `#!/bin/sh
 if [ "${ghFail ? 1 : 0}" = 1 ]; then exit 1; fi
 case "$*" in
   *"head_sha=${greenSha ?? "NONE"}&"*) echo "https://github.com/kumasumit/app/actions/runs/99" ;;
+  *"runs/99/jobs"*) jq -r "$4" "${join(dir, "jobs.json")}" ;;
   *) echo "" ;;
 esac
 `);
@@ -99,7 +103,7 @@ esac
       },
     });
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    return { passed: /passed=true/.test(readFileSync(out, "utf8")), out: r.stdout };
+    return { passed: /passed=true/.test(readFileSync(out, "utf8")), mac: /passed_mac=true/.test(readFileSync(out, "utf8")), out: r.stdout };
   };
 
   // Direct hit on HEAD.
@@ -108,6 +112,21 @@ esac
     git("add", "-A"); git("commit", "-qm", "code");
     return { greenSha: git("rev-parse", "HEAD") };
   }).passed, true);
+
+  // The macOS tests are left out only when a macOS job of that run passed (D62: routine CI uses no Mac).
+  for (const [jobs, mac] of [
+    [[], false],
+    [[{ conclusion: "success", labels: ["ubuntu-24.04"] }], false],
+    [[{ conclusion: "skipped", labels: ["macos-15"] }], false],
+    [[{ conclusion: "success", labels: ["ubuntu-24.04"] }, { conclusion: "success", labels: ["macos-15"] }], true],
+  ] as const) {
+    const r = runCase((d, git) => {
+      writeFileSync(join(d, "a.kt"), "1");
+      git("add", "-A"); git("commit", "-qm", "code");
+      return { greenSha: git("rev-parse", "HEAD"), jobs: jobs as unknown as { conclusion: string; labels: string[] }[] };
+    });
+    assert.deepEqual([r.passed, r.mac], [true, mac], JSON.stringify(jobs));
+  }
 
   // Docs-only trailing commits (root .md, nested .md, specs/, docs/) after green code commit.
   const trailing = runCase((d, git) => {

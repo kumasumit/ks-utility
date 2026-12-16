@@ -165,6 +165,38 @@ on:
           review and commit (D45: a production build needs it). A release refuses true.
         type: boolean
         default: false
+      self-test:
+        description: >-
+          Platforms whose DEV build must pass its built-in self-test (KS_SELFTEST PASS) before
+          anything is drafted, space-separated (android google-tv mac windows). A release builds the
+          DEV variant of the same commit for it, after its own files. Empty: no self-test
+          (specs/release-workflow.md, "Self-test gate").
+        type: string
+        default: ""
+      self-test-app:
+        description: "With self-test: the app id of the result line. Empty: app-name."
+        type: string
+        default: ""
+      self-test-required:
+        description: "With self-test: the app's file of required step ids."
+        type: string
+        default: "selftest-required.json"
+      self-test-timeout:
+        description: "With self-test: seconds the desktop self-test may take (media apps and servers: 240)."
+        type: string
+        default: "180"
+      self-test-android-tasks:
+        description: "With self-test android: the Gradle tasks and properties that run the self-test suite on a phone emulator (e.g. :app:connectedDevDebugAndroidTest -Pks.selftest=true)."
+        type: string
+        default: ""
+      self-test-tv-tasks:
+        description: "With self-test google-tv: the same for a Google TV emulator."
+        type: string
+        default: ""
+      mac-runner:
+        description: "The runner label of the one macOS job (Apple silicon)."
+        type: string
+        default: "macos-15"
       beta-platforms:
         description: "Platforms whose release notes call them Beta, space-separated (android google-tv mac windows). Windows is one until the owner has tested the app by hand on a real PC: pass \"\" only with that pass recorded in specs/progress.md (ks-suite-check)."
         type: string
@@ -219,6 +251,9 @@ on:
 # active Kotlin app has committed its reviewed file (KS StreamFlix AST-051, KS ZipExtractor AST-057).
 env:
   KS_REQUIRE_VERIFICATION_METADATA: "false"
+  # The shared repository the tools and tags come from: the one line here to edit when it moves to
+  # another owner (specs/release-workflow.md, "When a repository moves").
+  KS_UTILITY_REPO: kumasumit/ks-utility
 
 permissions:
   contents: read
@@ -252,10 +287,14 @@ jobs:
       tag: ${{ steps.variant.outputs.tag }}
       draft_tag: ${{ steps.variant.outputs.draft_tag }}
       ci_passed: ${{ steps.ci.outputs.passed }}
+      ci_passed_mac: ${{ steps.ci.outputs.passed_mac }}
       # modules: the desktop apps to build (one, unless desktop-apps). apps: only with desktop-apps.
       modules: ${{ steps.desktop.outputs.modules }}
       apps: ${{ steps.desktop.outputs.apps }}
       tools_ref: ${{ steps.suite.outputs.ref }}
+      # The platforms of this run with a self-test gate (" mac windows "), and the emulator jobs.
+      self_test: ${{ steps.self-test.outputs.platforms }}
+      self_test_android: ${{ steps.self-test.outputs.android }}
       # The checked gradle-properties, as -Pname=value words.
       gradle_args: ${{ steps.props.outputs.args }}
       # When this job ended, to say how long the Mac was waited for.
@@ -500,6 +539,14 @@ jobs:
           fi
           if [[ "$runs" == https://* ]]; then
             echo "passed=true" >> "$GITHUB_OUTPUT"
+            # An app's routine CI uses no Mac (D62): a green run counts for the macOS tests only when a
+            # macOS job of that run passed. Any doubt and the Mac build tests.
+            macs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${runs##*/}/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion == "success" and any(.labels[]?; test("macos"; "i")))] | length' || true)"
+            if [[ "$macs" =~ ^[1-9][0-9]*$ ]]; then
+              echo "passed_mac=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice::no macOS job passed in that run: a macOS build runs its tests itself."
+            fi
             if [ "$checked_sha" = "$GITHUB_SHA" ]; then
               echo "::notice::$CI passed for this commit ($runs): its tests are not run again for $TESTED."
               [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Tests for $TESTED: passed in [$CI]($runs) for this commit." >> "$GITHUB_STEP_SUMMARY"
@@ -525,7 +572,7 @@ jobs:
           # submodule's commit (Kotlin), or the git tag in package.json and Cargo.toml (Tauri).
           if [ -n "$(git ls-tree HEAD ks-utility 2>/dev/null)" ]; then
             sha=$(git ls-tree HEAD ks-utility | awk '{print $3}')
-            pin=$(git ls-remote --tags https://github.com/kumasumit/ks-utility.git | awk -v s="$sha" '$1 == s { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+            pin=$(git ls-remote --tags "https://github.com/$KS_UTILITY_REPO.git" | awk -v s="$sha" '$1 == s { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
             [ -n "$pin" ] || pin="commit ${sha:0:7}"
           else
             pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|.*tag *= *")v[0-9]+\.[0-9]+\.[0-9]+' 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -u | tr '\n' ' ' | sed 's/ $//' || true)
@@ -534,17 +581,17 @@ jobs:
           fi
           # With the commit: "v0.18.4 (7dabd4a)".
           if [ -z "${sha:-}" ] && [ -n "$pin" ] && [ "${pin#* }" = "$pin" ]; then
-            sha=$(git ls-remote --tags https://github.com/kumasumit/ks-utility.git "refs/tags/$pin^{}" | awk '{print $1}')
+            sha=$(git ls-remote --tags "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$pin^{}" | awk '{print $1}')
           fi
           [ -z "${sha:-}" ] || [ "${pin#commit }" != "$pin" ] || pin="$pin (${sha:0:7})"
           echo "ks_utility=${pin:-unknown}" >> "$GITHUB_OUTPUT"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
           [ -n "$newest" ] || { echo "::error::could not read ks-utility's tags"; exit 1; }
           # The check comes from ks-utility's newest tag. A DEV build (manual run) whose submodule
           # is pinned at ks-utility's dev head, to try unreleased ks-utility work before it is
           # tagged, takes the check from dev instead, and that commit is accepted as the pin.
           from="$newest"; extra=()
-          newest_commit=$(git ls-remote https://github.com/kumasumit/ks-utility.git "refs/tags/$newest^{}" | awk '{print $1}')
+          newest_commit=$(git ls-remote "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$newest^{}" | awk '{print $1}')
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             extra+=(--rehearsal)
             app_pin=$(git ls-tree HEAD ks-utility 2>/dev/null | awk '{print $3}')
@@ -552,7 +599,7 @@ jobs:
             [ -n "$app_pin" ] || app_pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | sort -u | head -n 1 || true)
             if [ -n "$app_pin" ] && [ "$app_pin" != "$newest_commit" ]; then
               # Accepted when the pin is a commit on ks-utility's dev that is ahead of the newest tag.
-              git clone -q --branch dev https://github.com/kumasumit/ks-utility.git "$RUNNER_TEMP/ks-utility-dev"
+              git clone -q --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
               if git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$app_pin" HEAD 2>/dev/null \
                  && git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$newest_commit" "$app_pin"; then
                 from=dev; extra+=(--dev-commit "$(git -C "$RUNNER_TEMP/ks-utility-dev" rev-parse "$app_pin^{commit}")")
@@ -560,7 +607,7 @@ jobs:
               fi
             fi
           fi
-          git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$RUNNER_TEMP/ks-utility-newest"
+          git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-newest"
           echo "ref=$from" >> "$GITHUB_OUTPUT"
           node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
           # The build jobs check out the submodule anyway: they run the check again, requiring
@@ -579,7 +626,7 @@ jobs:
           done
           if [ "${#missing[@]}" -gt 0 ]; then
             if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-              [ -d "$RUNNER_TEMP/ks-utility-dev" ] || git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$RUNNER_TEMP/ks-utility-dev"
+              [ -d "$RUNNER_TEMP/ks-utility-dev" ] || git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
               for t in "${missing[@]}"; do
                 [ ! -f "$RUNNER_TEMP/ks-utility-dev/typescript/tools/$t" ] || cp "$RUNNER_TEMP/ks-utility-dev/typescript/tools/$t" "$RUNNER_TEMP/ks-tools-bundle/typescript/tools/$t"
               done
@@ -639,6 +686,49 @@ jobs:
           fi
           echo "modules=$apps" >> "$GITHUB_OUTPUT"
 
+      - name: Self-test gate
+        id: self-test
+        if: inputs.self-test != ''
+        env:
+          SELF_TEST: ${{ inputs.self-test }}
+          REQUIRED: ${{ inputs.self-test-required }}
+          ANDROID_TASKS: ${{ inputs.self-test-android-tasks }}
+          TV_TASKS: ${{ inputs.self-test-tv-tasks }}
+          PHONE: ${{ steps.ver.outputs.phone }}
+          TV: ${{ steps.ver.outputs.tv }}
+          MAC: ${{ steps.ver.outputs.mac }}
+          WINDOWS: ${{ steps.ver.outputs.windows }}
+          DESKTOP_APPS: ${{ inputs.desktop-apps }}
+        run: |
+          # self-test script: begin
+          wanted=" $(xargs <<< "$SELF_TEST") "
+          for p in $wanted; do
+            case "$p" in android|google-tv|mac|windows) ;; *) echo "::error::self-test: unknown platform '$p' (android, google-tv, mac, windows)."; exit 1 ;; esac
+          done
+          [ -s "$REQUIRED" ] || { echo "::error::self-test needs the app's list of required steps, and there is no $REQUIRED."; exit 1; }
+          platforms=" "
+          emulators=()
+          for pair in "android $PHONE" "google-tv $TV" "mac $MAC" "windows $WINDOWS"; do
+            p="${pair% *}"
+            [ "${pair#* }" = true ] || continue
+            if [[ "$wanted" != *" $p "* ]]; then echo "::warning::$p is built without a self-test gate (the input self-test does not name it)."; continue; fi
+            platforms+="$p "
+            case "$p" in
+              android)
+                [ -n "$ANDROID_TASKS" ] || { echo "::error::self-test android needs self-test-android-tasks."; exit 1; }
+                emulators+=("$(jq -nc --arg t "$ANDROID_TASKS" '{platform: "android", tasks: $t, image: "system-images;android-34;google_apis;x86_64", device: ""}')") ;;
+              google-tv)
+                [ -n "$TV_TASKS" ] || { echo "::error::self-test google-tv needs self-test-tv-tasks."; exit 1; }
+                emulators+=("$(jq -nc --arg t "$TV_TASKS" '{platform: "google-tv", tasks: $t, image: "system-images;android-36;google-tv;x86_64", device: "tv_1080p"}')") ;;
+              *)
+                [ -z "$DESKTOP_APPS" ] || { echo "::error::self-test $p: not yet possible with desktop-apps (each app needs its own id and steps)."; exit 1; } ;;
+            esac
+          done
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "android=$(printf '%s\n' ${emulators[@]+"${emulators[@]}"} | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "Self-test gate:${platforms}" >> "$GITHUB_STEP_SUMMARY"
+          # self-test script: end
+
       - name: The time the builds are queued
         id: queued
         run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
@@ -681,7 +771,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
@@ -1184,7 +1274,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
           if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
           mode=(); [ "$RELEASE" = true ] || mode=(--report)
@@ -1375,9 +1465,9 @@ jobs:
       matrix:
         arch: [arm64]
     # Apple silicon only: jpackage packages the JDK it runs on.
-    runs-on: macos-15
-    # The build and the checks of its dmg.
-    timeout-minutes: 50
+    runs-on: ${{ inputs.mac-runner || 'macos-15' }}
+    # The build and the checks of its dmg (and the DEV build's self-test).
+    timeout-minutes: ${{ inputs.self-test != '' && 80 || 50 }}
     outputs:
       started: ${{ steps.started.outputs.started }}
     steps:
@@ -1520,7 +1610,7 @@ jobs:
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ks-native-mac-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
       - name: Tests
-        if: needs.version.outputs.prod == 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'mac'))
+        if: needs.version.outputs.prod == 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed_mac == 'true' && contains(inputs.ci-tested, 'mac'))
         env:
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: '"$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-tests" ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS'
@@ -1567,7 +1657,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
           if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
           mode=(); [ "$RELEASE" = true ] || mode=(--report)
@@ -1661,6 +1751,8 @@ jobs:
       - name: Install and start
         if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
         env:
+          # With a self-test gate, the released app itself must also end cleanly when asked to.
+          CLEAN_EXIT: ${{ contains(needs.version.outputs.self_test, ' mac ') && '--clean-exit' || '' }}
           KS_REPO: ${{ github.repository }}
           KS_VERSION: ${{ needs.version.outputs.name }}
           KS_TAG: ${{ needs.version.outputs.tag }}
@@ -1669,12 +1761,61 @@ jobs:
           KS_ONLY: macos-${{ matrix.arch }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify start --only "$KS_ONLY"
+          verify start --only "$KS_ONLY" $CLEAN_EXIT
+
+      # The self-test gate (D61): a release holds no self-test, so the DEV build of the same commit is
+      # made here, after the release's files are uploaded and checked, and its installed app must
+      # report KS_SELFTEST PASS with every required step; otherwise this job fails and nothing is
+      # drafted. A DEV build tests the installer it just made.
+      - name: The DEV build for the self-test
+        if: contains(needs.version.outputs.self_test, ' mac ')
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          MODULE: ${{ inputs.mac-module }}
+          APP: ${{ inputs.app-name }}
+          VERSION: ${{ needs.version.outputs.name }}
+          CODE: ${{ needs.version.outputs.code }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: |
+          # self-test-build script: begin
+          mkdir -p "$RUNNER_TEMP/ks-self-test/dev/files" "$RUNNER_TEMP/ks-self-test/out"
+          if [ "$PROD" != true ]; then cp dist/*.dmg "$RUNNER_TEMP/ks-self-test/dev/files/"; exit 0; fi
+          dev="$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)"
+          built="$(tr ':' '/' <<< "${MODULE#:}")/build/compose/binaries"
+          rm -rf "$built"
+          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-self-test" ./gradlew "$MODULE:packageReleaseDmg" "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$dev" $KS_PROPS
+          file="$(find "$built" -name '*.dmg' | sed -n '1p')"
+          [ -s "$file" ] || { echo "::error::No DEV dmg under $built."; exit 1; }
+          cp "$file" "$RUNNER_TEMP/ks-self-test/dev/files/$APP-dev-$dev-macos-arm64.dmg"
+          # self-test-build script: end
+      - name: Self-test of the DEV build
+        id: self-test
+        if: contains(needs.version.outputs.self_test, ' mac ')
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_APP: ${{ inputs.self-test-app || inputs.app-name }}
+          KS_REQUIRED: ${{ inputs.self-test-required }}
+          KS_TIMEOUT: ${{ inputs.self-test-timeout }}
+        run: |
+          out="$RUNNER_TEMP/ks-self-test/out"
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" selftest --dir "$RUNNER_TEMP/ks-self-test/dev" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only macos-arm64 \
+            --app "$KS_APP" --required "$KS_REQUIRED" --timeout "$KS_TIMEOUT" --shots "$out" 2>&1 | tee "$out/self-test.log"
+      - name: The self-test's log and screenshots (a failure)
+        if: failure() && steps.self-test.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}self-test-mac
+          path: ${{ runner.temp }}/ks-self-test/out/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
 
       # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
       # test still fails this job and the run.
       - name: Tests after the upload (DEV)
-        if: needs.version.outputs.prod != 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'mac'))
+        if: needs.version.outputs.prod != 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed_mac == 'true' && contains(inputs.ci-tested, 'mac'))
         env:
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: '"$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-tests" ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS'
@@ -1751,7 +1892,7 @@ jobs:
       (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && (needs.version.outputs.release == 'true' || needs.version.outputs.prod != 'true'))) &&
       needs.version.outputs.windows == 'true'
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: ${{ inputs.self-test != '' && 70 || 40 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1927,7 +2068,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before this check takes it from dev.
           if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
           mode=(); [ "$RELEASE" = true ] || mode=(--report)
@@ -2025,6 +2166,8 @@ jobs:
       - name: Install and start
         if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
         env:
+          # With a self-test gate, the released app itself must also end cleanly when asked to.
+          CLEAN_EXIT: ${{ contains(needs.version.outputs.self_test, ' windows ') && '--clean-exit' || '' }}
           KS_REPO: ${{ github.repository }}
           KS_VERSION: ${{ needs.version.outputs.name }}
           KS_TAG: ${{ needs.version.outputs.tag }}
@@ -2033,7 +2176,56 @@ jobs:
           KS_ONLY: windows-x64
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify start --only "$KS_ONLY"
+          verify start --only "$KS_ONLY" $CLEAN_EXIT
+
+      # The self-test gate (D61): a release holds no self-test, so the DEV build of the same commit is
+      # made here, after the release's files are uploaded and checked, and its installed app must
+      # report KS_SELFTEST PASS with every required step; otherwise this job fails and nothing is
+      # drafted. A DEV build tests the installer it just made.
+      - name: The DEV build for the self-test
+        if: contains(needs.version.outputs.self_test, ' windows ')
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          MODULE: ${{ inputs.windows-module }}
+          APP: ${{ inputs.app-name }}
+          VERSION: ${{ needs.version.outputs.name }}
+          CODE: ${{ needs.version.outputs.code }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: |
+          # self-test-build script: begin
+          mkdir -p "$RUNNER_TEMP/ks-self-test/dev/files" "$RUNNER_TEMP/ks-self-test/out"
+          if [ "$PROD" != true ]; then cp dist/*.msi "$RUNNER_TEMP/ks-self-test/dev/files/"; exit 0; fi
+          dev="$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)"
+          built="$(tr ':' '/' <<< "${MODULE#:}")/build/compose/binaries"
+          rm -rf "$built"
+          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-self-test" ./gradlew "$MODULE:packageReleaseMsi" "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$dev" $KS_PROPS
+          file="$(find "$built" -name '*.msi' | sed -n '1p')"
+          [ -s "$file" ] || { echo "::error::No DEV msi under $built."; exit 1; }
+          cp "$file" "$RUNNER_TEMP/ks-self-test/dev/files/$APP-dev-$dev-windows-x64.msi"
+          # self-test-build script: end
+      - name: Self-test of the DEV build
+        id: self-test
+        if: contains(needs.version.outputs.self_test, ' windows ')
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_APP: ${{ inputs.self-test-app || inputs.app-name }}
+          KS_REQUIRED: ${{ inputs.self-test-required }}
+          KS_TIMEOUT: ${{ inputs.self-test-timeout }}
+        run: |
+          out="$RUNNER_TEMP/ks-self-test/out"
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" selftest --dir "$RUNNER_TEMP/ks-self-test/dev" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only windows-x64 \
+            --app "$KS_APP" --required "$KS_REQUIRED" --timeout "$KS_TIMEOUT" --shots "$out" 2>&1 | tee "$out/self-test.log"
+      - name: The self-test's log and screenshots (a failure)
+        if: failure() && steps.self-test.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}self-test-windows
+          path: ${{ runner.temp }}/ks-self-test/out/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
 
       # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
       # test still fails this job and the run.
@@ -2083,6 +2275,110 @@ jobs:
           path: ${{ runner.temp }}/ks-gradle-home-kept
           key: ${{ steps.gradle-home.outputs.cache-primary-key }}
 
+  # The self-test gate on Android and Google TV (D61): the app's instrumented self-test suite, a
+  # separate test APK that never ships, drives its DEV build on a headless emulator. It needs no
+  # build job, so it runs beside them; the draft waits for it. It holds no secret.
+  self-test-android:
+    name: Self-test ${{ matrix.platform }} (emulator)
+    needs: version
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.self_test_android != '' && needs.version.outputs.self_test_android != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.version.outputs.self_test_android || '[{"platform":"none"}]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
+          fetch-depth: 1
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      # Patient downloads and strict dependency verification, as in the build jobs.
+      - name: Gradle settings
+        run: |
+          d="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$d"
+          cat >> "$d/gradle.properties" <<'PROPS'
+          systemProp.org.gradle.internal.http.connectionTimeout=120000
+          systemProp.org.gradle.internal.http.socketTimeout=120000
+          systemProp.org.gradle.internal.repository.max.retries=6
+          systemProp.org.gradle.internal.repository.initial.backoff=2000
+          org.gradle.dependency.verification=strict
+          PROPS
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: true
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: Start the emulator
+        env:
+          IMAGE: ${{ matrix.image }}
+          DEVICE: ${{ matrix.device }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          (yes 2>/dev/null || true) | sdkmanager --install platform-tools emulator "$IMAGE" > /dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | avdmanager create avd -n ks-self-test -k "$IMAGE" ${DEVICE:+-d "$DEVICE"} --force > /dev/null
+          nohup emulator -avd ks-self-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' ||
+            { tail -n 40 "$RUNNER_TEMP/emulator.log"; echo "::error::the emulator did not start"; exit 1; }
+      - name: Self-test of the DEV build
+        env:
+          TASKS: ${{ matrix.tasks }}
+          KS_APP: ${{ inputs.self-test-app || inputs.app-name }}
+          KS_REQUIRED: ${{ inputs.self-test-required }}
+          VERSION: ${{ needs.version.outputs.name }}
+          CODE: ${{ needs.version.outputs.code }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: |
+          # self-test-android script: begin
+          tools="$RUNNER_TEMP/ks-utility-tools/typescript/tools"
+          out="$RUNNER_TEMP/ks-self-test/out"
+          mkdir -p "$out"
+          adb="${ANDROID_HOME:?}/platform-tools/adb"
+          "$adb" logcat -G 16M; "$adb" logcat -c
+          bad=0
+          # shellcheck disable=SC2086 # tasks and properties are words
+          node "$tools/gradle-retry.mjs" --label self-test --log-dir "$out" -- ./gradlew $TASKS "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)" $KS_PROPS || bad=1
+          # The suite prints its result line too; the app and its own copy are gone after the run.
+          "$adb" logcat -d -v raw > "$out/logcat.txt" || bad=1
+          tr -d '\r' < "$out/logcat.txt" | grep -E '^KS_SELFTEST ' | sort -u > "$RUNNER_TEMP/ks-self-test/result.txt" || true
+          node "$tools/run-selftest.mjs" --result "$RUNNER_TEMP/ks-self-test/result.txt" --app "$KS_APP" --required "$KS_REQUIRED" --platform android || bad=1
+          if [ "$bad" != 0 ]; then
+            "$adb" exec-out screencap -p > "$out/screen.png" || true
+            echo "::error::no KS_SELFTEST PASS of the DEV build; nothing is released without it."
+            exit 1
+          fi
+          # self-test-android script: end
+      - name: The self-test's log and screenshots (a failure)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}self-test-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/ks-self-test/out/
+            ${{ runner.temp }}/emulator.log
+            **/build/outputs/connected_android_test_additional_output/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
   # From here on, specs/release-workflow.md "Draft, verify, publish". The files the builds made
   # become a draft release; the verify jobs check those exact files with a read-only token; only
   # then, and with the owner's approval, is the draft published, with nothing rebuilt. A
@@ -2091,10 +2387,11 @@ jobs:
   # It runs only when every platform the app has built, and only with a signed, verified APK.
   draft:
     name: Draft release
-    needs: [version, android, mac, windows]
+    needs: [version, android, mac, windows, self-test-android]
     if: >-
       !cancelled() &&
       needs.version.result == 'success' &&
+      (needs.self-test-android.result == 'success' || (needs.self-test-android.result == 'skipped' && (needs.version.outputs.self_test_android == '' || needs.version.outputs.self_test_android == '[]'))) &&
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.version.outputs.phone != 'true' && needs.version.outputs.tv != 'true')) &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && needs.version.outputs.mac != 'true')) &&
       (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.version.outputs.windows != 'true')) &&
@@ -2125,7 +2422,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-seal.mjs" ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-seal.mjs" ] || { echo "::error::ks-utility $TOOLS_REF cannot seal files."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
@@ -2387,7 +2684,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
@@ -2405,10 +2702,12 @@ jobs:
       - name: Attestation of every file
         if: ${{ !cancelled() && needs.version.outputs.prod == 'true' }}
         env:
+          # The repository this workflow runs from, which is what signed.
+          SIGNER: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
           GH_TOKEN: ${{ github.token }}
         run: |
           for f in release/files/*; do
-            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow kumasumit/ks-utility/.github/workflows/kotlin-app-release.yml \
+            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow "$SIGNER/.github/workflows/kotlin-app-release.yml" \
               --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" > /dev/null
             echo "attested: $(basename "$f")"
           done
@@ -2494,7 +2793,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
@@ -2545,7 +2844,7 @@ jobs:
   # result), so the owner sees it before approving.
   ready:
     name: Ready for approval
-    needs: [version, android, mac, mac-runner, windows, draft, sizes, verify-release, verify-android]
+    needs: [version, android, mac, mac-runner, windows, self-test-android, draft, sizes, verify-release, verify-android]
     # always(): a macOS job GitHub cancelled for want of a runner must not cancel the summary.
     if: ${{ always() && needs.version.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -2684,7 +2983,7 @@ jobs:
           # A rehearsal on a ks-utility tag from before these tools takes them from dev.
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # The emulator tested the Android artifact; it must be byte for byte what the draft holds.

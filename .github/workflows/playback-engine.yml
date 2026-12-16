@@ -1,6 +1,7 @@
 name: Playback engine
 
-# Builds and tests kotlin/playback-engine, only when it changes (specs/playback-module.md).
+# Builds and tests kotlin/playback-engine, only when it changes (specs/playback-module.md);
+# on macOS when run by hand.
 on:
   push:
     branches: [dev]
@@ -12,8 +13,9 @@ on:
 permissions:
   contents: read
 
+# A run by hand has its own group: a push never cancels a Mac job someone asked for.
 concurrency:
-  group: playback-engine-${{ github.ref }}
+  group: playback-engine-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
   cancel-in-progress: true
 
 defaults:
@@ -46,12 +48,8 @@ jobs:
 
   macos:
     name: macOS playback
-    # Pushes to dev, other pull requests and a run by hand. The release pull request (dev into
-    # main) holds commits that dev's own pushes have already tested, and a second Mac job then
-    # would take a runner from the releases.
-    if: >-
-      github.event_name != 'pull_request' || github.head_ref != 'dev' ||
-      github.event.pull_request.head.repo.full_name != github.repository
+    # By hand only (D62): no push or pull request waits for a hosted Mac.
+    if: github.event_name == 'workflow_dispatch'
     outputs:
       started: ${{ steps.started.outputs.started }}
     runs-on: macos-15

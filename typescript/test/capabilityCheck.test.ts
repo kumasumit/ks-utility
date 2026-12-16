@@ -58,6 +58,7 @@ test("ks-utility: an unwanted backend in a module that must stay pure", () => {
 // issue: KU-052
 test("ks-utility: an app dependency, in a build file or as a coordinate", () => {
   assert.match(problems({ "kotlin/file-engine/build.gradle.kts": 'dependencies { api("com.ks:archive-engine") }\n// x\nval u = "https://github.com/kumasumit/ks-jaiplayer.git"' }).join(" | "), /names ks-jaiplayer, an app's repository/);
+  assert.match(problems({ "kotlin/file-engine/build.gradle.kts": 'dependencies { api("com.ks:archive-engine") }\n// x\nval u = "https://github.com/kslabs-apps/ks-jaiplayer.git"' }).join(" | "), /names ks-jaiplayer, an app's repository/);
   assert.match(problems({ "kotlin/file-engine/build.gradle.kts": 'dependencies { api("com.ks:archive-engine"); api("com.ks:jaiplayer-core") }' }).join(" | "), /com\.ks:jaiplayer-core is no module of ks-utility/);
 });
 

@@ -147,6 +147,16 @@ test("the shared workflows are called at @main; @dev only in a rehearsal", () =>
   assert.deepEqual(suiteCheck(root, { langTool, allowDev: true }), [], "a rehearsal may");
 });
 
+test("the same rules hold under the suite's new owner", () => {
+  const root = goodApp();
+  write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@v0.17.0\n");
+  assert.match(check(root).join(" | "), /kotlin-app-release\.yml at @v0\.17\.0; use @main/);
+  write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@main\n");
+  assert.deepEqual(check(root), []);
+  write(root, ".gitmodules", '[submodule "x"]\n\tpath = x\n\turl = https://github.com/kslabs-apps/ks-jaiplayer.git\n');
+  assert.match(check(root).join(" | "), /ks-jaiplayer is another app's repository/);
+});
+
 test("an app without an updater says so, with a reason", () => {
   const root = goodApp();
   write(root, "shared/src/Updates.kt", "val x = 1");

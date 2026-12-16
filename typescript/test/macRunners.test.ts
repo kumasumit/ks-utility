@@ -2,11 +2,7 @@
 // "macOS runners").
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readdirSync, readFileSync } from "node:fs";
 
 const read = (name: string) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
 /** The jobs of a workflow: name and text. */
@@ -33,56 +29,47 @@ test("this repository's checks run for dev and pull requests only, and a newer p
       // Per job (KU-069): a newer push cancels the Linux, Windows and Android jobs, never a Mac job.
       assert.doesNotMatch(text, /^concurrency:/m, name);
       for (const [job, body] of jobs(name)) {
-        if (job === "mac-needed" || job === "macos-runner") continue;
+        if (job === "macos-runner") continue;
         const cancel = job === "macos" ? "false" : "true";
         assert.ok(body.includes(`concurrency:\n      group: ${group}-\${{ github.ref }}-${job}\n      cancel-in-progress: ${cancel}\n`), `${name} ${job}`);
       }
-    } else assert.ok(text.includes(`concurrency:\n  group: ${group}-\${{ github.ref }}\n  cancel-in-progress: true\n`), name);
+    } else {
+      // A workflow with a Mac job: a run by hand has its own group, so no push cancels it.
+      const manual = name === "ci.yml" || name === "playback-engine.yml" ? "${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}" : "";
+      assert.ok(text.includes(`concurrency:\n  group: ${group}-\${{ github.ref }}${manual}\n  cancel-in-progress: true\n`), name);
+    }
   }
 });
+
+/** Every job that can ask for a macOS runner, as [workflow, job, text]. */
+function macJobs(): [string, string, string][] {
+  return readdirSync(new URL("../../.github/workflows/", import.meta.url))
+    .filter((f) => f.endsWith(".yml"))
+    .flatMap((f) => [...jobs(f)].map(([job, text]): [string, string, string] => [f, job, text.replace(/^\s*#.*$/gm, "")]))
+    .filter(([, , text]) => /macos-\d/.test(text));
+}
 
 // issue: KU-069
-test("the engines' Mac job runs only for a change that can differ on a Mac", { skip: process.platform === "win32" }, () => {
-  for (const name of ["archive-engine.yml", "file-engine.yml"]) {
-    const mac = jobs(name).get("macos")!;
-    assert.match(mac, /needs: mac-needed/, name);
-    assert.match(mac, /needs\.mac-needed\.outputs\.needed == 'true'/, name);
-    assert.match(jobs(name).get("mac-needed")!, /bash \.github\/mac-needed\.sh "\$BASE" "\$GITHUB_SHA" "\$PATHS"/, name);
+test("no push and no pull request waits for a hosted Mac: this repository's Mac jobs run by hand only (D62)", () => {
+  const own = macJobs().filter(([f]) => !/on:\n  workflow_call:/.test(read(f)));
+  assert.deepEqual(own.map(([f, job]) => `${f} ${job}`).sort(), ["archive-engine.yml macos", "ci.yml rust", "file-engine.yml macos", "playback-engine.yml macos"]);
+  for (const [f, job, text] of own) {
+    assert.match(read(f), /\n  workflow_dispatch:\n/, f);
+    if (f !== "ci.yml") assert.match(text, /\n    if: github\.event_name == 'workflow_dispatch'\n/, `${f} ${job}`);
+    else {
+      const [, hand, routine] = /os: \$\{\{ fromJSON\(github\.event_name == 'workflow_dispatch' && '([^']*)' \|\| '([^']*)'\) \}\}/.exec(text)!;
+      assert.deepEqual(JSON.parse(hand), ["ubuntu-24.04", "windows-2025", "macos-15"]);
+      assert.deepEqual(JSON.parse(routine), ["ubuntu-24.04", "windows-2025"]);
+    }
   }
-  const dir = mkdtempSync(join(tmpdir(), "ks-mac-needed-"));
-  const git = (...a: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: dir, encoding: "utf8" }).trim();
-  git("init", "-q");
-  mkdirSync(join(dir, "kotlin/archive-engine/src/main/kotlin"), { recursive: true });
-  mkdirSync(join(dir, "kotlin/archive-engine/native"), { recursive: true });
-  writeFileSync(join(dir, "kotlin/archive-engine/src/main/kotlin/A.kt"), "fun a() = 1\n");
-  git("add", "-A"); git("commit", "-qm", "a");
-  const base = git("rev-parse", "HEAD");
-  const script = fileURLToPath(new URL("../../.github/mac-needed.sh", import.meta.url));
-  const paths = "^kotlin/archive-engine/(native/|build\\.gradle\\.kts)";
-  const needed = (from = base) => execFileSync("bash", [script, from, "HEAD", paths], { cwd: dir, encoding: "utf8" }).trim();
-  const change = (file: string, body: string) => { writeFileSync(join(dir, file), body); git("add", "-A"); git("commit", "-qm", file); };
-  change("kotlin/archive-engine/src/main/kotlin/A.kt", "fun a() = 2\n");
-  assert.equal(needed(), "false", "portable Kotlin: Linux and Windows test it");
-  change("kotlin/archive-engine/src/main/kotlin/A.kt", "fun a() = System.getProperty(\"os.name\")\n");
-  assert.equal(needed(), "true", "a line that names the system");
-  const mid = git("rev-parse", "HEAD");
-  change("kotlin/archive-engine/native/x.c", "int x;\n");
-  assert.equal(needed(mid), "true", "native code");
-  assert.equal(needed(""), "true", "no base: run it");
-  assert.equal(needed("0000000000000000000000000000000000000000"), "true", "a new branch: run it");
-  assert.equal(needed("deadbeef"), "true", "a base not in the clone: run it");
-});
-
-test("the engine's Mac job does not run again for the release pull request", () => {
-  for (const name of ["playback-engine.yml", "archive-engine.yml", "file-engine.yml"]) {
-    const mac = jobs(name).get("macos")!;
-    assert.match(mac, /github\.event_name != 'pull_request' \|\| github\.head_ref != 'dev' \|\|\s+github\.event\.pull_request\.head\.repo\.full_name != github\.repository/, name);
-  }
+  // Nothing but the "no runner came" report waits for a Mac job, and a skipped one does not start it.
+  for (const f of ["archive-engine.yml", "file-engine.yml", "playback-engine.yml"])
+    for (const [job, text] of jobs(f)) if (/needs: .*macos/.test(text)) assert.equal(job, "macos-runner", f);
 });
 
 test("a Kotlin release uses one Mac job, which builds the dmg and then verifies it", () => {
   const all = jobs("kotlin-app-release.yml");
-  assert.deepEqual([...all].filter(([, t]) => /runs-on: macos-/.test(t)).map(([n]) => n), ["mac"]);
+  assert.deepEqual([...all].filter(([, t]) => /runs-on: .*(macos-|mac-runner)/.test(t)).map(([n]) => n), ["mac"]);
   const mac = all.get("mac")!;
   const steps = mac.split("\n      - ");
   const at = (re: RegExp) => steps.findIndex((s) => re.test(s));
@@ -126,6 +113,15 @@ test("a Mac job that no runner takes is reported as a failure, not left as a can
     const text = all.get(reporter)!;
     assert.match(text, new RegExp(`!cancelled\\(\\)[\\s\\S]*needs\\.${mac}\\.result != 'success' && needs\\.${mac}\\.result != 'skipped' &&\\s+needs\\.${mac}\\.outputs\\.started != 'true'`), name);
     assert.match(text, /runs-on: ubuntu-24\.04[\s\S]*permissions: \{\}[\s\S]*::error::[\s\S]*exit 1/, name);
+  }
+});
+
+test("every Mac job of the shared release workflows takes the label `mac-runner`, macos-15 by default", () => {
+  const shared = macJobs().filter(([f]) => f === "kotlin-app-release.yml" || f === "tauri-app-release-publish.yml").filter(([, , t]) => /runs-on: .*mac/.test(t));
+  assert.deepEqual(shared.map(([f, job]) => `${f} ${job}`).sort(), ["kotlin-app-release.yml mac", "tauri-app-release-publish.yml verify-mac"]);
+  for (const [f, , text] of shared) {
+    assert.match(text, /\n    runs-on: \$\{\{ inputs\.mac-runner \|\| 'macos-15' \}\}\n/, f);
+    assert.match(read(f), /\n      mac-runner:\n        description: .*\n        type: string\n        default: "macos-15"\n/, f);
   }
 });
 

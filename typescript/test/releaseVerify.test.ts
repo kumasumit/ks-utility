@@ -11,7 +11,7 @@ import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, readMsiLogTail, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -186,8 +186,20 @@ test("a production rehearsal builds only a commit of dev or main, never publishe
   }
   const kotlin = readFileSync(new URL("../../.github/workflows/kotlin-app-release.yml", import.meta.url), "utf8");
   assert.match(kotlin, /echo "draft_tag=ks-rehearsal-\$GITHUB_RUN_ID"/);
-  assert.equal(kotlin.match(/ref: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.production-commit \|\| '' \}\}/g)?.length, 4, "every build checks out that commit");
+  assert.equal(kotlin.match(/ref: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.production-commit \|\| '' \}\}/g)?.length, 5, "every build, and the emulator self-test, checks out that commit");
   assert.doesNotMatch(kotlin, /release == 'true' && secrets\./, "the production key goes with prod, not only a tag");
+});
+
+test("the shared repository is named once per workflow, and the signer is the repository it runs from", () => {
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
+    const code = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*#/.test(l) && !/^\s*description:/.test(l)).join("\n");
+    assert.deepEqual(code.match(/[^\n]*kumasumit\/[^\n]*/g) ?? [], name === "notify-apps.yml" ? [] : ["  KS_UTILITY_REPO: kumasumit/ks-utility"], name);
+  }
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
+    const step = jobs(name).get("verify-release")!.split("\n      - ").find((s) => /gh attestation verify/.test(s))!;
+    assert.match(step, /SIGNER: \$\{\{ job\.workflow_repository \|\| env\.KS_UTILITY_REPO \}\}/, name);
+    assert.ok(step.includes(`--signer-workflow "$SIGNER/.github/workflows/${name}"`), name);
+  }
 });
 
 test("a production rehearsal is approved before signing, and keeps no signed file as an artifact", () => {
@@ -416,4 +428,47 @@ test("uninstallWindows passes /l*v to msiexec /x and captures log tail on failur
     }),
     (e: Error) => /msiexec ended with 1603/.test(e.message) && /MainEngineThread is returning 1603/.test(e.message) && !/Property\(S\)/.test(e.message),
   );
+});
+
+test("a clean exit: an app that ends when asked passes; one that stays or crashes does not", { skip: process.platform === "win32" }, async () => {
+  const quit = async (script: string) => {
+    const child = spawn(process.execPath, ["-e", `${script}; setInterval(() => {}, 1000); console.log("up")`], { stdio: ["ignore", "pipe", "inherit"] });
+    let exit: string | number | null = null;
+    const exited = new Promise<void>((done) => child.once("exit", (code, signal) => { exit = signal ?? code; done(); }));
+    await new Promise((up) => child.stdout.once("data", up));
+    const found = await quitProblems("app", child, exited, () => exit, { platform: "linux", timeoutMs: 500 });
+    child.kill("SIGKILL");
+    return found.join();
+  };
+  assert.equal(await quit(""), "", "ended by the signal itself");
+  assert.equal(await quit("process.on('SIGTERM', () => process.exit(0))"), "");
+  assert.equal(await quit("process.on('SIGTERM', () => process.exit(143))"), "", "a JVM");
+  assert.match(await quit("process.on('SIGTERM', () => process.exit(3))"), /ended with an error when asked to quit \(3\)/);
+  assert.match(await quit("process.on('SIGTERM', () => {})"), /does not end when asked to/);
+  // Windows: its windows are closed, found through the whole process tree; the exit code must be 0.
+  const scripts: string[] = [];
+  const windows = (code: number | null) => quitProblems("app", { pid: 7 }, Promise.resolve(), () => code, { platform: "win32", ps: (x: string) => { scripts.push(x); return ""; } });
+  assert.deepEqual(await windows(0), []);
+  assert.match((await windows(143)).join(), /ended with an error/);
+  assert.match(scripts[0], /Win32_Process[\s\S]*CloseMainWindow/);
+});
+
+test("the self-test gate: the runner's exit code decides, and only a DEV installer is started", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-gate-"));
+  const runner = join(dir, "runner.mjs"), seen = join(dir, "seen");
+  writeFileSync(runner, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2))); process.exit(Number(process.env.KS_TEST_EXIT));`);
+  const gate = (code: number) => { process.env.KS_TEST_EXIT = String(code); return selfTestProblems("a.dmg", "/x/app", { app: "ks-app", required: "r.json", timeout: "240", shots: "s" }, runner).join(); };
+  try {
+    assert.equal(gate(0), "");
+    assert.deepEqual(JSON.parse(readFileSync(seen, "utf8")), ["/x/app", "--app", "ks-app", "--required", "r.json", "--timeout", "240", "--shots", "s"]);
+    assert.match(gate(1), /no KS_SELFTEST PASS: it failed/);
+    assert.match(gate(2), /no KS_SELFTEST PASS/);
+    assert.match(gate(124), /timed out/);
+    assert.match(gate(9), /ended with 9/);
+  } finally {
+    delete process.env.KS_TEST_EXIT;
+  }
+  const o = { dir: folder({ "ks-app-v1.2.0.apk": "x" }), repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0" };
+  await assert.rejects(command("selftest", o), /--app and --required/);
+  assert.match((await command("selftest", { ...o, app: "ks-app", required: "r.json" })).join(), /no desktop file to self-test/);
 });

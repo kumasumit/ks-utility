@@ -11,7 +11,8 @@ name: Tauri app release, publish (shared)
 #             is what the draft holds, downloaded from it. A published release is never changed.
 #   verify    With a read-only token, on Linux, macOS and Windows: SHA256SUMS, attestations, the
 #             updater, each file's version, name and identity (against the previous release), and
-#             an install and start of each installer.
+#             an install and start of each installer. A system whose installer the app's own
+#             build job already checked (input `verified`) has no second runner here.
 #   publish   In the environment "production" (the owner's approval): the draft, still holding the
 #             verified files, gets SHA256SUMS.sig (the suite's update signature, for the apps'
 #             in-place update; specs/release-workflow.md, "Update signature") and is published;
@@ -80,11 +81,28 @@ on:
         description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. A release with desktop files gets SHA256SUMS.sig, signed after the approval with the environment production's secret KS_UPDATE_KEY; without the secret it is released unsigned and says so."
         type: string
         default: ""
+      verified:
+        description: "The `verified` outputs of ks-utility's verify-installer action, joined: the installers the app's own build jobs have checked. Those systems get no second runner here; the draft must hold the same SHA-256. Empty: this workflow verifies every installer on its own runners."
+        type: string
+        default: ""
+      require-self-test:
+        description: "Draft nothing unless `verified` shows a KS_SELFTEST PASS of the DEV build on every desktop system in `files`."
+        type: boolean
+        default: false
+      mac-runner:
+        description: "The runner label of the macOS job (Apple silicon)."
+        type: string
+        default: "macos-15"
     secrets:
       # The private key of in-app updates: a secret of the environment "production" only
       # (specs/release-workflow.md, "Update signature").
       KS_UPDATE_KEY:
         required: false
+
+env:
+  # The shared repository the tools and tags come from: the one line here to edit when it moves to
+  # another owner (specs/release-workflow.md, "When a repository moves").
+  KS_UTILITY_REPO: kumasumit/ks-utility
 
 permissions:
   contents: read
@@ -127,12 +145,12 @@ jobs:
           if [ "$KS_REHEARSAL" = true ] && git ls-files '*package.json' '*Cargo.toml' | xargs grep -hqE 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null; then ref=dev; fi
           # tools-ref script: end
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          newest=$(git ls-remote --tags --refs https://github.com/kumasumit/ks-utility.git 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
           tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "${ref:-$newest}" -c advice.detachedHead=false https://github.com/kumasumit/ks-utility.git "$tools"
+          git clone -q --depth 1 --branch "${ref:-$newest}" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
           cp -R "$tools/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
@@ -167,6 +185,10 @@ jobs:
             done
           fi
           # release-names script: end
+          # release-collect script: begin
+          # A re-run of this job downloads what its earlier attempt uploaded too: the collected
+          # files, so every release file would be found twice. Only the builds' artifacts count.
+          rm -rf artifacts/release-files artifacts/dev-release-files artifacts/rehearsal-release-files
           mkdir -p release/files release/meta
           n=0
           for f in $KS_FILES; do
@@ -180,6 +202,46 @@ jobs:
           [ "$n" -gt 0 ] || { echo "::error::no release files given"; exit 1; }
           (cd release/files && sha256sum $(ls | LC_ALL=C sort)) > release/meta/SHA256SUMS
           cat release/meta/SHA256SUMS
+          # release-collect script: end
+      # What the app's build jobs verified is, byte for byte, what is about to be drafted; nothing
+      # is attested or drafted otherwise.
+      - name: The installers verified by their build jobs
+        if: inputs.verified != '' || inputs.require-self-test
+        env:
+          KS_VERIFIED: ${{ inputs.verified }}
+          KS_SELF_TEST: ${{ inputs.require-self-test }}
+          KS_RELEASE: ${{ inputs.rehearsal != 'true' || inputs.production-commit != '' }}
+        run: |
+          # verified-files script: begin
+          sums=release/meta/SHA256SUMS
+          entries="$(tr ';' '\n' <<< "$KS_VERIFIED" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | sed '/^$/d')"
+          passed() { grep -qxF -- "$1" <<< "$entries"; }
+          while IFS= read -r entry; do
+            case "$entry" in
+              ""|"self-test "*) ;;
+              "report-only "*) [ "$KS_RELEASE" != true ] || { echo "::error::${entry#* } was verified as a DEV build, which only reports problems; a release needs variant: prod."; exit 1; } ;;
+              *) grep -qxF -- "${entry%% *}  ${entry#* }" "$sums" || { echo "::error::${entry#* } as verified by its build job (${entry%% *}) is not in this release."; exit 1; } ;;
+            esac
+          done <<< "$entries"
+          # The job for a system is skipped when one of its installers was verified: then all must be.
+          while IFS='|' read -r system files; do
+            names="$(awk '{print $2}' "$sums" | grep -iE "$files" || true)"
+            [ -n "$names" ] || continue
+            if grep -qiE "^[0-9a-f]{64} .*$files" <<< "$entries"; then
+              while IFS= read -r f; do
+                passed "$(awk -v f="$f" '$2 == f { print $1 }' "$sums") $f" || { echo "::error::$f was not verified by its build job."; exit 1; }
+              done <<< "$names"
+              echo "$system: verified by its build job, the same bytes."
+            fi
+            if [ "$KS_SELF_TEST" = true ]; then
+              passed "self-test $system" || { echo "::error::no KS_SELFTEST PASS of the DEV build on $system; nothing is released without it."; exit 1; }
+              echo "$system: the DEV build's self-test passed."
+            fi
+          done <<'SYSTEMS'
+          macos-arm64|\.dmg$
+          windows-x64|\.(exe|msi)$
+          SYSTEMS
+          # verified-files script: end
       - name: Build provenance for every file
         if: (inputs.rehearsal != 'true' || inputs.production-commit != '')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -304,7 +366,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: Files and SHA256SUMS
@@ -315,10 +377,12 @@ jobs:
       - name: Attestation of every file
         if: ${{ !cancelled() && (inputs.rehearsal != 'true' || inputs.production-commit != '') }}
         env:
+          # The repository this workflow runs from, which is what signed.
+          SIGNER: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
           GH_TOKEN: ${{ github.token }}
         run: |
           for f in release/files/*; do
-            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow kumasumit/ks-utility/.github/workflows/tauri-app-release-publish.yml \
+            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow "$SIGNER/.github/workflows/tauri-app-release-publish.yml" \
               --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" > /dev/null
             echo "attested: $(basename "$f")"
           done
@@ -341,15 +405,17 @@ jobs:
             verify identity --previous previous --only extension
           fi
 
+  # Only for an app whose build job has not checked its dmg itself (input `verified`): a second
+  # macOS runner. Remove it, and the job "macOS runner", when both Tauri apps pass `verified`.
   verify-mac:
     name: Verify macOS ${{ matrix.arch }}
     needs: draft
-    if: inputs.platform == 'all' || inputs.platform == 'mac'
+    if: (inputs.platform == 'all' || inputs.platform == 'mac') && !contains(inputs.verified, '.dmg;')
     strategy:
       fail-fast: false
       matrix:
         arch: [arm64]
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac-runner || 'macos-15' }}
     timeout-minutes: 20
     outputs:
       started: ${{ steps.started.outputs.started }}
@@ -386,7 +452,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: Any file for this Mac
@@ -434,7 +500,7 @@ jobs:
   verify-windows:
     name: Verify Windows
     needs: draft
-    if: inputs.platform == 'all' || inputs.platform == 'windows'
+    if: (inputs.platform == 'all' || inputs.platform == 'windows') && !contains(inputs.verified, '.exe;') && !contains(inputs.verified, '.msi;')
     runs-on: windows-2025
     timeout-minutes: 20
     permissions:
@@ -464,7 +530,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: The previous release's files
@@ -542,8 +608,8 @@ jobs:
       github.event_name == 'push' && github.ref_type == 'tag' && inputs.rehearsal != 'true' &&
       needs.draft.result == 'success' &&
       needs.verify-release.result == 'success' &&
-      (needs.verify-mac.result == 'success' || (needs.verify-mac.result == 'skipped' && inputs.platform != 'all' && inputs.platform != 'mac')) &&
-      (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && inputs.platform != 'all' && inputs.platform != 'windows'))
+      (needs.verify-mac.result == 'success' || (needs.verify-mac.result == 'skipped' && ((inputs.platform != 'all' && inputs.platform != 'mac') || contains(inputs.verified, '.dmg;')))) &&
+      (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && ((inputs.platform != 'all' && inputs.platform != 'windows') || contains(inputs.verified, '.exe;') || contains(inputs.verified, '.msi;'))))
     runs-on: ubuntu-24.04
     # The owner's approval: with the environment "production" set up in the app's repository
     # (the owner as required reviewer), a verified release waits here for that click.
@@ -577,7 +643,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: The draft still holds the verified files
@@ -674,7 +740,7 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
             rm -rf "$tools"
-            git clone -q --depth 1 --branch dev https://github.com/kumasumit/ks-utility.git "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           fi
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}

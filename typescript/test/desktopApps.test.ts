@@ -196,9 +196,9 @@ test("gradle-properties become -P words; the workflow's own, signing and secrets
 
 test("every Gradle call of the release workflow gets the checked properties", () => {
   const calls = workflow.match(/\.\/gradlew (?:[^\n]*\\\n)*[^\n]*/g)!;
-  assert.equal(calls.length, 10);
+  assert.equal(calls.length, 13);
   for (const c of calls) assert.match(c, /\$KS_PROPS/);
-  assert.equal(workflow.match(/KS_PROPS: \$\{\{ needs\.version\.outputs\.gradle_args \}\}/g)!.length, 10);
+  assert.equal(workflow.match(/KS_PROPS: \$\{\{ needs\.version\.outputs\.gradle_args \}\}/g)!.length, 13);
 });
 
 test("a DEV build may choose several platforms; a release and a production rehearsal may not", () => {

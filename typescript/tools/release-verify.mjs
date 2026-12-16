@@ -7,6 +7,8 @@
 //   node release-verify.mjs <command> --dir <release files> --repo <owner/name> --tag <tag>
 //       --version <X.Y.Z> [--report] [--only <kinds>] [--previous <dir>] [--cert <sha256>]
 //       [--apps <the desktop-apps JSON, when one release holds several desktop apps>]
+//       start: [--clean-exit]
+//       selftest: --app <id> --required <selftest-required.json> [--timeout s] [--shots dir] [--alias-env NAME]
 //
 //   files      SHA256SUMS matches the files, and the draft holds exactly them.
 //   updater    The release is a normal one to this updater and to the previous release's.
@@ -14,14 +16,17 @@
 //   baseline   After publishing: attaches download-baseline.json (the release's download counts
 //              then, and the earlier releases' files this run's `previous` downloaded).
 //   identity   Version, name, application or bundle ID and signing inside each file.
-//   start      Installs and starts each file this runner can run (Android: a booted emulator).
+//   start      Installs and starts each file this runner can run (Android: a booted emulator), and
+//              uninstalls it. --clean-exit: a desktop app must also end by itself when asked to.
+//   selftest   Installs each DEV desktop file, runs the installed app's built-in self-test
+//              (run-selftest.mjs, specs/release-workflow.md, "Self-test gate") and uninstalls it.
 //   unchanged  The draft still holds exactly the verified files (just before publishing).
 //   published  The releases API shows the release as published, and as the latest if it is one.
 //
 // `--dir` holds files/ and meta/ (SHA256SUMS; release.json and releases.json for a release).
 // `--report` (a DEV build) prints every problem as a warning and never fails.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +36,7 @@ import { appRelease, infixOf, parseApps } from "./desktop-apps.mjs";
 import { aabAttribute, aapt2, checkFile, installerWant, msiProperty, powershell, zipEntries } from "./release-version.mjs";
 
 const TV = /google-?tv|android-?tv|[-_.]tv[-_.]/i;
-const KS_UTILITY = "https://github.com/kumasumit/ks-utility.git";
+const KS_UTILITY = `https://github.com/${process.env.KS_UTILITY_REPO || "kumasumit/ks-utility"}.git`;
 
 /**
  * What a release file is: its kind and the updater's platform for it; null for other files. In a
@@ -340,6 +345,26 @@ async function waitWithTimeout(promise, ms) {
   }
 }
 
+// The process $env:KS_PID and everything below it, as $seen.
+const TREE = "$seen = @([int]$env:KS_PID); $q = [System.Collections.Generic.Queue[int]]::new(); $q.Enqueue([int]$env:KS_PID); $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId; while ($q.Count) { $cur = $q.Dequeue(); foreach ($c in ($all | Where-Object { $_.ParentProcessId -eq $cur })) { if ($seen -notcontains $c.ProcessId) { $seen += [int]$c.ProcessId; $q.Enqueue([int]$c.ProcessId) } } }; ";
+
+/**
+ * Asks `child` to end as the system does (Windows: its windows are closed; elsewhere SIGTERM) and
+ * says what was wrong: it stays, or ends with an error. `exit()` is its exit code or signal so far.
+ */
+export async function quitProblems(what, child, exited, exit, { platform = process.platform, ps = powershell, timeoutMs = 20_000 } = {}) {
+  if (platform === "win32") {
+    ps(`${TREE}foreach ($id in $seen) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [void]$p.CloseMainWindow() } }`, { KS_PID: String(child.pid) });
+  } else child.kill("SIGTERM");
+  await waitWithTimeout(exited, timeoutMs);
+  const ended = exit();
+  if (ended === null) return [`${what} does not end when asked to (${timeoutMs / 1000} s)`];
+  const clean = platform === "win32" ? [0] : [0, "SIGTERM", 143]; // 143: a JVM ended by SIGTERM
+  if (!clean.includes(ended)) return [`${what} ended with an error when asked to quit (${ended})`];
+  console.log(`${what}: ended when asked to`);
+  return [];
+}
+
 /** Stops `child` (and on Windows its process tree) and waits until every process exits. */
 export async function stopProcessTree(child, exited, {
   platform = process.platform,
@@ -353,7 +378,7 @@ export async function stopProcessTree(child, exited, {
   if (platform === "win32" && child.pid) {
     try {
       const tree = ps(
-        "$seen = @([int]$env:KS_PID); $q = [System.Collections.Generic.Queue[int]]::new(); $q.Enqueue([int]$env:KS_PID); $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId; while ($q.Count) { $cur = $q.Dequeue(); foreach ($c in ($all | Where-Object { $_.ParentProcessId -eq $cur })) { if ($seen -notcontains $c.ProcessId) { $seen += [int]$c.ProcessId; $q.Enqueue([int]$c.ProcessId) } } }; $seen -join ','",
+        `${TREE}$seen -join ','`,
         { KS_PID: String(child.pid) },
       );
       for (const s of tree.split(",")) {
@@ -379,8 +404,8 @@ export async function stopProcessTree(child, exited, {
   }
 }
 
-/** Starts `command` and requires it to be running after a while. */
-async function staysUp(what, command, args) {
+/** Starts `command` and requires it to be running after a while (and with `cleanExit`, to end when asked). */
+async function staysUp(what, command, args, cleanExit = false) {
   const log = join(mkdtempSync(join(tmpdir(), "ks-start-")), "app.log");
   const out = openSync(log, "w");
   const child = spawn(command, args, { stdio: ["ignore", out, out] });
@@ -392,20 +417,40 @@ async function staysUp(what, command, args) {
   await sleep(ALIVE_MS);
   closeSync(out);
   const text = readFileSync(log, "utf8").slice(-4000);
+  const problems = [];
   if (exit !== null) return [`${what} ended within ${ALIVE_MS / 1000} s (${exit})\n${text}`];
+  console.log(`${what}: still running after ${ALIVE_MS / 1000} s`);
+  if (cleanExit) problems.push(...(await quitProblems(what, child, exited, () => exit)));
   // On Windows the launcher's children go too and must exit before uninstall touches the files.
   await stopProcessTree(child, exited);
-  console.log(`${what}: still running after ${ALIVE_MS / 1000} s`);
-  return /Exception in thread "main"|NoClassDefFoundError|UnsatisfiedLinkError/.test(text) ? [`${what} reports an error while starting\n${text}`] : [];
+  if (/Exception in thread "main"|NoClassDefFoundError|UnsatisfiedLinkError/.test(text)) problems.push(`${what} reports an error while starting\n${text}`);
+  return problems;
 }
 
-async function startDmg(file, version) {
+const SELFTEST_EXIT = { 1: "it failed, or a required step did not run", 2: "bad arguments, or it did not start", 124: "it timed out" };
+
+/** Runs the built-in self-test of the installed DEV program `exe` (run-selftest.mjs, specs/self-test.md). */
+export function selfTestProblems(what, exe, o, runner = fileURLToPath(new URL("./run-selftest.mjs", import.meta.url))) {
+  const args = [runner, exe, ...["app", "required", "timeout", "shots", "alias-env"].flatMap((k) => (o[k] ? [`--${k}`, o[k]] : []))];
+  const { status } = spawnSync(process.execPath, args, { stdio: ["ignore", "inherit", "inherit"] });
+  return status === 0 ? [] : [`${what}: no KS_SELFTEST PASS: ${SELFTEST_EXIT[status] ?? `the runner ended with ${status}`}`];
+}
+
+// What is done with the installed program: [the evidence's name for it, (what, exe) => problems].
+const startUse = (cleanExit) => [`start, still running after 20 s${cleanExit ? ", ends when asked to" : ""}`, (what, exe) => staysUp(what, exe, [], cleanExit)];
+const selfTestUse = (o) => ["self-test", (what, exe) => selfTestProblems(what, exe, o)];
+
+async function startDmg(file, version, [, use]) {
   const apps = mkdtempSync(join(tmpdir(), "ks-apps-"));
   const app = withDmg(file, (source, bundle) => { run("ditto", [source, join(apps, bundle)]); return join(apps, bundle); });
   const installed = plist(app, "CFBundleShortVersionString");
   console.log(`${basename(file)}: installed, reports ${installed}`);
   const problems = installed === installerWant(version, installed) ? [] : [`${basename(file)}: the installed app reports ${installed}`];
-  return [...problems, ...(await staysUp(basename(file), join(app, "Contents", "MacOS", plist(app, "CFBundleExecutable")), []))];
+  try {
+    return [...problems, ...(await use(basename(file), join(app, "Contents", "MacOS", plist(app, "CFBundleExecutable"))))];
+  } finally {
+    rmSync(apps, { recursive: true, force: true });
+  }
 }
 
 const UNINSTALL = "@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')";
@@ -466,7 +511,7 @@ function windowsEvidence(file, evidence, problems) {
   return problems;
 }
 
-async function startWindows(file, kind, version) {
+async function startWindows(file, kind, version, [label, use]) {
   const name = readIdentity(file, kind).name;
   const evidence = [];
   const step = (what, found) => { evidence.push([what, found.length === 0]); return found; };
@@ -483,7 +528,7 @@ async function startWindows(file, kind, version) {
     "$all = $dirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter *.exe } | Where-Object { $_.Name -notmatch '^unins' }; " +
     "$best = @($all | Where-Object { $_.BaseName -eq $env:KS_NAME }) + @($all | Where-Object { $_.VersionInfo.ProductName -eq $env:KS_NAME }) + @($all); if ($best.Count) { $best[0].FullName }",
     { KS_NAME: name, KS_DIR: entry.InstallLocation ?? "" });
-  problems.push(...step("start, still running after 20 s", exe ? await staysUp(basename(file), exe, []) : [`${basename(file)}: no program file found after installing`]));
+  problems.push(...step(label, exe ? await use(basename(file), exe) : [`${basename(file)}: no program file found after installing`]));
   let removal = [];
   try {
     uninstallWindows(file, kind, name, entry);
@@ -625,8 +670,21 @@ export async function command(name, o) {
     for (const { f, target } of wanted()) {
       const file = join(filesDir, f);
       if (target.kind === "apk") await attempt(f, () => startApk(file, previousFile(f), o.version, o.tag));
-      else if (target.kind === "dmg") await attempt(f, () => startDmg(file, o.version));
-      else if (target.kind === "msi" || target.kind === "exe") await attempt(f, () => startWindows(file, target.kind, o.version));
+      else if (target.kind === "dmg") await attempt(f, () => startDmg(file, o.version, startUse(o["clean-exit"])));
+      else if (target.kind === "msi" || target.kind === "exe") await attempt(f, () => startWindows(file, target.kind, o.version, startUse(o["clean-exit"])));
+    }
+  } else if (name === "selftest") {
+    if (!o.app || !o.required) throw new Error("--app and --required are needed");
+    const files = wanted().filter((x) => ["dmg", "msi", "exe"].includes(x.target.kind));
+    if (files.length === 0) problems.push("no desktop file to self-test");
+    for (const { f, target } of files) {
+      const file = join(filesDir, f);
+      await attempt(f, async () => {
+        // A production build holds no self-test, and one is never run on a production app's data.
+        const { name: product } = readIdentity(file, target.kind);
+        if (!/\bDEV\b/.test(product ?? "")) return [`${f}: "${product}" is not a DEV build; the self-test runs only on one`];
+        return target.kind === "dmg" ? startDmg(file, o.version, selfTestUse(o)) : startWindows(file, target.kind, o.version, selfTestUse(o));
+      });
     }
   } else if (name === "unchanged") {
     const id = json(meta("release.json")).id;
@@ -697,7 +755,7 @@ async function main(argv) {
   const o = {};
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i].replace(/^--/, "");
-    if (key === "report") o.report = true;
+    if (key === "report" || key === "clean-exit") o[key] = true;
     else o[key] = rest[++i];
   }
   o.only = o.only?.split(",");

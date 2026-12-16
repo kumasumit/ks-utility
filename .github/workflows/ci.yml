@@ -14,8 +14,9 @@ on:
 permissions:
   contents: read
 
+# A run by hand has its own group: a push never cancels a Mac job someone asked for.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
   cancel-in-progress: true
 
 defaults:
@@ -42,6 +43,19 @@ jobs:
           node-version: "26"
       - name: No app's package in ks-utility
         run: node typescript/tools/suite-check.mjs .
+      # D60: every new commit is the owner's, with no AI attribution. Only the new ones: a pull
+      # request's base..head (not GitHub's merge ref, whose merge commit GitHub makes), or a push's
+      # before..after; a new or rewritten branch, what main does not have.
+      - name: Commit identity
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # identity script: begin
+          git cat-file -e "$BASE^{commit}" 2> /dev/null || BASE=origin/main
+          node typescript/tools/identity-check.mjs "$BASE..$HEAD"
+          # identity script: end
       - id: what
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -101,13 +115,14 @@ jobs:
     name: Rust
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    # The Mac runner also runs the in-place install's test with macOS's own tools (hdiutil,
-    # ditto), signed by the release tool, so it needs Node.
     strategy:
       fail-fast: false
       matrix:
         # Windows: the Tauri apps build this crate there; v0.31.0 did not compile on it (KU-076).
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        # A Mac only for a run by hand (D62: no push or pull request waits for a hosted Mac): it also
+        # runs the in-place install's test with macOS's own tools (hdiutil, ditto), signed by the
+        # release tool, so it needs Node. Before a tag that test runs on the developer's Mac.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04", "windows-2025", "macos-15"]' || '["ubuntu-24.04", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

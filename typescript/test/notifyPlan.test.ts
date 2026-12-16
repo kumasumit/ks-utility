@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 // @ts-ignore: a plain JavaScript module
 import { compareTags, planNotification, stableTags } from "../tools/notify-plan.mjs";
 // @ts-ignore: a plain JavaScript module
-import { ALL_APPS, KOTLIN_APPS, PLAYBACK_APPS, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { ALL_APPS, DEFAULT_OWNER, KOTLIN_APPS, PLAYBACK_APPS, TAURI_APPS } from "../tools/affected-apps.mjs";
 import { fileURLToPath } from "node:url";
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e.com" };
@@ -155,7 +155,7 @@ test("the CLI writes the outputs the workflow reads", () => {
   assert.equal(o.newest, "v0.12.0");
   assert.equal(o.mode, "historical");
   assert.deepEqual(JSON.parse(o.apps), PLAYBACK_APPS);
-  assert.equal(JSON.parse(o.repos)["ks-jaiplayer"], "kumasumit/ks-jaiplayer");
+  assert.equal(JSON.parse(o.repos)["ks-jaiplayer"], `${DEFAULT_OWNER}/ks-jaiplayer`);
   assert.ok(KOTLIN_APPS.length > 0);
 });
 

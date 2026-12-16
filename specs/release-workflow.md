@@ -68,6 +68,8 @@ jobs:
 | `test-tasks` | Gradle tasks that test the Android build: before it in a release, after its files are uploaded in a DEV build | `testDebugUnitTest` |
 | `desktop-test-tasks` | Gradle tasks that test on macOS and Windows: before packaging in a release, after the files are uploaded in a DEV build | none |
 | `size-budgets` | From `v0.22.0`: the app's size budget file ([Size budgets](#size-budgets)) | none |
+| `self-test`, `self-test-app`, `self-test-required`, `self-test-timeout`, `self-test-android-tasks`, `self-test-tv-tasks` | The DEV build must pass its built-in self-test before anything is drafted ([Self-test gate](#self-test-gate)) | none (off) |
+| `mac-runner` | The runner label of the one macOS job ([macOS runners](#macos-runners)) | `macos-15` |
 | `node` | Set up Node, which the language-file tools need | `true` |
 | `require-main` | A tag release must point at a commit on `main` ([release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md)) | `true` |
 
@@ -251,8 +253,96 @@ A tag is `vX.Y.Z` (every platform) or `<platform>-vX.Y.Z`; it must be higher tha
 | `notes` | A command that writes `notes.md`, run in the app's checkout with `KS_TAG`, `KS_VERSION`, `KS_PLATFORM` set and every artifact of the run in `artifacts/` (e.g. the signing mode a build recorded) |
 | `ks-utility` | From `v0.19.0`: the check's `ks-utility` output, the ks-utility version the app is built on, recorded in the notes |
 | `signing` | From `v0.19.0`: one line per platform on how it is signed, added to the notes (default: macOS and Windows not code-signed) |
+| `verified` | What the app's build jobs verified themselves ([One job per system in a Tauri release](#one-job-per-system-in-a-tauri-release)); empty: this workflow verifies every installer on its own runners |
+| `require-self-test` | `true`: nothing is drafted unless `verified` shows the DEV build's self-test passed on every desktop system in `files` ([Self-test gate](#self-test-gate)). Default `false` |
+| `mac-runner` | The runner label of `verify-mac`, for an app without `verified`. Default `macos-15` |
 
 From `v0.20.0` it releases in the steps of [Draft, verify, publish](#draft-verify-publish). The notes command runs before the draft is created, and the checkout it runs in gets no other change. A rehearsal attests, drafts and publishes nothing and keeps the files and notes as artifacts. Verify a file with `gh attestation verify <file> -R kumasumit/<app> --signer-workflow kumasumit/ks-utility/.github/workflows/tauri-app-release-publish.yml`. The caller grants the publish job `contents: write`, `id-token: write` and `attestations: write`; it needs no secrets.
+
+### One job per system in a Tauri release
+On `dev`, 2026-12-16 (D62). Before, a Tauri release asked for two Mac runners: one to build the dmg, one (`verify-mac`) to download the draft's dmg and check it. Now the app's own `mac` job runs the same checks on the file it has just built, with the composite action `verify-installer`, and hands the result on; the publish workflow then starts no Mac job and proves on Linux that the draft holds the same bytes. The `windows` job does the same.
+
+| Check | Before | Now |
+|---|---|---|
+| Version and identity against the previous release | `verify-mac` | the action, in the app's `mac` job |
+| Install from the dmg and start, in a step with no token | `verify-mac` | the action |
+| The checked file is the released file | `verify-mac` read the release's own files | the action gives the SHA-256; the draft job stops before attesting if `SHA256SUMS` differs, or if one installer of that system was not checked; `verify-release` compares the draft's digests with `SHA256SUMS`, and `publish` does it again |
+
+The action fails the job on a problem; with `variant: dev` the version, identity and start checks only report, as before, and a release refuses such a result. It needs Node 24 or newer in the job. An app that has not changed keeps `verify-mac` and `verify-windows` exactly as they were. When both Tauri apps pass `verified`, those two jobs and the job "macOS runner" are deleted from the publish workflow.
+
+What **ks-forge** changes in `release.yml`:
+
+```yaml
+  mac:
+    runs-on: ${{ vars.KS_MAC_RUNNER || 'macos-15' }}
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      # "Tests": ci-passed-mac instead of ci-passed, since CI no longer runs on a Mac:
+      #   if: needs.version.outputs.variant != 'dev' || needs.version.outputs.ci-passed-mac != 'true'
+      # ... unchanged, up to and including actions/upload-artifact; then, as the last step:
+      - name: Verify the disk image
+        id: verify
+        uses: kumasumit/ks-utility/.github/actions/verify-installer@main
+        with:
+          file: release/${{ env.KSF_DMG }}
+          tag: ${{ needs.version.outputs.tag }}
+          version: ${{ needs.version.outputs.version }}
+          variant: ${{ needs.version.outputs.variant }}
+
+  windows:
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      # ... the same last step, with `file: release/${{ env.KSF_SETUP }}`
+
+  publish:
+    with:
+      verified: ${{ needs.mac.outputs.verified }}${{ needs.windows.outputs.verified }}
+```
+
+**ks-download-manager** makes the same change with its own names: the job is `check` instead of `version`, and the files are `shared/release/${{ env.KSDM_DMG }}` and `shared/release/${{ env.KSDM_SETUP }}` (a `uses:` step starts at the repository's root, whatever the job's `working-directory` is). Its `mac` job keeps its output `signing`. All four "as CI" steps of that job take `ci-passed-mac`.
+
+`verified` is made of `<sha256> <file>;`, `self-test <system>;` and `report-only <file>;`, so the two outputs are simply joined.
+
+## Self-test gate
+On `dev`, 2026-12-16 (D61). Off until an app asks for it. A release can require that the **DEV build of the same commit**, installed on each system, passes its built-in self-test (`KS_SELFTEST PASS` with every step of the app's `selftest-required.json`), judged by `typescript/tools/run-selftest.mjs` ([self-test helpers](self-test.md)). A production build holds no self-test, so the release's own files get the install, start and uninstall check, and with the gate on also a **clean exit**: the app must end by itself within 20 seconds when asked to (macOS: SIGTERM; Windows: its windows are closed, and the exit code must be 0).
+
+**Kotlin**, in the app's caller:
+
+```yaml
+    with:
+      self-test: mac windows          # any of: android google-tv mac windows
+      # self-test-app: ks-beam        # the id in the result line; default app-name
+      # self-test-required: selftest-required.json
+      # self-test-timeout: "240"      # media apps and servers; default 180
+      # self-test-android-tasks: ":mobile:android:connectedDevDebugAndroidTest -Pks.selftest=true"
+      # self-test-tv-tasks: ":tv:google-tv:connectedDevDebugAndroidTest -Pks.selftest=true"
+```
+
+- **macOS and Windows:** in the same `mac` and `windows` job, after the release's files are uploaded and checked, so no second runner is needed. A release compiles the DEV variant of the commit there (`-PksVariant=dev`), installs it, runs the self-test and uninstalls it. A DEV build tests the installer it has just made.
+- **Android and Google TV:** the job `self-test-android`, beside the builds, runs the given Gradle tasks on a headless emulator (phone: API 34; TV: the Google TV image of API 36) and reads the result line from the log.
+- A failure fails the job, in a DEV build too, and nothing is drafted. The artifact `self-test-<platform>` then holds the log and the app's screenshots for 14 days. On a pass no picture is kept.
+- The steps that start an app hold no token.
+- A platform that is built but not named gets a warning. An unknown name, a missing `selftest-required.json` or missing Gradle tasks stop the run at its start.
+- Not possible yet with `desktop-apps`: each app needs its own id and steps.
+- An app that stays in the Windows notification area when its window is closed does not pass the clean exit; decide that before such an app turns the gate on for Windows.
+
+**Tauri:** the gate is part of `verify-installer`. The app builds its DEV installer too and adds:
+
+```yaml
+      - name: Verify the disk image
+        id: verify
+        uses: kumasumit/ks-utility/.github/actions/verify-installer@main
+        with:
+          # ... as above, and:
+          self-test-app: ks-forge
+          self-test-file: release-dev/${{ env.KSF_DEV_DMG }}   # leave out in a DEV build
+          # self-test-required: selftest-required.json
+          # self-test-alias-env: KS_FORGE_SELFTEST             # while the app still reads the old name
+```
+
+The DEV installer is made after the release's, in the same job, with `--config src-tauri/tauri.dev.conf.json` and the app's self-test Cargo feature, in a folder that is not uploaded. `publish` gets `require-self-test: ${{ needs.version.outputs.variant == 'prod' }}`.
 
 ## DEV builds, approval and production
 From `v0.19.0`, following the suite's [release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md) ("DEV, test, approval, production"):
@@ -290,7 +380,7 @@ From `v0.20.0` (the owner's decision, 2026-11-29: a release must never need a pr
 |---|---|---|
 | builds | The files, from the tagged commit. From `v0.23.0` the Kotlin `mac` job, and on `dev` (2026-12-13) the Kotlin `windows` job, also run their platform checks below on the installer they built ([macOS and Windows runners](#macos-runners)) | no |
 | `draft` | Exactly the expected files, `SHA256SUMS`, build-provenance attestations, a **draft** release (a draft of an earlier run is replaced; a published release stops the run). Uploads `release-files` (`compression-level: 0`) and a tiny metadata-only `release-meta` artifact (`SHA256SUMS`, `release.json`, `releases.json`). The draft is **never downloaded**: the files as built are verified, and GitHub's digest of every draft file must be theirs | the release |
-| `verify-release` (Tauri: also `verify-mac`, `verify-windows`) | The release-file checks below (files and `SHA256SUMS`, attestations, the updater), by `typescript/tools/release-verify.mjs` | no |
+| `verify-release` (Tauri: also `verify-mac`, `verify-windows`, for an app [without `verified`](#one-job-per-system-in-a-tauri-release)) | The release-file checks below (files and `SHA256SUMS`, attestations, the updater), by `typescript/tools/release-verify.mjs` | no |
 | `verify-android` (Kotlin, on `dev` 2026-12-14) | Android identity and signing against the previous release, and an install and start on an API 34 emulator, from the Android job's own artifact: it starts when the Android build is done, not after the slowest desktop build, and the emulator boots while the files download (D45). It records the SHA-256 of every file it tested; `publish` stops if one is not in `SHA256SUMS`. Its emulator image is cached, read everywhere and written only by a DEV build on `dev` or `main` | no |
 | `ready` (Kotlin, on `dev` 2026-12-14) | The [ready-for-approval summary](#ready-for-approval), for every run; `publish` waits for it (whatever its result) | no |
 | `publish` | Environment `production` (the owner's approval). Downloads only `release-meta` (never the installers). The draft must still hold exactly the verified files; with `KS_UPDATE_KEY`, `SHA256SUMS.sig` is signed and attached ([update signature](#update-signature)); it is published (a plain tag as the latest release, a platform tag not); then the releases API must show it published, not a draft or pre-release, and the latest if the tag is plain; immediately afterwards it runs `verify baseline` to attach `download-baseline.json` ([download counts](#download-counts)) | the release |
@@ -374,7 +464,7 @@ On `dev`, untagged (the owner, 2026-12-05; the suite's [dev loop](https://github
 
 | What | DEV build | Release, production rehearsal |
 |---|---|---|
-| `ci-tested`: tests the app's CI passed for the same commit | `tauri-app-release-check.yml` takes the input `ci-workflow` (e.g. `ci.yml`) and gives the output `ci-passed` (`true` when a successful push or manual run of it exists for this commit); the app's build jobs skip the tests that CI runs in full on the same system when `ci-passed == 'true'`. Any doubt means `false`: the DEV build tests. | `ci-passed` is always `false` |
+| `ci-tested`: tests the app's CI passed for the same commit | `tauri-app-release-check.yml` takes the input `ci-workflow` (e.g. `ci.yml`) and gives the output `ci-passed` (`true` when a successful push or manual run of it exists for this commit); the app's build jobs skip the tests that CI runs in full on the same system when `ci-passed == 'true'`. Any doubt means `false`: the DEV build tests. On `dev`, 2026-12-16: the output `ci-passed-mac` is `true` only when a macOS job of that CI run passed too; the app's `mac` job reads that one, because CI runs no Mac on a push any more (the Kotlin workflow does this by itself). | `ci-passed` is always `false` |
 | Cargo registry and target folder (`Swatinem/rust-cache`) | Kept by the composite action `kumasumit/ks-utility/.github/actions/tauri-dev-cache@main` (pass `variant: ${{ needs.check.outputs.variant }}`), saved by runs on `dev` | No cache |
 | WiX tools for the `.msi` (Windows) | The same action keeps Tauri's download folder | No cache |
 
@@ -446,7 +536,7 @@ A tag run can read only its own caches and the default branch's (`main`), never 
 Every `setup-gradle` here has `cache-read-only: ${{ … || job.status != 'success' }}`: its post step evaluates the input again, so a failed job saves no Gradle home (KU-070).
 
 ## The engines' macOS jobs
-`archive-engine.yml` and `file-engine.yml` run their macOS job only when `.github/mac-needed.sh` says the change can differ on a Mac (native code, build files, the workflow, the PDF code, or a changed line naming a system or native code); a run by hand always takes it. Concurrency is per job: a newer push cancels the Linux, Windows and Android jobs it replaces, never a Mac job already queued or running (KU-069).
+On `dev`, 2026-12-16 (D62): no push and no pull request starts a Mac, and nothing waits for one. The macOS jobs of `ci.yml` (Rust), `archive-engine.yml`, `file-engine.yml` and `playback-engine.yml` run only by hand (`gh workflow run <file> --ref dev`), for example before a tag whose changes touch native code, the Mac updater or a system path. Linux, Windows and Android run for every push as before. A run by hand has its own concurrency group, so a push never cancels a Mac job that is queued or running (KU-069).
 
 ## One retry for a download failure
 On `dev`, 2026-12-14 (AST-030; v1.16.2's Android job failed resolving `org.jetbrains.kotlin.jvm` 2.4.21 and needed a manual rerun). Every Gradle call goes through `$RUNNER_TEMP/ks-gradle`, which runs `typescript/tools/gradle-retry.mjs`: when a step fails, `typescript/tools/failure-class.mjs` reads its log, and only a dependency-resolution failure (a repository not answering, and no compile error, failing test, assertion, signing or verification error, 404 or 401) on the same candidate (same `HEAD`, same tracked files) gets **one** more run, after 20 s, for Gradle with `--stacktrace --refresh-dependencies` (the plain "Plugin ... was not found" hides its cause, and a lookup Gradle cached as failed, or a cache restored from another run, is asked again; every file is still verified). A refusal by dependency verification is never retried: it is recognised in the log or by the report Gradle writes under `build/reports/dependency-verification/` (a refused plugin marker shows only "Plugin ... was not found"), and the report is copied next to the logs and named in an error (KU-061). Both logs are kept (scrubbed of secret-looking values) in the job's `evidence-<job>` artifact with `attempts.jsonl`; a second failure fails the step. Tested with fixture logs (`typescript/test/gradleRetry.test.ts`).
@@ -501,14 +591,15 @@ and `scripts/dev-loop.conf` with what is its own (the variables are listed at th
 From `v0.23.0` (the owner, 2026-11-30: that evening about 12 Mac jobs waited for about 2 hosted runners, and releases competed with their own tests). A release must not need more Mac runners than it has to.
 
 - **One macOS job and one Windows job per Kotlin release.** The `mac` job (from `v0.23.0`) and the `windows` job (on `dev`, 2026-12-13) each build their installer and then run the previous-release, version-and-identity, and install-and-start checks on it, before the `draft` job takes the file; a failed check fails the job, so nothing is drafted. There is no separate `verify-mac` or `verify-windows` job. The app starts in a step without a token or a secret; a DEV build only reports, after its files are uploaded. The checked file is the built installer; `verify-release` still checks the draft's `SHA256SUMS`, attestations and updater for every file.
-- **Tauri releases** keep `verify-mac`: the app builds its Mac files in its own job, which the shared publish workflow cannot add steps to.
+- **One macOS job per Tauri release too** (on `dev`, 2026-12-16, D62), once the app's `mac` job calls [`verify-installer`](#one-job-per-system-in-a-tauri-release). Until then it keeps `verify-mac`.
+- **Another Mac runner in one line.** Both release workflows take `mac-runner` (default `macos-15`). An app passes `mac-runner: ${{ vars.KS_MAC_RUNNER }}`: with the repository or organisation variable unset it stays `macos-15`, and setting the variable (a self-hosted Mac's label, a larger runner) moves the job without a commit. Only one label can be given. A self-hosted Mac must be Apple silicon with Xcode's command line tools, and must not be open to pull requests of a public repository.
 - **The wait is reported.** GitHub cancels a job that no hosted runner has taken after about 15 minutes, leaving only the annotation "The job was not acquired by Runner of type hosted even after multiple attempts" (seen four times on 2026-11-30, each about 15 minutes after queuing). This is not `timeout-minutes`, which counts from a job's start, nor `concurrency`; no workflow setting lengthens it. So a job named "macOS runner" fails with an error saying that nothing ran and what to re-run (Kotlin: the failed jobs; Tauri: all jobs, since the draft is deleted). A Kotlin `mac` job that does start writes how long after the version job its runner came, as a warning from 5 minutes.
-- **This repository's checks** (`ci.yml`, `playback-engine.yml`, `playback-ui.yml`) run for pushes to `dev`, pull requests and by hand: never for a tag or for `main`'s fast-forward, whose commit `dev`'s push has checked. A newer push to the same ref cancels the older run. The engine's Mac job also leaves out the release pull request (`dev` into `main`).
+- **This repository's checks** (`ci.yml`, `playback-engine.yml`, `playback-ui.yml`) run for pushes to `dev`, pull requests and by hand: never for a tag or for `main`'s fast-forward, whose commit `dev`'s push has checked. A newer push to the same ref cancels the older run. Their Mac jobs [run only by hand](#the-engines-macos-jobs).
 
 What each app does in its own workflows:
 
 - CI on `push` only for `dev` (`branches: [dev]`), so a tag and `main`'s fast-forward start no run; every CI workflow with `concurrency: {group: <workflow>-${{ github.ref }}, cancel-in-progress: true}`; a second phase of CI only on `dev`.
-- Mac jobs of CI leave out the release pull request, with the condition above.
+- No Mac job in CI on a push or a pull request: `if: github.event_name == 'workflow_dispatch'` on each, and no gate that needs its result. The release's one Mac job runs the Mac tests, unless a CI run by hand passed them for the same commit.
 - No other Mac job at release time: a pin move (`ks-utility-bump.yml` with a macOS `runs-on`) starts at every ks-utility tag, so it runs on Linux unless its tests need a Mac.
 
 ## macOS: Apple silicon only
@@ -560,9 +651,19 @@ jobs:
 | `node-version` | Node; empty: none | `24` |
 | `linux-packages` | apt packages the tests need | `""` |
 
-It checks out `dev`, moves the pin to the newest tag and runs the tests. It moves only the pin: the app calls the shared workflows at `@main`, which needs no move. It never moves a pin backwards: a submodule already ahead of the newest tag (an app trying ks-utility's `dev`) stays where it is. Gradle's cache is restored read-only for the Kotlin apps. Every Gradle job of the release workflow and the move first writes patient network settings to the runner's `gradle.properties` (2-minute connection and read timeouts, 6 retries from a 2 s backoff): after one network error Gradle stops asking that repository for the rest of the build, so a lost request made the Kotlin plugin "not found" in Maven Central, the plugin portal and the mirror at once. A test failure that is a download (Maven Central, the Gradle plugin portal, npm or crates.io not answering: "could not resolve plugin artifact", "Could not GET", a timeout or a 429/5xx) is retried up to twice, after 30 s and 90 s; from the second run Gradle prints stack traces, so the cause behind the bare "could not resolve plugin artifact" is in the log. What counts as a download is decided in one place, `typescript/tools/failure-class.mjs`, shared with the release workflows: a compile error, a failing test, an assertion, a signing or verification error, or an artifact that plainly does not exist (404) is never retried, even when the log also mentions a timeout. If the downloads fail on every run, the issue it opens says the downloads failed, not the tests, so the move is simply run again. (The Gradle cache is branch-scoped: the move runs on the app's `main`, where the `dev` builds' cache is not visible, so a move often starts with an empty cache and depends on the network; the cache stays read-only because the release builds read the same scope. ks-zipextractor run 49313746892 failed that way twice with `org.jetbrains.kotlin.jvm 2.4.21` not resolved, with no cause in the plain Gradle message; the repositories and the Kotlin version in the app's and ks-utility's settings are correct, as the DEV build on the same pin resolved it. The stack traces of a repeat will show the cause.) Only a tree the tests passed on is pushed (AST-024, `KU-047`; `typescript/tools/bump-push.mjs`): when `dev` moved while the tests ran (the app's own work), the move puts its one commit, which changes only the pin and its lock files, on top of the new `dev`, runs the tests again on that rebased tree, and pushes only that tree; if `dev` moves again meanwhile, it repeats, up to three retests, then gives up with nothing pushed. It does nothing when `dev` already has the same pin, and fails when `dev` moved the pin elsewhere (a conflict) or the rebased tree fails the tests; the issue it opens says which. Lock files the retest rewrote are part of the pushed commit. When the tests passed but the commit or push failed, the issue says that instead. repository_dispatch and the daily run use the caller on the app's `main`, so a caller change reaches them only with the app's next release. Only when they pass does it commit `chore: move ks-utility to vX.Y.Z` (the pin and its lock files only) and push it to `dev`; when they fail nothing is pushed and an issue is opened, or the open one gets a comment. Already on the newest tag: nothing happens. It never makes a branch. A push with GitHub's own token does not start the app's other workflows; the tests ran in the move itself.
+It checks out `dev`, moves the pin to the newest tag and runs the tests. It moves only the pin: the app calls the shared workflows at `@main`, which needs no move. It never moves a pin backwards: a submodule already ahead of the newest tag (an app trying ks-utility's `dev`) stays where it is. Gradle's cache is restored read-only for the Kotlin apps. Every Gradle job of the release workflow and the move first writes patient network settings to the runner's `gradle.properties` (2-minute connection and read timeouts, 6 retries from a 2 s backoff): after one network error Gradle stops asking that repository for the rest of the build, so a lost request made the Kotlin plugin "not found" in Maven Central, the plugin portal and the mirror at once. A test failure that is a download (Maven Central, the Gradle plugin portal, npm or crates.io not answering: "could not resolve plugin artifact", "Could not GET", a timeout or a 429/5xx) is retried up to twice, after 30 s and 90 s; from the second run Gradle prints stack traces, so the cause behind the bare "could not resolve plugin artifact" is in the log. What counts as a download is decided in one place, `typescript/tools/failure-class.mjs`, shared with the release workflows: a compile error, a failing test, an assertion, a signing or verification error, or an artifact that plainly does not exist (404) is never retried, even when the log also mentions a timeout. If the downloads fail on every run, the issue it opens says the downloads failed, not the tests, so the move is simply run again. (The Gradle cache is branch-scoped: the move runs on the app's `main`, where the `dev` builds' cache is not visible, so a move often starts with an empty cache and depends on the network; the cache stays read-only because the release builds read the same scope. ks-zipextractor run 49313746892 failed that way twice with `org.jetbrains.kotlin.jvm 2.4.21` not resolved, with no cause in the plain Gradle message; the repositories and the Kotlin version in the app's and ks-utility's settings are correct, as the DEV build on the same pin resolved it. The stack traces of a repeat will show the cause.) Only a tree the tests passed on is pushed (AST-024, `KU-047`; `typescript/tools/bump-push.mjs`): when `dev` moved while the tests ran (the app's own work), the move puts its one commit, which changes only the pin and its lock files, on top of the new `dev`, runs the tests again on that rebased tree, and pushes only that tree; if `dev` moves again meanwhile, it repeats, up to three retests, then gives up with nothing pushed. It does nothing when `dev` already has the same pin, and fails when `dev` moved the pin elsewhere (a conflict) or the rebased tree fails the tests; the issue it opens says which. Lock files the retest rewrote are part of the pushed commit. When the tests passed but the commit or push failed, the issue says that instead. repository_dispatch and the daily run use the caller on the app's `main`, so a caller change reaches them only with the app's next release. Only when they pass does it commit `chore: move ks-utility to vX.Y.Z` (the pin and its lock files only), as the owner (Kumar Sumit, D60; before 2026-12-16 as `github-actions[bot]`), and push it to `dev`; when they fail nothing is pushed and an issue is opened, or the open one gets a comment. Already on the newest tag: nothing happens. It never makes a branch. A push with GitHub's own token does not start the app's other workflows; the tests ran in the move itself.
 
 The apps are told one after the other, a minute apart (`KU-077`): moves that start together share Maven Central's rate limit and queue for the same macOS runners. When ks-utility pushes a tag, `notify-apps.yml` runs `typescript/tools/affected-apps.mjs` against the changed files since the previous tag (on `dev`, 2026-12-13) and sends `ks-utility-released` only to the affected apps (e.g., playback-only changes notify `ks-jaiplayer` and `ks-streamflix`; Kotlin-only changes notify Kotlin apps; Rust/TS/Tauri changes notify Tauri apps; docs-only changes notify none; shared `lang/`, tools, or unknown paths notify all), with the owner's secret `KS_APPS_DISPATCH_TOKEN` (a fine-grained token for the app repositories with "Contents: read and write", which `repository_dispatch` requires). The apps of a standalone module include the ones that take it through another module (AST-026, `KU-048`): the dependencies between the modules are read from their build files (`includeBuild("../x")` in `settings.gradle.kts`, `"com.ks:x"` in `build.gradle.kts`), so an archive-engine-only change notifies `ks-zipextractor` and also `ks-streamflix`, whose file-engine includes it, and a media-core change notifies the playback apps; only which app includes which module (`MODULE_APPS`) is written down. The edges are read by kind (`typescript/tools/module-graph.mjs`, AST-044, `KU-051`): a change reaches an app through production and build-tool edges; a module another needs only for its tests, or that only a `sample-host` uses, carries nothing to the apps. A change to a module no app includes, to the shared toolchain or to anything unnamed notifies every Kotlin app (or every app), never fewer. The tag, the release it is compared with and the apps come from `typescript/tools/notify-plan.mjs` (AST-028, `KU-049`): stable `vMAJOR.MINOR.PATCH` tags only, in version order; a tag is compared with the highest stable tag below it (not "the highest tag that is not this one", which for a retry of an old tag was a newer release); the first tag tells every app; the build files of that tag decide the transitive consumers. A tag that is not the newest is announced as `historical` (`client_payload[historical]=true`, with `client_payload[newest]`): the apps are chosen by that old release's own changes, and the apps still move to the newest tag, because `ks-utility-bump.yml` asks for it and never takes a tag from the payload. Manual `workflow_dispatch` supports `all: true` to force notifying every app; an empty tag means the newest. Without the secret nothing is sent, and the daily run moves the apps.
+
+## Commit identity
+On `dev`, 2026-12-16 (D60, D53). `typescript/tools/identity-check.mjs <base>..<head>` fails when a new commit has an author or committer other than Kumar Sumit, or an AI attribution line. `ci.yml` runs it for the commits of a push or pull request only, never for older history. GitHub's own merge button writes GitHub as the committer, so merge a pull request from the command line, or such a commit is refused.
+
+## When a repository moves
+The owner plans to move the repositories to an organisation. On `dev`, 2026-12-16: the release workflows, `ks-utility-bump.yml` and the tools name ks-utility's owner once each, in `KS_UTILITY_REPO` at the top of the workflow; the attestation check asks GitHub which repository the workflow runs from; `notify-apps.yml` tells the apps of the owner ks-utility itself is under; [ks-suite-check](suite-check.md) applies its rules to the old and the new owner. Left to edit on the day:
+
+- here: `KS_UTILITY_REPO` in `kotlin-app-release.yml`, `tauri-app-release-check.yml`, `tauri-app-release-publish.yml` and `ks-utility-bump.yml`; the fallback names in `release-verify.mjs` and `affected-apps.mjs`, and its `APP_OWNERS`;
+- in each app: every `uses: kumasumit/ks-utility/...@main`, the submodule's address or the git addresses in `package.json`, `Cargo.toml` and their lock files, and the app's own repository name in its updater;
+- installed apps keep asking the old address for updates, so a moved app's old address must keep leading to the new one: never make a new repository with the old name.
 
 ## Later
 - Developer ID signing and notarisation for macOS, Authenticode for Windows, once the owner has the certificates.

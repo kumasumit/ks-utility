@@ -43,7 +43,7 @@ export const FILE_APPS = [
 
 export const ALL_APPS = [...KOTLIN_APPS, ...TAURI_APPS];
 
-export const DEFAULT_OWNER = "kumasumit";
+export const DEFAULT_OWNER = process.env.GITHUB_REPOSITORY_OWNER || "kumasumit";
 
 export const APP_OWNERS = {
   "ks-tv-launcher": "kumarsumit17",
