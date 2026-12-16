@@ -99,6 +99,24 @@ test("an app: an Android-only module only in Android targets", () => {
   assert.deepEqual(app({ "shared/build.gradle.kts": `kotlin { sourceSets { val androidMain by getting { ${dep} } } }` }), [], "an Android source set of the shared module");
 });
 
+test("an app: the self-test helpers only in a dev or test configuration (D61)", () => {
+  const dep = (config: string) => `dependencies { ${config}("com.ks:utility-selftest") }`;
+  assert.deepEqual(app({ "mobile/android/build.gradle.kts": dep("androidTestImplementation") }), []);
+  assert.deepEqual(app({ "desktop/build.gradle.kts": dep("devImplementation") }), []);
+  assert.deepEqual(app({ "desktop/build.gradle.kts": dep("desktopDevImplementation") }), []);
+  assert.deepEqual(app({ "desktop/build.gradle.kts": `kotlin { sourceSets { val devMain by getting { ${dep("implementation")} } } }` }), []);
+  assert.deepEqual(app({ "desktop/build.gradle.kts": dep("testImplementation") }), []);
+  for (const config of ["implementation", "api", "debugImplementation", "releaseImplementation", "developmentImplementation"]) {
+    assert.match(app({ "desktop/build.gradle.kts": dep(config) }).join(" | "), /utility-selftest is for development builds only/, config);
+  }
+  assert.match(app({ "shared/build.gradle.kts": 'kotlin { sourceSets { val desktopMain by getting { dependencies { implementation("com.ks:utility-selftest") } } } }' }).join(" | "), /for development builds only/);
+});
+
+test("ks-utility: the wrapper and the other modules never take the self-test helpers", () => {
+  assert.deepEqual(problems({ "kotlin/utility-selftest/build.gradle.kts": "", "kotlin/utility-selftest/settings.gradle.kts": "" }), []);
+  assert.match(problems({ "kotlin/utility-selftest/build.gradle.kts": "", "kotlin/utility/build.gradle.kts": 'dependencies { api(project(":utility-selftest")) }' }).join(" | "), /kotlin\/utility: needs utility-selftest, which its capability policy does not allow/);
+});
+
 // issue: KU-052
 test("an app: a minimal host lists what it takes; an unwanted backend or one that comes along unlisted is refused", () => {
   const host = { "shared/build.gradle.kts": "dependencies { implementation(libs.ks.utility); implementation(libs.ks.archive.engine) }" };
