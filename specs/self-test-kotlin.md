@@ -13,18 +13,18 @@ Part of the built-in self-test of D61 (the contract, the runner and the other st
 
 - **Never in a production build.** It is not part of the `com.ks:utility` wrapper: the wrapper's `check` fails when its resolved `base` graph holds anything outside its list ([One module per helper](plan-modules.md)), and the capability check refuses any other ks-utility module that needs it.
 - An app takes it only in a development configuration: `androidTestImplementation` (Android and Google TV), or on desktop a dependency and source folder that exist only in the DEV build. `ks-suite-check` refuses it in any other configuration (`implementation`, `api`, `debugImplementation`; allowed are `test*`, `androidTest*`, `*devImplementation`, and a block whose header names `dev`, such as `if (dev) { ... }` or `val devMain by getting { ... }`).
-- App code never reads `KS_SELFTEST` itself; it asks [`SelfTestEnvironment`](#environment). A production desktop build does not contain the module and ignores the variable.
+- App code never reads `KS_SELFTEST` itself; it asks [`SelfTestEnvironment`](#the-pieces). A production desktop build does not contain the module and ignores the variable.
 
 ## The pieces
 
 | Class | What it does |
 |---|---|
-| `SelfTestEnvironment.read(env)` | `KS_SELFTEST` (`1` or `true`), `KS_SELFTEST_OUT`, `KS_SELFTEST_SHOTS`, `KS_SELFTEST_TIMEOUT` (1 to 86400 s, default 180; a bad value throws `IllegalArgumentException`, which the app turns into exit code 2). The map is a parameter: `System.getenv()` by default, instrumentation arguments on Android. |
-| `SelfTestResult(appId, platform, version, progress, stdout)` | `step(id)` records a passed step and sends `KS_SELFTEST_PROGRESS <id>` to `progress` (standard error by default; Android passes `Log.i`). `pass(out)` and `fail(failedStep, reason, out, shot)` write the one-line result, a temporary file renamed over `out` (created with its folders), and `stdout`, then return the line. `pass` with no step throws. |
+| `SelfTestEnvironment.read(env, alias, defaultTimeoutSeconds)` | The same rules as the Rust `Config`: `null` unless `KS_SELFTEST` is exactly `1`; then `out` (`KS_SELFTEST_OUT`), `shots` (`KS_SELFTEST_SHOTS`) and `timeoutMillis` (`KS_SELFTEST_TIMEOUT`, above 0 and at most 86400 seconds, fractions allowed; anything else is the default, 180 seconds, or the 240 a media or server app passes). An empty value is not set. `alias` (`KS_FORGE_SELFTEST`) is read where the main name is not set. The map is a parameter: `System.getenv()` by default, the instrumentation arguments on Android. |
+| `SelfTestResult(appId, platform, version, heartbeat, stdout)` | `step(id)` records a passed step (each id once) and sends `KS_SELFTEST_PROGRESS <id>` to `heartbeat` (standard error by default; Android passes `Log.i`); `progress(id)` sends the heartbeat of a step that has only started. `pass(out)`, `fail(failedStep, reason, out, shot)` and `finish(passed, failedStep, reason, shot, out)` write the line, a temporary file renamed over `out` (created with its folders) and then `stdout`, and return it. `SelfTestResult.platform()` gives `macos`, `windows`, `linux` or `android` for this runtime. |
 | `SelfTestSandbox` | `create(prefix, parent)` makes a random folder; `resolve(name)` returns a path inside it and throws `IllegalArgumentException` for `..`, an absolute name, or a link that leaves it (a dangling link too); `close()` deletes everything without following links and throws `IOException` when something stayed. |
 | `LayoutAudit` | `audit(window, root, tolerance, minSize)` and `englishInHindi(texts, allowed)`, below. |
 
-The line is `KS_SELFTEST <app_id> <PASS|FAIL> platform=<os> version=<ver> dur=<ms>ms steps=[a,b] [failed=<id> reason=<msg>] [shot=<path>]`. Step ids and the app id are letters, digits, dot, dash and underscore (anything else throws, so a line is never ambiguous). Platform and version are made one word (anything else becomes `_`). The reason becomes one line of at most 300 characters (control characters and line breaks become spaces; `shot=` inside it becomes `shot:` so the real `shot=` stays the last field). Steps listed are the ones that passed; the failed step is named in `failed=` only.
+The line is exactly the one in [Self-test helpers](self-test.md) (`self-test.md` is the contract; this writer is tested against its shared cases, `shared/selftest/result-lines.tsv`, by `ResultLinesFixtureTest`, and the Gradle test declares the file as an input, so a changed case runs it again). In short: `KS_SELFTEST <app> <PASS|FAIL> platform=<os> version=<ver> dur=<ms>ms steps=[a,b] [failed=<id> reason="<json>"] [shot="<json>"]`. The app id (lowercase letters, digits, `-`), the platform (`macos`, `windows`, `linux`, `android`), the version, the step ids (a letter or digit, then letters, digits and `. _ : -`, each once) and `failed` are plain words: an invalid one is refused with `IllegalArgumentException`, never repaired, and a refused line writes nothing. `reason` and `shot` are JSON string literals (controls, DEL, the C1 controls, U+2028 and U+2029 escaped); a reason is cut at 1000 characters. `failed` and `reason` come together or not at all (a timeout FAIL has neither). A PASS has no `failed`, `reason` or `shot`, and needs at least one step (`IllegalStateException` otherwise). Steps listed are the ones that passed; the failed step is in `failed=` only.
 
 ### Layout audit
 
@@ -57,11 +57,11 @@ fun selfTestRequested(): Boolean = false
 
 ```kotlin
 const val KS_SELFTEST_ENABLED = true
-fun selfTestRequested(): Boolean = SelfTestEnvironment.read().enabled
+fun selfTestRequested(): Boolean = SelfTestEnvironment.read() != null
 
 fun runSelfTest(version: String): Int {
-    val env = try { SelfTestEnvironment.read() } catch (e: IllegalArgumentException) { System.err.println(e.message); return 2 }
-    val result = SelfTestResult("ks-zipextractor", System.getProperty("os.name"), version)
+    val env = SelfTestEnvironment.read() ?: return 2
+    val result = try { SelfTestResult("ks-zipextractor", SelfTestResult.platform(), version) } catch (e: IllegalArgumentException) { System.err.println(e.message); return 2 }
     val out = env.out?.let(::File)
     return try {
         SelfTestSandbox.create().use { box ->
@@ -77,7 +77,7 @@ fun runSelfTest(version: String): Int {
 }
 ```
 
-`main()`: `if (KS_SELFTEST_ENABLED && selfTestRequested()) exitProcess(runSelfTest(version))`. `close()` of the sandbox throws when the cleanup fails, which becomes a FAIL (exit code 1: a clean teardown is part of PASS). On macOS the window is shown behind other windows and never activated (D55); that part is the app's. The runner enforces `KS_SELFTEST_TIMEOUT` from outside; the app may use `env.timeoutSeconds` for its own watchdog.
+`main()`: `if (KS_SELFTEST_ENABLED && selfTestRequested()) exitProcess(runSelfTest(version))`. `close()` of the sandbox throws when the cleanup fails, which becomes a FAIL (exit code 1: a clean teardown is part of PASS). On macOS the window is shown behind other windows and never activated (D55); that part is the app's. The runner enforces `KS_SELFTEST_TIMEOUT` from outside; the app may use `env.timeoutMillis` for a watchdog of its own, which ends the run with a FAIL line (`fail(null, null, out)`, or the step it was in) a little before the runner's limit and its 10 second grace.
 
 ## androidTest (phone and Google TV)
 
@@ -89,9 +89,10 @@ The suite lives in the `*-androidTest.apk`, drives the real DEV app, and writes 
 
 ```kotlin
 val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-val env = SelfTestEnvironment.read(InstrumentationRegistry.getArguments().keySet().associateWith { InstrumentationRegistry.getArguments().getString(it).orEmpty() })
+val args = InstrumentationRegistry.getArguments()
+val env = SelfTestEnvironment.read(args.keySet().associateWith { args.getString(it).orEmpty() })
 val log = { line: String -> Log.i("KsSelfTest", line) }
-val result = SelfTestResult("ks-vault", "android", BuildConfig.VERSION_NAME, progress = log, stdout = log)
+val result = SelfTestResult("ks-vault", "android", BuildConfig.VERSION_NAME, heartbeat = log, stdout = log)
 val out = File(ctx.cacheDir, "selftest/result.txt")
 SelfTestSandbox.create(parent = ctx.cacheDir.toPath()).use { box -> /* flows */ }
 // Compose bounds: node.boundsInRoot -> Box(id, l, t, r, b); uiautomator: AccessibilityNodeInfo.getBoundsInScreen
@@ -103,4 +104,4 @@ Every app of the suite that sets one has `minSdk` 26 (`androidMinSdk = "26"` in 
 
 ## Tests
 
-`kotlin/utility-selftest/src/test`: the exact line, atomic write and failed write, the `PASS` rule, id and reason hygiene, the environment, the sandbox (names that leave, links that leave, dangling links, cleanup that never follows a link, a failed cleanup), and the layout audit. Public API in `kotlin/utility-selftest/api/` (`updateKotlinAbi`).
+`kotlin/utility-selftest/src/test`: `ResultLinesFixtureTest` runs every `build` and `refuse` case of `shared/selftest/result-lines.tsv` (the writer writes exactly the line, to the file, stdout and the heartbeats, or refuses and writes nothing; the `invalid` cases are for readers); `SelfTestResultTest` the rest (atomic write, failed write, heartbeats, the PASS rule, the cut reason, the platform word); the environment (the cases of the Rust `Config`); the sandbox (names that leave, links that leave, dangling links, cleanup that never follows a link, a failed cleanup); and the layout audit. Public API in `kotlin/utility-selftest/api/` (`updateKotlinAbi`).

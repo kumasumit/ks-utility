@@ -51,6 +51,7 @@ Plain Kotlin/JVM, no Android SDK.
 |---|---|
 | `appupdate.AppUpdate`, `GitHubRepo`, `UpdatePlatform`, `Release`, `ReleaseAsset`, `UpdateOutcome` | App updates, no network ([spec](app-update.md)): versions, daily schedule, request URL and headers, reading the release, choosing the file, deciding. |
 | `appupdate.Sha256` | SHA-256 of bytes, a stream or a file (`MessageDigest`), and `matches`. |
+| `selftest.SelfTestResult`, `SelfTestSandbox`, `LayoutAudit`, `SelfTestEnvironment` | The built-in self-test: the one-line result and its writer, a symlink-safe temporary sandbox, layout and English-in-Hindi checks, the `KS_SELFTEST*` settings. Dev-only, in its own module `com.ks:utility-selftest`, never in `com.ks:utility` ([spec](self-test-kotlin.md)). |
 | `theme.ThemeMode` (`SYSTEM`, `LIGHT`, `DARK`) | `parse(stored)`, `storedValue`, `isDark(systemIsDark)`, and `ThemePreference(load, save)` (`mode`, `set`, `addListener`); no interface ([theme](plan-theme.md)). In its own module, `com.ks:utility-theme`. |
 | `lang.Translator`, `lang.Catalog`, `lang.Entry` | Look-up in the suite's language files for code without Android or Compose resources: layers, English fallback, `{name}` placeholders, CLDR plurals and number formats of 28 languages (`LanguageRules`), Latin digits with Indian grouping for Hindi ([format](translation-format.md#look-up-kotlin)). |
 
