@@ -226,8 +226,9 @@ jobs:
           KS_TAG: ${{ steps.newest.outputs.tag }}
           KS_TEST: ${{ inputs.test }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The owner's identity, as on every commit of the suite (D60).
+          git config user.name "Kumar Sumit"
+          git config user.email "coding.kumarsumit@gmail.com"
           tools="$RUNNER_TEMP/ks-utility-tools/typescript/tools"
           node "$tools/bump-push.mjs" push --kind "$KS_KIND" \
             --message "chore: move ks-utility to $KS_TAG" \

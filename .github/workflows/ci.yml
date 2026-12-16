@@ -43,6 +43,19 @@ jobs:
           node-version: "26"
       - name: No app's package in ks-utility
         run: node typescript/tools/suite-check.mjs .
+      # D60: every new commit is the owner's, with no AI attribution. Only the new ones: a pull
+      # request's base..head (not GitHub's merge ref, whose merge commit GitHub makes), or a push's
+      # before..after; a new or rewritten branch, what main does not have.
+      - name: Commit identity
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # identity script: begin
+          git cat-file -e "$BASE^{commit}" 2> /dev/null || BASE=origin/main
+          node typescript/tools/identity-check.mjs "$BASE..$HEAD"
+          # identity script: end
       - id: what
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
