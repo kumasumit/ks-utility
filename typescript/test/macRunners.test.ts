@@ -69,7 +69,7 @@ test("no push and no pull request waits for a hosted Mac: this repository's Mac 
 
 test("a Kotlin release uses one Mac job, which builds the dmg and then verifies it", () => {
   const all = jobs("kotlin-app-release.yml");
-  assert.deepEqual([...all].filter(([, t]) => /runs-on: macos-/.test(t)).map(([n]) => n), ["mac"]);
+  assert.deepEqual([...all].filter(([, t]) => /runs-on: .*(macos-|mac-runner)/.test(t)).map(([n]) => n), ["mac"]);
   const mac = all.get("mac")!;
   const steps = mac.split("\n      - ");
   const at = (re: RegExp) => steps.findIndex((s) => re.test(s));
@@ -113,6 +113,15 @@ test("a Mac job that no runner takes is reported as a failure, not left as a can
     const text = all.get(reporter)!;
     assert.match(text, new RegExp(`!cancelled\\(\\)[\\s\\S]*needs\\.${mac}\\.result != 'success' && needs\\.${mac}\\.result != 'skipped' &&\\s+needs\\.${mac}\\.outputs\\.started != 'true'`), name);
     assert.match(text, /runs-on: ubuntu-24\.04[\s\S]*permissions: \{\}[\s\S]*::error::[\s\S]*exit 1/, name);
+  }
+});
+
+test("every Mac job of the shared release workflows takes the label `mac-runner`, macos-15 by default", () => {
+  const shared = macJobs().filter(([f]) => f === "kotlin-app-release.yml" || f === "tauri-app-release-publish.yml").filter(([, , t]) => /runs-on: .*mac/.test(t));
+  assert.deepEqual(shared.map(([f, job]) => `${f} ${job}`).sort(), ["kotlin-app-release.yml mac", "tauri-app-release-publish.yml verify-mac"]);
+  for (const [f, , text] of shared) {
+    assert.match(text, /\n    runs-on: \$\{\{ inputs\.mac-runner \|\| 'macos-15' \}\}\n/, f);
+    assert.match(read(f), /\n      mac-runner:\n        description: .*\n        type: string\n        default: "macos-15"\n/, f);
   }
 });
 

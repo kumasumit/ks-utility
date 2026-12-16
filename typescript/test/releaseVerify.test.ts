@@ -186,7 +186,7 @@ test("a production rehearsal builds only a commit of dev or main, never publishe
   }
   const kotlin = readFileSync(new URL("../../.github/workflows/kotlin-app-release.yml", import.meta.url), "utf8");
   assert.match(kotlin, /echo "draft_tag=ks-rehearsal-\$GITHUB_RUN_ID"/);
-  assert.equal(kotlin.match(/ref: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.production-commit \|\| '' \}\}/g)?.length, 4, "every build checks out that commit");
+  assert.equal(kotlin.match(/ref: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.production-commit \|\| '' \}\}/g)?.length, 5, "every build, and the emulator self-test, checks out that commit");
   assert.doesNotMatch(kotlin, /release == 'true' && secrets\./, "the production key goes with prod, not only a tag");
 });
 

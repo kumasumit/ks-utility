@@ -80,7 +80,7 @@ export function timings(jobsAnswer, createdAt) {
 /** Each platform's result from toJSON(needs). */
 export function platforms(needs) {
   const out = {};
-  for (const [job, label] of [["android", "Android and Google TV"], ["mac", "macOS"], ["windows", "Windows"], ["verify-android", "Android emulator"], ["verify-release", "Release files"], ["verify-mac", "macOS install and start"], ["verify-windows", "Windows install and start"], ["mac-runner", "macOS runner"], ["sizes", "Size budgets"], ["draft", "Draft"]]) {
+  for (const [job, label] of [["android", "Android and Google TV"], ["mac", "macOS"], ["windows", "Windows"], ["self-test-android", "Android self-test"], ["verify-android", "Android emulator"], ["verify-release", "Release files"], ["verify-mac", "macOS install and start"], ["verify-windows", "Windows install and start"], ["mac-runner", "macOS runner"], ["sizes", "Size budgets"], ["draft", "Draft"]]) {
     if (needs?.[job]) out[label] = needs[job].result;
   }
   // A macOS job that never started was cancelled by GitHub for want of a runner, not by a fault.

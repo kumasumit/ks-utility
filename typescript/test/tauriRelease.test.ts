@@ -195,7 +195,7 @@ test("a docs-only push starts no CI, and a pull request or a release is not filt
 
 // ---- The draft job of tauri-app-release-publish.yml ----
 const publish = readFileSync(new URL("../../.github/workflows/tauri-app-release-publish.yml", import.meta.url), "utf8");
-const part = (name: string) => publish.slice(publish.indexOf(`# ${name} script: begin`), publish.indexOf(`# ${name} script: end`));
+const part = (name: string) => publish.slice(publish.indexOf(`# ${name} script: begin`), publish.indexOf(`# ${name} script: end`)).replace(/^ {10}/gm, "");
 const bash = (script: string, cwd: string, env: Record<string, string>) => spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
 
 test("collecting the release files: exactly one of each, and a re-run ignores its own earlier upload", { skip: process.platform === "win32" }, () => {
@@ -221,4 +221,66 @@ test("collecting the release files: exactly one of each, and a re-run ignores it
   assert.match(collect(built, "missing.dmg").stdout, /found: none/);
   assert.match(collect(built, `${dmg} ${dmg}`).stdout, /listed twice/);
   assert.match(collect(built, "").stdout, /no release files given/);
+});
+
+test("what the build jobs verified must be the drafted bytes, for every installer of that system", { skip: process.platform === "win32" }, () => {
+  const a = "a".repeat(64), b = "b".repeat(64), c = "c".repeat(64);
+  const dmg = "x-v1.2.0-macos-arm64.dmg", exe = "x-v1.2.0-windows-x64-setup.exe", msi = "x-v1.2.0-windows-x64.msi";
+  const check = (verified: string, o: { selfTest?: boolean; release?: boolean; sums?: [string, string][] } = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "ks-verified-"));
+    mkdirSync(join(dir, "release/meta"), { recursive: true });
+    const sums = o.sums ?? [[a, dmg], [b, exe], [c, "ffmpeg-8.0.tar.xz"]];
+    writeFileSync(join(dir, "release/meta/SHA256SUMS"), sums.map(([h, f]) => `${h}  ${f}\n`).join(""));
+    const r = bash(part("verified-files"), dir, { KS_VERIFIED: verified, KS_SELF_TEST: String(o.selfTest ?? false), KS_RELEASE: String(o.release ?? true) });
+    return r.status === 0 ? "" : r.stdout + r.stderr || "failed";
+  };
+  assert.equal(check(`${a} ${dmg};`), "", "Windows is still verified by the publish workflow");
+  assert.equal(check(`${a} ${dmg};\n  ${b} ${exe}; `), "", "both outputs, joined on lines");
+  assert.match(check(`${b} ${dmg};`), /is not in this release/, "other bytes");
+  assert.match(check(`${a} other.dmg;`), /is not in this release/);
+  assert.match(check(`${b} ${exe};`, { sums: [[a, dmg], [b, exe], [c, msi]] }), /x-v1\.2\.0-windows-x64\.msi was not verified/, "its job is skipped for the msi too");
+  assert.match(check(`${a} ${dmg};report-only ${dmg};`), /verified as a DEV build/);
+  assert.equal(check(`${a} ${dmg};report-only ${dmg};`, { release: false }), "");
+  // The self-test gate.
+  assert.match(check(`${a} ${dmg};${b} ${exe};self-test macos-arm64;`, { selfTest: true }), /no KS_SELFTEST PASS of the DEV build on windows-x64/);
+  assert.equal(check(`${a} ${dmg};self-test macos-arm64;${b} ${exe};self-test windows-x64;`, { selfTest: true }), "");
+  assert.match(check("", { selfTest: true }), /no KS_SELFTEST PASS/);
+  assert.equal(check("", { selfTest: true, sums: [[a, "x-extension-v1.2.0.zip"]] }), "", "a Chrome release has no desktop system");
+});
+
+test("a verified installer gets no second runner, an unverified one still does, and publish waits for either", () => {
+  assert.match(publish, /if: \(inputs\.platform == 'all' \|\| inputs\.platform == 'mac'\) && !contains\(inputs\.verified, '\.dmg;'\)/);
+  assert.match(publish, /if: \(inputs\.platform == 'all' \|\| inputs\.platform == 'windows'\) && !contains\(inputs\.verified, '\.exe;'\) && !contains\(inputs\.verified, '\.msi;'\)/);
+  const gate = publish.slice(publish.indexOf("\n  publish:\n"));
+  assert.match(gate, /needs\.verify-mac\.result == 'success' \|\| \(needs\.verify-mac\.result == 'skipped' && \(\(inputs\.platform != 'all' && inputs\.platform != 'mac'\) \|\| contains\(inputs\.verified, '\.dmg;'\)\)\)/);
+  // Checked before anything is attested or drafted; a caller without the new inputs is as before.
+  assert.ok(publish.indexOf("# verified-files script: begin") < publish.indexOf("actions/attest-build-provenance@"));
+  assert.match(publish, /\n      verified:\n[\s\S]{0,500}?default: ""\n/);
+  assert.match(publish, /\n      require-self-test:\n[\s\S]{0,300}?default: false\n/);
+});
+
+test("the verify-installer action: no token where the app starts, and its output only after every check", { skip: process.platform === "win32" }, () => {
+  const action = readFileSync(new URL("../../.github/actions/verify-installer/action.yml", import.meta.url), "utf8");
+  const steps = action.slice(action.indexOf("\n  steps:\n")).split("\n    - name: ").slice(1);
+  assert.deepEqual(steps.map((s) => s.split("\n")[0]), ["The file to verify", "The previous release's files", "Version and identity", "Install and start", "Self-test of the DEV build", "The self-test's log and screenshots (a failure)", "What was verified"]);
+  for (const s of steps) if (/release-verify\.mjs" (start|selftest)/.test(s)) assert.doesNotMatch(s, /TOKEN|inputs\.token/);
+  assert.doesNotMatch(action, /continue-on-error|always\(\)/);
+  assert.match(steps[1], /if: inputs\.variant != 'dev'/, "a DEV build downloads no published file");
+  const block = (name: string) => action.slice(action.indexOf(`# ${name} script: begin`), action.indexOf(`# ${name} script: end`));
+  const dir = mkdtempSync(join(tmpdir(), "ks-action-"));
+  const out = join(dir, "out"), name = "x-dev-1.2.0-dev+abc1234-macos-arm64.dmg";
+  writeFileSync(join(dir, name), "dmg");
+  const file = (FILE: string, SELF_TEST_FILE = FILE) => { writeFileSync(out, ""); return bash(block("verify-file"), dir, { FILE, SELF_TEST_FILE, RUNNER_TEMP: dir, GITHUB_OUTPUT: out }); };
+  assert.equal(file(name).status, 0);
+  const got = readFileSync(out, "utf8");
+  const sha = /^sha=([0-9a-f]{64})$/m.exec(got)![1];
+  assert.match(got, /^only=macos-arm64$/m);
+  assert.ok(existsSync(join(dir, "ks-verify/release/files", name)) && existsSync(join(dir, "ks-verify/dev/files", name)));
+  assert.notEqual(file("missing.dmg").status, 0);
+  writeFileSync(join(dir, "a.zip"), "x");
+  assert.notEqual(file("a.zip").status, 0);
+  const said = (VARIANT: string, SELF_TEST: string) => { writeFileSync(out, ""); bash(block("verify-output"), dir, { NAME: name, SHA: sha, ONLY: "macos-arm64", VARIANT, SELF_TEST, GITHUB_OUTPUT: out }); return readFileSync(out, "utf8").trim(); };
+  assert.equal(said("prod", "success"), `verified=${sha} ${name};self-test macos-arm64;`);
+  assert.equal(said("prod", "skipped"), `verified=${sha} ${name};`);
+  assert.equal(said("dev", "success"), `verified=${sha} ${name};report-only ${name};self-test macos-arm64;`);
 });

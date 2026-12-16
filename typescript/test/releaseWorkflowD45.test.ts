@@ -122,7 +122,7 @@ test("build evidence after each upload, kept even after a failure; the ready sum
   }
   assert.match(text, /forbidden-modules:\n/);
   const r = job("ready");
-  assert.match(r, /needs: \[version, android, mac, mac-runner, windows, draft, sizes, verify-release, verify-android\]/);
+  assert.match(r, /needs: \[version, android, mac, mac-runner, windows, self-test-android, draft, sizes, verify-release, verify-android\]/);
   assert.match(r, /if: \$\{\{ always\(\) && needs\.version\.result == .success. \}\}/);
   assert.match(r, /approval-summary\.mjs/);
   assert.doesNotMatch(r, /: write\b|environment:/);
