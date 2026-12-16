@@ -167,6 +167,10 @@ jobs:
             done
           fi
           # release-names script: end
+          # release-collect script: begin
+          # A re-run of this job downloads what its earlier attempt uploaded too: the collected
+          # files, so every release file would be found twice. Only the builds' artifacts count.
+          rm -rf artifacts/release-files artifacts/dev-release-files artifacts/rehearsal-release-files
           mkdir -p release/files release/meta
           n=0
           for f in $KS_FILES; do
@@ -180,6 +184,7 @@ jobs:
           [ "$n" -gt 0 ] || { echo "::error::no release files given"; exit 1; }
           (cd release/files && sha256sum $(ls | LC_ALL=C sort)) > release/meta/SHA256SUMS
           cat release/meta/SHA256SUMS
+          # release-collect script: end
       - name: Build provenance for every file
         if: (inputs.rehearsal != 'true' || inputs.production-commit != '')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

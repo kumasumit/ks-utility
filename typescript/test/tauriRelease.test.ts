@@ -190,3 +190,33 @@ test("a docs-only push starts no CI, and a pull request or a release is not filt
   assert.match(on, /push:\n    branches: \[dev\]\n(    #.*\n)?    paths-ignore: \["specs\/\*\*", "\*\*\/\*\.md", "docs\/\*\*"\]\n/);
   assert.doesNotMatch(on.slice(on.indexOf("pull_request:")), /paths-ignore/);
 });
+
+// ---- The draft job of tauri-app-release-publish.yml ----
+const publish = readFileSync(new URL("../../.github/workflows/tauri-app-release-publish.yml", import.meta.url), "utf8");
+const part = (name: string) => publish.slice(publish.indexOf(`# ${name} script: begin`), publish.indexOf(`# ${name} script: end`));
+const bash = (script: string, cwd: string, env: Record<string, string>) => spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+
+test("collecting the release files: exactly one of each, and a re-run ignores its own earlier upload", { skip: process.platform === "win32" }, () => {
+  const collect = (layout: Record<string, string>, files: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "ks-collect-"));
+    for (const [path, text] of Object.entries(layout)) {
+      mkdirSync(join(dir, "artifacts", path, ".."), { recursive: true });
+      writeFileSync(join(dir, "artifacts", path), text);
+    }
+    const r = bash(part("release-collect"), dir, { KS_FILES: files });
+    return { ...r, sums: r.status === 0 ? readFileSync(join(dir, "release/meta/SHA256SUMS"), "utf8") : "" };
+  };
+  const dmg = "a-v1.2.0-macos-arm64.dmg", exe = "a-v1.2.0-windows-x64-setup.exe";
+  const built = { [`mac/${dmg}`]: "new dmg", [`windows/${exe}`]: "new exe", "ks-tools/typescript/x.mjs": "" };
+  const first = collect(built, `${dmg} ${exe}`);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  for (const earlier of ["release-files", "dev-release-files", "rehearsal-release-files"]) {
+    const again = collect({ ...built, [`${earlier}/files/${dmg}`]: "old dmg", [`${earlier}/files/${exe}`]: "old exe" }, `${dmg} ${exe}`);
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    assert.equal(again.sums, first.sums, "the builds' files, not the earlier attempt's");
+  }
+  assert.match(collect({ ...built, [`other/${dmg}`]: "x" }, dmg).stdout, /expected exactly one/, "two builds with the same file still stop the release");
+  assert.match(collect(built, "missing.dmg").stdout, /found: none/);
+  assert.match(collect(built, `${dmg} ${dmg}`).stdout, /listed twice/);
+  assert.match(collect(built, "").stdout, /no release files given/);
+});
