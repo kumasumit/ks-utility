@@ -15,6 +15,7 @@
 //! - [`app_update`]: is a newer version of the app out, and which file installs it (no network).
 //! - [`sha256`]: SHA-256, to check a download against its published checksum.
 //! - [`theme`]: the System, Light and Dark choice (mode only).
+//! - `selftest` (feature `ks-selftest`, DEV builds only): the suite's self-test helpers (sandbox folder, result line).
 //! - `media` (feature `media`): probe a media file, merge video and audio, TS to MP4 (clean room).
 
 #![forbid(unsafe_code)]
@@ -31,6 +32,8 @@ pub mod media;
 pub mod media_type;
 pub mod message;
 pub mod ranges;
+#[cfg(feature = "ks-selftest")]
+pub mod selftest;
 pub mod sha256;
 pub mod theme;
 pub mod token_bucket;
